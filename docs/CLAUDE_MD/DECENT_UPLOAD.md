@@ -12,7 +12,7 @@ https://decentespresso.com/support/api/
 | `DecentAccount` (`src/network/decentaccount.*`) | `login_test` exchange, sign-in state, authenticated redirect. Every call after linking authenticates through `applyAuth()`, and only while Linked. |
 | `SettingsDecent` | `decent/email`, `decent/cryptpw` (never exported or imported), `decent/needsSignIn`, `decent/enabled` (the Decent switch; linking turns it on). `active` = switched on + linked + not waiting to sign in again. |
 | `SettingsUpload` | When/what to upload, shared with Visualizer: `autoUpload`, `autoUpdate`, `minDuration`, stored under the pre-split `visualizer/*` keys. Each destination has only its switch and account. |
-| `DecentShotRecord` | Saved shot → Decaid `ShotRecord` JSON. Field mapping follows de1app's `converter.tcl`. |
+| `DecentShotRecord` | Saved shot record (`loadShotRecordStatic`, its bean the values row it recorded) → Decaid `ShotRecord` JSON. Field mapping follows de1app's `converter.tcl`. |
 | `DecentShotUploader` | One attempt at a time; maps Decent's answers to the shared outcomes; records the upload itself. |
 | `shots.decent_*` (migrations 42, 44) | Upload time, server id, the serial it was filed under, replace-pending (an edit Decent did not take), rejection, failure. |
 
@@ -33,7 +33,7 @@ PCB 1.0 machine, #2013). For those, `DecentAccount` files shots under a DE1 from
 (`/support/api/sn?onlyespressomachines=1&withskus=1`, read at sign-in and kept with the account), as Decaid's
 `LegacyDe1IdentityResolver` does: the user's earlier choice, the account's only DE1, or the only one of the machine's model.
 A machine listed with no SKU counts as a DE1 of unknown model (Decaid skips it).
-With several DE1s and no answer, a dialog asks once per app run and again after each sign-in; until then a first upload is refused (`NoSerial`) and Upload missing shots shows `waitingForSerial`. An account
+The choice is one account-wide value, not one per DE1: serial-less machines are rare and nearly every owner has one. With several DE1s and no answer, a dialog asks once per app run and again after each sign-in; until then a first upload is refused (`NoSerial`) and Upload missing shots shows `waitingForSerial`. An account
 linked before the list existed has none, so the remedy for a stuck upload is to sign out and in again. The simulator reports `SIM-DE1`, which no account can own, so its uploads come back 403 and never reach an account. To test a real upload from the simulator, set your serial for this run over MCP: `settings_set {"simulatorSerialNumber": "<your serial>"}`. It is never saved; restarting the app restores `SIM-DE1`.
 
 **Responses** (one table for both destinations, `ShotUploadDestination::responseOutcome`; D15):
@@ -52,7 +52,7 @@ linked before the list existed has none, so the remedy for a stuck upload is to 
   copy. As of 2026-10-04 decentespresso.com answers every `?replace=1` this way; reported to Decent.
 - Cleaning/descaling records and shots under the shared minimum length are not sent (`uploadIneligibility()`).
 
-**One path.** `ShotUploads` decides when for both destinations (D13 in the change's design): the shot saved after an extraction, any edit, and the Upload button, layout action and MCP `shots_upload`. `DecentShotUploader` is a `ShotUploadDestination`; it is handed one shot at a time and never decides on its own. `ShotUploads` makes every attempt and records failures and rejections the same way for both destinations (D15). An edit marks an uploaded shot replace-pending (`noteEdited`) even when nothing is sent, for Upload missing shots.
+**One path.** `ShotUploads` decides when for both destinations (D13 in the change's design): the shot saved after an extraction, any edit to the shot (a bag edit changes no shot, so sends none), and the Upload button, layout action and MCP `shots_upload`. `DecentShotUploader` is a `ShotUploadDestination`; it is handed one shot at a time and never decides on its own. `ShotUploads` makes every attempt and records failures and rejections the same way for both destinations (D15). An edit marks an uploaded shot replace-pending (`noteEdited`) even when nothing is sent, for Upload missing shots.
 
 **Ordering.** The upload is prepared on the storage's serial DB worker (`runAfterQueuedWrites`), so it reads an edit the
 review page saved a moment earlier.
@@ -71,6 +71,7 @@ Nothing retries a failed upload on its own after its 3 attempts. Each destinatio
 - **What:** `ShotUploads::findMissing`, one selection over each destination's `heldCondition`/`unsentEditCondition`.
   Edits it never received come first (`decent_replace_pending`, `visualizer_dirty` on a held shot), sent as updates
   so only their edited fields go; then shots it does not hold, newest first. Rejected shots and those `uploadIneligibility` excludes are never offered.
+- **Duplicate checks** run again on restart. Both destinations skip first uploads when several local rows share the same start second. The dispatcher marks the rest `CreateOnly` so a link recorded while waiting prevents a replacement. Decent sends the saved UUID and accepts a duplicate response. Visualizer also [checks remote history](VISUALIZER.md#shot-upload-visualizeruploader) before the first batch.
 - **How:** 5 at a time through the destination's queue, batches at least 30 s apart, no send while
   `MachineState::isOperating()` (sends the user asks for still go). Each send takes a turn from the destination's background pacer
   (`paceBackground`; Visualizer's is the 4 s pacer its pull and bean repair share, which keeps them all inside its

@@ -6,13 +6,17 @@
 #include <limits>
 
 #include "mocks/McpTestFixture.h"
+#include "mocks/ScriptedNetworkAccessManager.h"
+#include "network/beanbaseclient.h"
 #include "ble/protocol/de1characteristics.h"
 #include "core/dbutils.h"
 #include "core/settings_visualizer.h"
+#include "history/bagjoin.h"
 #include "history/shothistorystorage.h"
 #include "history/coffeebagstorage.h"
 #include "history/equipmentstorage.h"
 #include "history/recipestorage.h"
+#include "mcp/mcprecipejson.h"
 #include "core/settings_app.h"
 #include "core/settings_dye.h"
 #include "core/settings_mqtt.h"
@@ -401,7 +405,8 @@ private slots:
         registerTools(f);
         loadDFlowProfile(f);
         f.settings.dye()->setDyeBeanWeight(18.0);
-        f.settings.dye()->persistYieldSpecToBag(2.0, QStringLiteral("ratio"));
+        f.settings.dye()->refreshBagCaches({{QStringLiteral("yieldValue"), 2.0},
+                                            {QStringLiteral("yieldMode"), QStringLiteral("ratio")}});
         f.settings.brew()->setBrewYieldOverride(40.0);
         f.settings.brew()->setTemperatureOverride(90.0);
 
@@ -416,7 +421,6 @@ private slots:
 
         // Stored settings outlive the fixture; don't leave a ratio for later tests.
         f.settings.brew()->clearAllBrewOverrides();
-        f.settings.dye()->persistYieldSpecToBag(0, QStringLiteral("none"));
     }
 
     // The ladder Brew Settings, MainController and settings_set share. The
@@ -782,6 +786,54 @@ private slots:
         drainDbWorkAndClose(storage);
     }
 
+    // A past shot's Bean Base link and storage dates are fixed by pointing it at
+    // a finished bag holding them, which the bag tool creates out of inventory.
+    void shotBeanLinkedThroughFinishedBag()
+    {
+        McpTestFixture f;
+        ShotHistoryStorage storage;
+        QVERIFY(storage.initialize(f.tempDir.filePath("bagfinished.db")));
+        CoffeeBagStorage bagStorage;
+        bagStorage.initialize(storage.databasePath());
+        registerWriteTools(&f.registry, &f.profileManager, &storage, &f.settings,
+                          &bagStorage, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+        const qint64 shotId = insertMinimalShot(storage);
+        QVERIFY(shotId > 0);
+
+        const QJsonObject entry{{"id", "canon-guji"}, {"roasterName", "Onyx"}, {"roastName", "Guji"}};
+        // Anything but a bool (the registry coerces "true"/"false") would read as
+        // false: a finished bag nobody asked for.
+        const QJsonObject notBool = f.callAsyncTool("bag", withAction("create",
+            QJsonObject{{"beanBase", entry}, {"inInventory", 1}}));
+        QVERIFY(!notBool["success"].toBool());
+        QVERIFY(notBool["error"].toString().contains("inInventory"));
+        QJsonObject args{{"beanBase", entry}, {"inInventory", false},
+                         {"frozenDate", "2026-08-01"}, {"defrostDate", "2026-08-10"}};
+        const QJsonObject created = f.callAsyncTool("bag", withAction("create", args));
+        QVERIFY2(created["success"].toBool(), qPrintable(QJsonDocument(created).toJson()));
+        const QJsonObject bag = created["bag"].toObject();
+        QCOMPARE(bag["inInventory"].toBool(), false);
+        QCOMPARE(bag["beanBaseId"].toString(), QString("canon-guji"));
+        QCOMPARE(bag["roasterName"].toString(), QString("Onyx"));
+        QCOMPARE(bag["defrostDate"].toString(), QString("2026-08-10"));
+
+        const QJsonObject linked = f.callAsyncTool(
+            "shots_update", QJsonObject{{"shotId", shotId}, {"bagId", bag["bagId"].toInteger()}});
+        QVERIFY2(linked["success"].toBool(), qPrintable(QJsonDocument(linked).toJson()));
+        withTempDb(storage.databasePath(), "bagfinished_read", [&](QSqlDatabase& db) {
+            QSqlQuery q(db);
+            QVERIFY(q.exec(QStringLiteral("SELECT %1, %2 FROM shots s %3 WHERE s.id = %4")
+                               .arg(BagJoin::col(BagJoin::Field::BeanBaseId), BagJoin::col(BagJoin::Field::DefrostDate),
+                                    BagJoin::joins()).arg(shotId)));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toString(), QString("canon-guji"));
+            QCOMPARE(q.value(1).toString(), QString("2026-08-10"));
+        });
+
+        drainBagDbWork(bagStorage);
+        drainDbWorkAndClose(storage);
+    }
+
     // bag_create (add-recipe-wizard-tea): kind stamped at creation, gated in
     // both directions. Needs a real CoffeeBagStorage (the tool creates via the
     // async instance — there is no static fallback like bag_update).
@@ -840,6 +892,39 @@ private slots:
             QVERIFY2(cleared["success"].toBool(), qPrintable(QJsonDocument(cleared).toJson()));
         }
 
+        // The same roast again, names in another case: that bag comes back as
+        // reused, not a second bag (bag-inventory-view).
+        QJsonObject dated{{"roasterName", "Onyx"}, {"coffeeName", "Monarch"}, {"roastDate", "2026-11-11"}};
+        const QJsonObject first = f.callAsyncTool("bag", withAction("create", dated));
+        QVERIFY2(first["success"].toBool() && !first["reused"].toBool(), qPrintable(QJsonDocument(first).toJson()));
+        dated["roasterName"] = "onyx";
+        dated["coffeeName"] = "MONARCH";
+        const QJsonObject again = f.callAsyncTool("bag", withAction("create", dated));
+        QVERIFY2(again["reused"].toBool(), qPrintable(QJsonDocument(again).toJson()));
+        QCOMPARE(again["bag"].toObject()["bagId"].toInteger(), first["bag"].toObject()["bagId"].toInteger());
+        // Matched by Bean Base id though the stored bag's names differ (its record
+        // carried none): still answered, as that bag.
+        const QJsonObject linked = f.callAsyncTool("bag", withAction("create",
+            QJsonObject{{"beanBase", QJsonObject{{"id", "canon-monarch"}}}, {"roasterName", "Onyx Coffee Lab"},
+                        {"coffeeName", "Monarch"}, {"roastDate", "2026-11-25"}}));
+        QVERIFY2(linked["success"].toBool(), qPrintable(QJsonDocument(linked).toJson()));
+        const QJsonObject entry{{"id", "canon-monarch"}, {"roasterName", "Onyx"}, {"roastName", "Monarch"}};
+        const QJsonObject renamed = f.callAsyncTool("bag", withAction("create",
+            QJsonObject{{"beanBase", entry}, {"roastDate", "2026-11-25"}}));
+        QVERIFY2(renamed["reused"].toBool(), qPrintable(QJsonDocument(renamed).toJson()));
+        QCOMPARE(renamed["bag"].toObject()["bagId"].toInteger(), linked["bag"].toObject()["bagId"].toInteger());
+
+        // Freezing part of an opened bag: frozen on the day given, with a same-day
+        // thaw for the portion in use, which keeps its opened date.
+        QVERIFY(f.callAsyncTool("bag", withAction("update",
+            QJsonObject{{"bagId", bagId}, {"openedDate", "2026-11-15"}}))["success"].toBool());
+        const QJsonObject frozen = f.callAsyncTool("bag", withAction("update",
+            QJsonObject{{"bagId", bagId}, {"frozenDate", "2026-12-01"}}));
+        QVERIFY2(frozen["success"].toBool(), qPrintable(QJsonDocument(frozen).toJson()));
+        QCOMPARE(frozen["bag"].toObject()["frozenDate"].toString(), QString("2026-12-01"));
+        QCOMPARE(frozen["bag"].toObject()["defrostDate"].toString(), QString("2026-12-01"));
+        QCOMPARE(frozen["bag"].toObject()["openedDate"].toString(), QString("2026-11-15"));
+
         // Neither roaster nor coffee name: rejected.
         QJsonObject empty; empty["kind"] = "tea";
         QVERIFY(f.callAsyncTool("bag", withAction("create", empty)).contains("error"));
@@ -849,6 +934,67 @@ private slots:
         // and failOnWarning makes that a failure. Closing first was the original
         // order, with the sleep afterwards hoping the work had already finished.
         drainBagDbWork(bagStorage);
+        drainDbWorkAndClose(storage);
+    }
+
+    // recipe_create, recipe_create_from_shot and recipe_clone all answer through
+    // createdResponse() with the map recipeCreated carries. create_from_shot reaches
+    // storage through requestCreateRecipe, as create does; its bagId-only field map is
+    // tst_recipepromotion's. A response must name the bean by the linked bag, live.
+    void recipeCreateAndCloneResponsesCarryTheLinkedBag()
+    {
+        McpTestFixture f;
+        ShotHistoryStorage storage;
+        QVERIFY(storage.initialize(f.tempDir.filePath("recipecreate.db")));
+        qint64 bagId = -1;
+        withTempDb(storage.databasePath(), "recipecreate_seed", [&](QSqlDatabase& db) {
+            CoffeeBag bag;
+            bag.roasterName = "Onyx";
+            bag.coffeeName = "Geometry";
+            bag.beanBaseId = "bb-geometry";
+            bagId = CoffeeBagStorage::insertBagStatic(db, bag);
+        });
+        QVERIFY(bagId > 0);
+        RecipeStorage recipes;
+        recipes.initialize(storage.databasePath());
+        QSignalSpy created(&recipes, &RecipeStorage::recipeCreated);
+
+        const auto checkBag = [&](const QString& what) {
+            const QJsonObject r = McpRecipeJson::createdResponse(
+                created.last().at(0).toLongLong(), created.last().at(1).toMap(), &f.settings,
+                QStringLiteral("failed"));
+            const QString json = QString::fromUtf8(QJsonDocument(r).toJson());
+            QVERIFY2(!r.contains("error") && !r.contains("bean") && !r.contains("bagStale"),
+                     qPrintable(what + json));
+            QCOMPARE(r["bagId"].toInteger(), bagId);
+            const QJsonObject bag = r["bag"].toObject();
+            QCOMPARE(bag["roasterName"].toString(), QString("Onyx"));
+            QCOMPARE(bag["coffeeName"].toString(), QString("Geometry"));
+            QCOMPARE(bag["beanBaseId"].toString(), QString("bb-geometry"));
+            QCOMPARE(bag["bagId"].toInteger(), bagId);
+            QCOMPARE(bag["inInventory"].toBool(), true);
+        };
+
+        recipes.requestCreateRecipe({{"name", "Geometry shot"}, {"profileTitle", "P"},
+                                     {"bagId", bagId}});
+        QTRY_COMPARE(created.count(), 1);
+        checkBag("create: ");
+        const qint64 sourceId = created.last().at(0).toLongLong();
+
+        recipes.requestCloneRecipe(sourceId, "Geometry for two");
+        QTRY_COMPARE(created.count(), 2);
+        checkBag("clone: ");
+
+        // The shared failure branch keeps the name-in-use wording.
+        recipes.requestCloneRecipe(sourceId, "Geometry shot");
+        QTRY_COMPARE(created.count(), 3);
+        const QJsonObject refused = McpRecipeJson::createdResponse(
+            created.last().at(0).toLongLong(), created.last().at(1).toMap(), &f.settings,
+            QStringLiteral("failed"));
+        QVERIFY2(refused["error"].toString().contains("already in use"),
+                 qPrintable(QJsonDocument(refused).toJson()));
+
+        QTRY_VERIFY(recipes.isDbWorkIdle());
         drainDbWorkAndClose(storage);
     }
 
@@ -909,8 +1055,12 @@ private slots:
         McpTestFixture f;
         ShotHistoryStorage storage;
         QVERIFY(storage.initialize(f.tempDir.filePath("bagupd_linked.db")));
+        ScriptedNam nam;
+        BeanBaseClient beanbase(&nam);
+        QTemporaryDir imageDir;
+        beanbase.setImageCacheDir(imageDir.path());
         registerWriteTools(&f.registry, &f.profileManager, &storage, &f.settings,
-                          nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+                          nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &beanbase, nullptr);
 
         qint64 bagId = -1;
         withTempDb(storage.databasePath(), "bagupd_seed3", [&](QSqlDatabase& db) {
@@ -970,6 +1120,21 @@ private slots:
         QVERIFY(!unlinked.contains("canonical"));
         QCOMPARE(unlinked["origin"].toString(), QString("Colombia"));
         QCOMPARE(unlinked["tastingNotes"].toString(), QString("plum"));
+
+        // Linking another record with a detail edit files the new page's photo
+        // under the new canonical id, not one other bags may still show.
+        nam.responses = {{"<html><meta property=\"og:image\" content=\"https://img.example/b2.png\"></html>"},
+                         {QByteArrayLiteral("\x89PNG\r\n\x1a\n") + QByteArray(64, 'x')}};
+        QSignalSpy photo(&beanbase, &BeanBaseClient::bagImageReady);
+        QJsonObject relinked;
+        relinked["bagId"] = bagId;
+        relinked["beanBase"] = QJsonObject{{"id", "uuid-2"}, {"roasterName", "Prodigal"},
+                                           {"roastName", "Second Batch"}, {"link", "https://roaster.example/second"}};
+        relinked["tastingNotes"] = "cherry";
+        const QJsonObject result4 = f.callAsyncTool("bag", withAction("update", relinked));
+        QVERIFY2(result4["success"].toBool(), qPrintable(QJsonDocument(result4).toJson()));
+        QTRY_COMPARE(photo.size(), 1);
+        QCOMPARE(photo.first().at(0).toString(), QString("uuid-2"));
 
         // Drain BEFORE close(). close() calls QSqlDatabase::removeDatabase(), which
         // qWarns "connection is still in use" if background work still holds one —
@@ -1385,8 +1550,8 @@ private slots:
     }
 
     // shots_update reaches what the app and web shot pages set: a bag pick
-    // (snapshot from the bag), storage dates under the bag rules, taste, the
-    // equipment package, and the indexed bean id alongside beanBase.
+    // (the bag's current values), taste and the equipment package. The bean,
+    // its Bean Base link and storage dates come only from a bag.
     void shotsUpdateReachesShotPageFields()
     {
         McpTestFixture f;
@@ -1409,35 +1574,47 @@ private slots:
             args["shotId"] = shotId;
             return f.callAsyncTool("shots_update", args);
         };
+        // Bean fields read through the shot's bean values row, as every reader does.
         auto column = [&](const char* col) {
             QString v;
             withTempDb(storage.databasePath(), "updfields_read", [&](QSqlDatabase& db) {
+                QString expr = QStringLiteral("s.") + QLatin1String(col);
+                for (const BagJoin::Column& c : BagJoin::columns())
+                    if (QLatin1String(col) == QLatin1String(c.column))
+                        expr = BagJoin::col(c.field);
                 QSqlQuery q(db);
-                q.exec(QStringLiteral("SELECT %1 FROM shots WHERE id = %2").arg(QLatin1String(col)).arg(shotId));
+                q.exec(QStringLiteral("SELECT %1 FROM shots s %2 WHERE s.id = %3")
+                           .arg(expr, BagJoin::joins()).arg(shotId));
                 if (q.next()) v = q.value(0).toString();
             });
             return v;
         };
 
-        // A bag pick copies the bag's snapshot, and refuses fields it would overwrite.
+        // A bag pick links the bag's current values, and refuses fields it would overwrite.
         QVERIFY(update({{"bagId", bagId}})["success"].toBool());
         QCOMPARE(column("bean_brand"), QString("Hometown"));
         QCOMPARE(column("frozen_date"), QString("2026-09-03"));
         QVERIFY(update({{"bagId", bagId}, {"beanBrand", "x"}}).contains("error"));
         QVERIFY(update({{"bagId", 99999}}).contains("error"));
-        // -1 unlinks, keeping the bean fields sent with it (a bean not in the inventory).
-        QVERIFY(update({{"bagId", -1}, {"beanBrand", "Elsewhere"}})["success"].toBool());
-        QCOMPARE(column("bag_id"), QString("-1"));
-        QCOMPARE(column("bean_brand"), QString("Elsewhere"));
+        // -1 is no bean: no bag, nothing stored as -1.
+        QVERIFY(update({{"bagId", -1}})["success"].toBool());
+        QCOMPARE(column("bean_values_id"), QString());
+        QCOMPARE(column("bag_id"), QString());
 
-        // Storage dates, checked by the bag rules against the shot's own dates.
-        QJsonObject dates{{"defrostDate", "2026-09-09"}, {"openedDate", "2026-09-10"}, {"storageHint", "vacuum-sealed"}};
-        QVERIFY(update(dates)["success"].toBool());
-        QCOMPARE(column("defrost_date"), QString("2026-09-09"));
-        QCOMPARE(column("opened_date"), QString("2026-09-10"));
-        QVERIFY(update({{"defrostDate", "2026-09-02"}}).contains("error"));   // before the freeze
-        QVERIFY(update({{"openedDate", "2999-01-01"}}).contains("error"));    // future
-        QVERIFY(update({{"storageHint", "jar"}}).contains("error"));
+        // Bean fields, beanBase and storage dates are refused by name, and
+        // nothing is written: the shot keeps the bag's row.
+        QVERIFY(update({{"bagId", bagId}})["success"].toBool());
+        const QString linkedRow = column("bean_values_id");
+        for (const char* key : {"beanBrand", "beanType", "roastLevel", "roastDate", "frozenDate",
+                                "defrostDate", "openedDate", "storageHint"}) {
+            const QJsonObject refused = update({{QLatin1String(key), "2026-09-04"}, {"enjoyment", 40}});
+            QVERIFY2(refused["error"].toString().contains(QLatin1String(key))
+                         && refused["error"].toString().contains("bagId"),
+                     qPrintable(QJsonDocument(refused).toJson()));
+        }
+        QVERIFY(update({{"beanBase", QJsonObject{{"id", "c-1"}}}}).value("error").toString().contains("beanBase"));
+        QCOMPARE(column("bean_values_id"), linkedRow);
+        QCOMPARE(column("enjoyment"), QString());
 
         // Taste is refused, not dropped, when off the list.
         QVERIFY(update({{"tasteBalance", "sweet"}}).contains("error"));
@@ -1445,9 +1622,6 @@ private slots:
         QCOMPARE(column("taste_balance"), QString("balanced"));
 
         QVERIFY(update({{"equipmentId", 99999}}).contains("error"));
-
-        QVERIFY(update({{"beanBase", QJsonObject{{"id", "canon-7"}}}})["success"].toBool());
-        QCOMPARE(column("beanbase_id"), QString("canon-7"));
 
         drainDbWorkAndClose(storage);
     }

@@ -79,6 +79,7 @@ private slots:
     void onFirmwareUpdateRejected(const QString& reason);
 
 private:
+    bool hdsConnected() const;
     void reportManifest(const QString& text, bool failure);
     void cancelReleaseNotesRequest();
     void reevaluateAvailability();
@@ -96,5 +97,6 @@ private:
     bool m_updateStarted = false;
     QString m_releaseNotes;
     QString m_updateError;
+    QString m_shownInstalledVersion;
     LogCollapse m_manifestLog{LogCollapse::kChangesOnly};   // process lifetime: no flush
 };

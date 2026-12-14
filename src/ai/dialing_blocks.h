@@ -8,6 +8,7 @@
 #include "../history/shotscope.h"       // AdviceScope — required by every DB-backed builder
 
 #include <QDateTime>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -241,7 +242,7 @@ QJsonObject buildBestRecentShotBlock(QSqlDatabase& db,
                                      qint64 resolvedShotId,
                                      const ShotProjection& currentShot);
 
-// Observed grinder settings range, step size, burr-swappable flag, with
+// Observed grinder settings range and step size, with
 // bean-scoped → cross-bean fallback. Returns an empty `QJsonObject`
 // when `grinderModel` is empty OR when both queries return no rows.
 QJsonObject buildGrinderContextBlock(QSqlDatabase& db,
@@ -420,20 +421,22 @@ inline QJsonObject buildCurrentBeanBlock(const CurrentBeanBlockInputs& in)
 // `conversionKey` is mined from WITHIN-ROAST-BATCH paired slopes (same
 // bean batch, two profiles — cancels the dominant per-batch baseline that
 // made the old pooled all-coffee slope wrong-signed), gated dimensionlessly
-// (IQR ≤ ratio·|key|, grinder-portable), and is a per-grinder runtime
-// value — never a shipped constant. Numbers are anchored on the most recent
-// dialed-in shot of the CURRENT roast batch and never extrapolated past a
-// hard UGS cap. With no usable signal the block is *directional*: each
+// (IQR ≤ ratio·|key|, grinder-portable; ten or more pairs publish without the
+// gate), and is a per-grinder runtime
+// value — never a shipped constant. Numbers start from the highest-rated, else
+// the latest good, shot of the CURRENT roast batch, and derived ones are never
+// extrapolated past a hard UGS cap. With no usable signal the block is *directional*: each
 // profile carries only finer/coarser from KB UGS ordering vs the current
 // profile (anchor-free, grinder-convention-free) — never a fabricated
-// number. `confidence` is `"approximate"` (numeric, gated) or
-// `"directional"`. `resolvedShotId` IS used — it supplies the current
+// number. `confidence` is `"approximate"` (a key is published and the coffee has a
+// starting shot) or `"directional"`. `resolvedShotId` IS used — it supplies the current
 // roast batch and current-profile UGS.
 //
 // Returns an empty `QJsonObject` (caller suppresses the key) when:
 //   - `grinderModel` is empty, OR
 //   - `beverageType` is filter / pourover, OR
 //   - the resolved shot is invalid, OR
+//   - the history query fails, OR
 //   - there are no dialed-in shots in this equipment package.
 // Otherwise the block is always present (directional at minimum).
 //
@@ -451,6 +454,26 @@ inline QJsonObject buildCurrentBeanBlock(const CurrentBeanBlockInputs& in)
 struct GrindAnchorCandidate {
     QString side;     // "fine" | "coarse"
     qint64 shotId = 0;
+};
+
+// A shot the grind numbers rest on: the calibration's starting shot, or a profile's
+// own setting (add-genius-grind-widget).
+struct GrindStartShot {
+    qint64 shotId = 0;     // 0 = none
+    QString kbId;
+    QString profileName;   // the shot's own profile title (the knowledge-base name if it has none)
+    double ugs = std::numeric_limits<double>::quiet_NaN();
+    double setting = std::numeric_limits<double>::quiet_NaN();
+    qint64 timestamp = 0;  // epoch seconds
+    int rating = 0;        // 0 = unrated
+    int rpm = 0;           // 0 = none recorded
+    bool isValid() const { return shotId > 0; }
+};
+
+// A profile's own setting from the current bag.
+struct GrindOwnSetting {
+    GrindStartShot shot;
+    QString source;        // rated | history | sameUgs
 };
 
 struct GrindCalibrationStatus {
@@ -480,6 +503,13 @@ struct GrindCalibrationStatus {
     QString rangeToProfile;
     double validLo = std::numeric_limits<double>::quiet_NaN();  // validated UGS window
     double validHi = std::numeric_limits<double>::quiet_NaN();
+    GrindStartShot start;               // the intercept every derived number moves from
+    QHash<QString, GrindOwnSetting> ownSettings;  // kbId -> the bag's own setting
+    bool rpmCapable = false;            // EquipmentStorage::deriveRpmCapable for the package's grinder
+    // A published key, and `ugs` inside the validated window plus the extrapolation cap.
+    bool inRange(double ugs) const;
+    // `from`'s setting moved to `ugs` by the key. Meaningful only when inRange(ugs).
+    double derivedSetting(const GrindStartShot& from, double ugs) const;
     QVariantMap toVariantMap() const;
 };
 
@@ -495,42 +525,34 @@ QJsonObject buildGrinderCalibrationBlock(QSqlDatabase& db,
 inline constexpr double kMinAnchorSpanUgs = 2.0;
 
 // The UGS chart author's own guide, linked (never paraphrased) by the app and web.
-inline constexpr const char* kUgsGuideUrl = "https://videoblurb.com/UGS/ugsinfo.html";
+inline constexpr const char* kUgsGuideUrl = "https://videoblurb.com/UGS/";
 
 // The calibration status of an equipment package, computed against its latest
 // espresso shot. An empty map when the package has no espresso shot or grinder.
 QVariantMap grindCalibrationForPackage(QSqlDatabase& db, qint64 packageId);
 
-// The recipe wizard's starting grind for `profileTitle` on this bag and equipment:
-// the calibration block's entry for that profile, anchored on the bag's latest
-// shot on the package. {setting, source ("history" | "derived"), anchorProfileName,
-// anchorSetting}, or empty when the block publishes no number for that profile.
+// The grind suggestion for the profile with KB id `profileKbId` (as the profile catalog
+// resolves it) on this bag and equipment (recipe wizard and Genius Grind widget). A profile the bag has its own setting for gets it with or
+// without a key; any other is the starting shot moved by the key.
+// {setting, source (rated | history | sameUgs | derived), start* fields
+// (startShotSetting is the shot's own setting)}. Without a number: {reason
+// (noEquipment | profileNotOnChart | noBean | noShots | noStart | notCalibrated |
+// outsideRange)}; notCalibrated and outsideRange also carry the start* fields,
+// ugsDelta and ugsDirection. An empty map when the
+// history cannot be read or the shot has no grinder.
 QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString& beanBrand,
                                const QString& beanType, const QString& roastDate,
-                               const QString& profileTitle);
+                               const QString& profileKbId);
 
-// Genius Grind (Decenza-Descendant): the grind for `profileTitle` on this bean:
-// baseline setting + (profile UGS - baseline UGS) x the package's conversion key.
-// The baseline is the bean's marked reference shot, else its best-rated shot, else
-// grindSuggestionFor's automatic choice. {setting, basis ("reference" | "rating" |
-// "auto"), anchorProfileName, anchorSetting, ...}, or {reason} with noEquipment,
-// profileNotOnChart, noReference, notCalibrated or outsideRange.
-QVariantMap geniusSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString& beanBrand,
-                                const QString& beanType, const QString& roastDate,
-                                const QString& profileTitle);
-
-// Mark `shotId` as the reference shot for its bean on its package, replacing any
-// earlier one. Empty on success, else notFound, noPackage, notInPackage,
-// notEspresso, noGrinder, noSetting, noUgs, noBean or writeFailed.
-QString markBeanReferenceShot(QSqlDatabase& db, qint64 shotId, qint64* packageIdOut,
-                              qint64 expectedPackageId);
+// Undated shots of one coffee more than this far apart belong to different bags.
+constexpr qint64 kUndatedBatchGapDays = 90;
 
 // Mark `shotId` as its package's `side` anchor. Returns an empty string on
 // success, else the refusal code (the per-shot codes above, notFound, noPackage,
 // noGrinder, writeFailed, or a pair status). Nothing is written on refusal.
 // `expectedPackageId` > 0 refuses ("notInPackage") a shot that now belongs to
-// another package.
-// `replacePair` clears the other side first (recreating the pair from this shot).
+// another package. `replacePair` first clears the other side, so this shot starts a
+// new pair (on any bag) instead of being judged against the old one.
 QString markGrindCalibrationAnchor(QSqlDatabase& db, qint64 shotId, const QString& side,
                                    qint64* packageIdOut = nullptr, qint64 expectedPackageId = 0,
                                    bool replacePair = false);

@@ -8,12 +8,12 @@
         "build": "node esbuild.config.mjs production"
     },
     "devDependencies": {
-        "@types/node": "^26.6.6",
+        "@types/node": "^26.6.11",
         "esbuild": "^0.28.2",
         "obsidian": "latest",
         "typescript": "^7.0.2"
     },
     "dependencies": {
-        "chart.js": "^4.6.1"
+        "chart.js": "^4.6.3"
     }
 }

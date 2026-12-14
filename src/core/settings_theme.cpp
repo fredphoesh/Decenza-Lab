@@ -8,9 +8,6 @@
 #include "screensaver/backgroundimagecatalog.h"
 #include "settings.h"
 
-#include <QStandardPaths>
-#include <QDir>
-#include <QFile>
 #include <QUrl>
 #include <QtMath>
 #include <QColor>
@@ -50,17 +47,6 @@ void SettingsTheme::setGlassChrome(bool enabled) {
     if (glassChrome() != enabled) {
         m_settings.setValue("theme/glassChrome", enabled);
         emit glassChromeChanged();
-    }
-}
-
-QString SettingsTheme::skin() const {
-    return m_settings.value("ui/skin", "default").toString();
-}
-
-void SettingsTheme::setSkin(const QString& skin) {
-    if (this->skin() != skin) {
-        m_settings.setValue("ui/skin", skin);
-        emit skinChanged();
     }
 }
 
@@ -414,24 +400,6 @@ QVariantMap SettingsTheme::derivedBackgroundColors() const {
                           : BackgroundPresets::deriveAsVariantMap(QColor(c.value));
 }
 
-QString SettingsTheme::skinPath() const {
-    // Look for skins in standard locations
-    QStringList searchPaths = {
-        QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/skins/" + skin(),
-        ":/skins/" + skin(),
-        "./skins/" + skin()
-    };
-
-    for (const QString& path : searchPaths) {
-        if (QDir(path).exists()) {
-            return path;
-        }
-    }
-
-    // Default fallback
-    return ":/skins/default";
-}
-
 // -- Light/Dark default palettes --
 
 const QVariantMap& SettingsTheme::darkDefaults() {
@@ -611,10 +579,6 @@ void SettingsTheme::setEditingPalette(const QString& palette) {
     }
 }
 
-QVariantMap SettingsTheme::editingPaletteColors() const {
-    return paletteColors(m_editingPalette);
-}
-
 QVariantMap SettingsTheme::paletteColors(const QString& palette) const {
     const bool light = palette == QLatin1String("light");
     const QString key = light ? QStringLiteral("theme/customColorsLight")
@@ -716,30 +680,6 @@ void SettingsTheme::setCustomThemeColors(const QVariantMap& colors) {
         clearBackgroundPreset("the palette's background colour was set directly");
 
     emit customThemeColorsChanged();
-}
-
-QVariantList SettingsTheme::colorGroups() const {
-    QByteArray data = m_settings.value("theme/colorGroups").toByteArray();
-    if (data.isEmpty()) {
-        return QVariantList();
-    }
-    QJsonDocument doc = QJsonDocument::fromJson(data);
-    QJsonArray arr = doc.array();
-
-    QVariantList result;
-    for (const QJsonValue& v : arr) {
-        result.append(v.toObject().toVariantMap());
-    }
-    return result;
-}
-
-void SettingsTheme::setColorGroups(const QVariantList& groups) {
-    QJsonArray arr;
-    for (const QVariant& v : groups) {
-        arr.append(QJsonObject::fromVariantMap(v.toMap()));
-    }
-    m_settings.setValue("theme/colorGroups", QJsonDocument(arr).toJson());
-    emit colorGroupsChanged();
 }
 
 QString SettingsTheme::activeThemeName() const {
@@ -1000,23 +940,12 @@ void SettingsTheme::setScreenBrightness(double brightness) {
     }
 }
 
-void SettingsTheme::setThemeColor(const QString& colorName, const QString& colorValue) {
-    setEditingPaletteColor(colorName, colorValue);
-}
-
-QString SettingsTheme::getThemeColor(const QString& colorName) const {
-    QVariantMap colors = customThemeColors();
-    return colors.value(colorName).toString();
-}
-
 void SettingsTheme::resetThemeToDefault() {
     m_settings.remove("theme/customColorsDark");
     m_settings.remove("theme/customColorsLight");
-    m_settings.remove("theme/colorGroups");
     setDarkThemeName("Default Dark");
     setLightThemeName("Default Light");
     emit customThemeColorsChanged();
-    emit colorGroupsChanged();
 }
 
 // Font size customization
@@ -1111,11 +1040,6 @@ void SettingsTheme::setFontSize(const QString& fontName, int size) {
     QVariantMap sizes = customFontSizes();
     sizes[fontName] = clamped;
     setCustomFontSizes(sizes);
-}
-
-int SettingsTheme::getFontSize(const QString& fontName) const {
-    QVariantMap sizes = customFontSizes();
-    return sizes.value(fontName, 0).toInt();
 }
 
 void SettingsTheme::resetFontSizesToDefault() {
@@ -1341,96 +1265,6 @@ void SettingsTheme::deleteUserTheme(const QString& name) {
         applyDarkTheme("Default Dark");
     if (lightThemeName() == name)
         applyLightTheme("Default Light");
-}
-
-bool SettingsTheme::saveThemeToFile(const QString& filePath) {
-    QString path = filePath;
-    if (path.startsWith("file:///")) {
-        path = QUrl(path).toLocalFile();
-    }
-
-    QJsonObject root;
-    root["name"] = activeThemeName();
-    root["appearance"] = savedAppearance();
-
-    // Save both palettes
-    QByteArray darkData = m_settings.value("theme/customColorsDark").toByteArray();
-    if (!darkData.isEmpty())
-        root["colorsDark"] = QJsonDocument::fromJson(darkData).object();
-    else
-        root["colorsDark"] = QJsonObject::fromVariantMap(darkDefaults());
-
-    QByteArray lightData = m_settings.value("theme/customColorsLight").toByteArray();
-    if (!lightData.isEmpty())
-        root["colorsLight"] = QJsonDocument::fromJson(lightData).object();
-    else
-        root["colorsLight"] = QJsonObject::fromVariantMap(lightDefaults());
-
-    QJsonArray groupsArr;
-    for (const QVariant& g : colorGroups()) {
-        groupsArr.append(QJsonObject::fromVariantMap(g.toMap()));
-    }
-    root["groups"] = groupsArr;
-
-    QFile file(path);
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-        file.close();
-        return true;
-    }
-    return false;
-}
-
-bool SettingsTheme::loadThemeFromFile(const QString& filePath) {
-    QString path = filePath;
-    if (path.startsWith("file:///")) {
-        path = QUrl(path).toLocalFile();
-    }
-
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return false;
-    }
-
-    QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    file.close();
-
-    if (!doc.isObject()) {
-        return false;
-    }
-
-    QJsonObject root = doc.object();
-    if (root.contains("name")) {
-        QString themeName = root["name"].toString();
-        setDarkThemeName(themeName);
-        setLightThemeName(themeName);
-    }
-    // New dual-palette format
-    if (root.contains("colorsDark")) {
-        m_settings.setValue("theme/customColorsDark",
-            QJsonDocument(root["colorsDark"].toObject()).toJson());
-    }
-    if (root.contains("colorsLight")) {
-        m_settings.setValue("theme/customColorsLight",
-            QJsonDocument(root["colorsLight"].toObject()).toJson());
-    }
-    // Backward compat: old single-palette format
-    if (root.contains("colors") && !root.contains("colorsDark")) {
-        m_settings.setValue("theme/customColorsDark",
-            QJsonDocument(root["colors"].toObject()).toJson());
-    }
-    applySavedAppearance(root.value(QStringLiteral("appearance")).toObject());
-    emit customThemeColorsChanged();
-
-    if (root.contains("groups")) {
-        QVariantList groups;
-        for (const QJsonValue& v : root["groups"].toArray()) {
-            groups.append(v.toObject().toVariantMap());
-        }
-        setColorGroups(groups);
-    }
-
-    return true;
 }
 
 // Helper function to create HSL color string

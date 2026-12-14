@@ -32,6 +32,7 @@
 #include "core/settings_dye.h"
 #include "core/yieldspec.h"
 #include "history/recipestorage.h"
+#include "ai/shotsummarizer.h"
 #include "mcp/mcpresourceregistry.h"
 #include "network/webdebuglogger.h"
 #include "ble/protocol/de1characteristics.h"
@@ -571,13 +572,6 @@ private slots:
         QVERIFY(!f.writesTo(DE1::Characteristic::FRAME_WRITE).isEmpty());
     }
 
-    void loadProfileIsParamsBased() {
-        McpTestFixture f;
-        loadDFlowProfile(f);
-        QVERIFY(f.profileManager.isCurrentProfileParamsBased());
-        QCOMPARE(f.profileManager.currentEditorType(), "dflow");
-    }
-
     void loadProfileFrameCount() {
         McpTestFixture f;
         loadDFlowProfile(f);
@@ -848,59 +842,49 @@ private slots:
         QCOMPARE(targetEspressoVol, static_cast<uint8_t>(200));
     }
 
-    // steam-heater-policy, the REPORTED FIELD BUG. uploadCurrentProfile() used
-    // to hand-roll its own steam-target rule that knew only two of the five
-    // inputs, so a profile upload re-sent steam = 0 for anyone with the
-    // keep-warm setting off — silently undoing the heater state a recipe
-    // activation had just applied, because the upload it triggered was deferred
-    // behind m_uploadInFlight and landed AFTERWARDS. Byte 0-1 of the ShotSettings
-    // payload is TargetSteamTemp (U8P0 in byte 1 for the DE1's layout; byte 0 is
-    // the steam-flow/settings bitmask), so assert on what actually went out.
-    void uploadCurrentProfileDoesNotClobberAPermittedSteamHeater() {
-        McpTestFixture f;
-        loadDFlowProfile(f);
-        // The precondition that used to break: no STATE permission at all.
-        f.settings.brew()->setKeepWarmWhenIdle(false);
-        f.settings.brew()->setLetRecipeDecide(true);
-        f.settings.brew()->setSteamTemperature(152.0);
-        f.settings.brew()->setSteamDisabled(false);
-        // ...and a live steam event, which is what a milk recipe's shot start
-        // grants. The upload must respect it rather than re-deriving from the
-        // settings and finding nothing.
-        f.steamHeaterPolicy.setEventPermission(true);
-
-        f.transport.clearWrites();
-        f.device.m_lastShotSettingsPayload.clear();
-        f.profileManager.uploadCurrentProfile();
-
-        auto settingsWrites = f.writesTo(SHOT_SETTINGS);
-        QVERIFY(!settingsWrites.isEmpty());
-        const QByteArray data = settingsWrites.last();
-        QVERIFY(data.size() >= 2);
-        QCOMPARE(static_cast<uint8_t>(data[1]), static_cast<uint8_t>(152));
+    void uploadCurrentProfileUsesResolvedSteamTarget_data() {
+        QTest::addColumn<bool>("off");
+        QTest::addColumn<bool>("delay");
+        QTest::addColumn<bool>("shot");
+        QTest::addColumn<bool>("steaming");
+        QTest::addColumn<int>("target");
+        QTest::newRow("on selection") << false << false << false << false << 152;
+        QTest::newRow("waiting")      << false << true  << false << false << 0;
+        QTest::newRow("first shot")   << false << true  << true  << false << 152;
+        QTest::newRow("heater off")   << true  << false << false << false << 0;
+        QTest::newRow("GHC steam")    << true  << false << false << true  << 152;
     }
 
-    // The other direction, so the test above cannot pass by simply always
-    // sending the configured temperature: with nothing permitting the heater the
-    // upload must still command 0.
-    void uploadCurrentProfileSendsZeroWhenNothingPermitsTheHeater() {
+    void uploadCurrentProfileUsesResolvedSteamTarget() {
+        QFETCH(bool, off);
+        QFETCH(bool, delay);
+        QFETCH(bool, shot);
+        QFETCH(bool, steaming);
+        QFETCH(int, target);
         McpTestFixture f;
         loadDFlowProfile(f);
-        f.settings.brew()->setKeepWarmWhenIdle(false);
-        f.settings.brew()->setLetRecipeDecide(true);
-        f.settings.brew()->setSteamTemperature(152.0);
-        f.settings.brew()->setSteamDisabled(false);
-        f.steamHeaterPolicy.setEventPermission(false);
+        auto* brew = f.settings.brew();
+        brew->setKeepWarmWhenIdle(false);
+        brew->setLetRecipeDecide(true);
+        brew->setSteamDisabled(false);
+        brew->setSelectedSteamCup(off ? SettingsBrew::HeaterOffPitcherIndex : 0);
+        brew->setSteamTemperature(152.0);
+        if (delay)
+            f.steamHeaterPolicy.setActiveRecipe({{"id", 1}, {"profileTitle", "P"},
+                {"steamJson", R"({"pitcherName":"Small","waitForShot":true})"}});
+        if (shot)
+            QVERIFY(f.steamHeaterPolicy.espressoStarted());
+        f.steamHeaterPolicy.setEventPermission(steaming);
 
         f.transport.clearWrites();
         f.device.m_lastShotSettingsPayload.clear();
         f.profileManager.uploadCurrentProfile();
 
-        auto settingsWrites = f.writesTo(SHOT_SETTINGS);
+        const auto settingsWrites = f.writesTo(SHOT_SETTINGS);
         QVERIFY(!settingsWrites.isEmpty());
         const QByteArray data = settingsWrites.last();
         QVERIFY(data.size() >= 2);
-        QCOMPARE(static_cast<uint8_t>(data[1]), static_cast<uint8_t>(0));
+        QCOMPARE(static_cast<uint8_t>(data[1]), static_cast<uint8_t>(target));
     }
 
     void uploadCurrentProfileRespectsWaterVolumeMode() {
@@ -955,7 +939,7 @@ private slots:
         f.transport.clearWrites();
 
         QSignalSpy spy(&f.profileManager, &ProfileManager::profileUploadBlocked);
-        ScopedWarningFilter filter("BLOCKED during active phase|^\\[Profiles\\]\\[ProfileManager\\]   #");
+        ScopedWarningFilter filter("BLOCKED during active phase");
         f.profileManager.uploadCurrentProfile();
 
         // Should NOT write to BLE
@@ -1121,7 +1105,7 @@ private slots:
             "targetWeight", "brewByRatioActive", "brewByRatioDose", "brewByRatio",
             "availableProfiles", "selectedProfiles", "allBuiltInProfiles",
             "cleaningProfiles", "downloadedProfiles", "userCreatedProfiles",
-            "allProfilesList", "isCurrentProfileParamsBased", "currentEditorType",
+            "allProfilesList", "currentEditorType",
             "profileTargetTemperature", "profileTargetWeight",
             "profileHasRecommendedDose", "profileRecommendedDose", "currentProfilePtr"
         };
@@ -1243,6 +1227,32 @@ private slots:
         // ...but no identity is claimed: nothing to put after "Based on".
         QVERIFY2(f.profileManager.profileKbDerivedFrom(renamed).isEmpty(),
                  "an ambiguous match must not name a single source");
+        // Nor put it on one UGS chart row (Genius Grind).
+        QVERIFY(f.profileManager.kbIdForTitle(renamed).isEmpty());
+    }
+
+    void customTitledDFlowResolvesThroughTheCatalog() {
+        // Mark Palmos's everyday "D-Flow / 42": the title alone resolves to nothing, the
+        // D-Flow editor type to D-Flow. Genius Grind and its "on the chart" check must
+        // use the catalog's answer, as saved shots do.
+        McpTestFixture f;
+        QFile src(QStringLiteral(":/profiles/d_flow_default.json"));
+        QVERIFY(src.open(QIODevice::ReadOnly));
+        QJsonObject obj = QJsonDocument::fromJson(src.readAll()).object();
+        const QString title = QStringLiteral("D-Flow / 42");
+        obj[QStringLiteral("title")] = title;
+        obj.remove(QStringLiteral("read_only"));
+        const QString dir = f.profileManager.userProfilesPath();
+        QVERIFY(QDir().mkpath(dir));
+        QFile out(dir + QStringLiteral("/d_flow_42.json"));
+        QVERIFY(out.open(QIODevice::WriteOnly));
+        out.write(QJsonDocument(obj).toJson());
+        out.close();
+        f.profileManager.refreshProfiles();
+
+        QVERIFY(ShotSummarizer::computeProfileKbId(title).isEmpty());
+        QCOMPARE(f.profileManager.kbIdForTitle(title), QStringLiteral("d-flow"));
+        QCOMPARE(f.profileManager.grindDirectionBetween(title, title), QStringLiteral("same"));
     }
 
     // === QML guard: no visibility gated on a shot's persisted profileKbId ===
@@ -1866,9 +1876,6 @@ private slots:
         QVERIFY2(!evaluate("ProfileManager.profileTargetTemperature").isNull(),
                  "ProfileManager.profileTargetTemperature must not be undefined in QML");
         QCOMPARE(evaluate("ProfileManager.profileTargetTemperature").toDouble(), 93.0);
-
-        QVERIFY2(!evaluate("ProfileManager.isCurrentProfileParamsBased").isNull(),
-                 "ProfileManager.isCurrentProfileParamsBased must not be undefined in QML");
 
         QVERIFY2(!evaluate("ProfileManager.currentEditorType").isNull(),
                  "ProfileManager.currentEditorType must not be undefined in QML");
@@ -2838,7 +2845,8 @@ private slots:
         QVERIFY(f.profileManager.brewSettingsSnapshot().revision != recipeRevision);
         const QString activeRecipeDoseRevision = f.profileManager.brewSettingsSnapshot().revision;
 
-        f.settings.dye()->persistYieldSpecToBag(42.0, YieldSpec::modeAbsolute());
+        f.settings.dye()->refreshBagCaches({{QStringLiteral("yieldValue"), 42.0},
+                                            {QStringLiteral("yieldMode"), YieldSpec::modeAbsolute()}});
         QVERIFY(f.profileManager.brewSettingsSnapshot().revision != activeRecipeDoseRevision);
     }
 
@@ -2937,7 +2945,6 @@ private slots:
         f.profileManager.createNewDFlowProfile("D-Flow / Custom");
 
         QCOMPARE(f.profileManager.currentEditorType(), "dflow");
-        QVERIFY(f.profileManager.isCurrentProfileParamsBased());
         QVERIFY(f.profileManager.isProfileModified());
         QVERIFY(f.profileManager.frameCount() > 0);
     }
@@ -2948,7 +2955,6 @@ private slots:
         f.profileManager.createNewAFlowProfile("A-Flow / Custom");
 
         QCOMPARE(f.profileManager.currentEditorType(), "aflow");
-        QVERIFY(f.profileManager.isCurrentProfileParamsBased());
     }
 
     void createNewPressureProfileSetsEditorType() {
@@ -2956,7 +2962,6 @@ private slots:
         f.profileManager.createNewPressureProfile("My Pressure");
 
         QCOMPARE(f.profileManager.currentEditorType(), "pressure");
-        QVERIFY(f.profileManager.isCurrentProfileParamsBased());
     }
 
     void createNewFlowProfileSetsEditorType() {
@@ -2964,7 +2969,6 @@ private slots:
         f.profileManager.createNewFlowProfile("My Flow");
 
         QCOMPARE(f.profileManager.currentEditorType(), "flow");
-        QVERIFY(f.profileManager.isCurrentProfileParamsBased());
     }
 
     void createNewProfileCreatesBlankAdvanced() {
@@ -3038,7 +3042,7 @@ private slots:
             MachineState::Phase::Cleaning
         };
 
-        ScopedWarningFilter filter("BLOCKED during active phase|^\\[Profiles\\]\\[ProfileManager\\]   #");
+        ScopedWarningFilter filter("BLOCKED during active phase");
         for (MachineState::Phase phase : blockedPhases) {
             McpTestFixture f;
             loadDFlowProfile(f);
@@ -3118,7 +3122,7 @@ private slots:
     void pendingUploadRetriesOnIdle() {
         McpTestFixture f;
         loadDFlowProfile(f);
-        ScopedWarningFilter filter("BLOCKED during active phase|^\\[Profiles\\]\\[ProfileManager\\]   #");
+        ScopedWarningFilter filter("BLOCKED during active phase");
 
         // Block upload during Pouring
         f.machineState.m_phase = MachineState::Phase::Pouring;
@@ -3141,7 +3145,7 @@ private slots:
     void pendingUploadClearedOnDisconnect() {
         McpTestFixture f;
         loadDFlowProfile(f);
-        ScopedWarningFilter filter("BLOCKED during active phase|^\\[Profiles\\]\\[ProfileManager\\]   #");
+        ScopedWarningFilter filter("BLOCKED during active phase");
 
         // Block upload during Pouring
         f.machineState.m_phase = MachineState::Phase::Pouring;
@@ -4917,32 +4921,6 @@ private slots:
         QCOMPARE(f.profileManager.currentEditorType(), "pressure");
     }
 
-    // === isCurrentProfileParamsBased for all editor types ===
-
-    void isCurrentProfileParamsBasedForAllTypes() {
-        McpTestFixture f;
-
-        // D-Flow → params-based
-        loadDFlowProfile(f, "D-Flow / Test");
-        QVERIFY(f.profileManager.isCurrentProfileParamsBased());
-
-        // A-Flow → params-based
-        f.profileManager.createNewAFlowProfile("A-Flow / Test");
-        QVERIFY(f.profileManager.isCurrentProfileParamsBased());
-
-        // Pressure → params-based
-        f.profileManager.createNewPressureProfile("My Pressure");
-        QVERIFY(f.profileManager.isCurrentProfileParamsBased());
-
-        // Flow → params-based
-        f.profileManager.createNewFlowProfile("My Flow");
-        QVERIFY(f.profileManager.isCurrentProfileParamsBased());
-
-        // Advanced → NOT params-based
-        f.profileManager.createNewProfile("Advanced");
-        QVERIFY(!f.profileManager.isCurrentProfileParamsBased());
-    }
-
     // =========================================================================
     // Auto-retry on failed profile uploads
     // =========================================================================
@@ -5212,7 +5190,7 @@ private slots:
         // active-phase gap.
         McpTestFixture f;
         loadDFlowProfile(f);
-        ScopedWarningFilter filter("BLOCKED during active phase|^\\[Profiles\\]\\[ProfileManager\\]   #");
+        ScopedWarningFilter filter("BLOCKED during active phase");
 
         // Prime: one retryable failure arms the retry timer and sets
         // attempts=1.

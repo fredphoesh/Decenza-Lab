@@ -16,6 +16,7 @@
 #include "core/settings.h"
 #include "core/settings_dye.h"
 #include "history/coffeebagstorage.h"
+#include "shotrowfixtures.h"
 #include "remote/bagservice_qml.h"
 #include "remote/bagservicesource.h"
 #include "rep_bagservice_source.h"
@@ -31,16 +32,19 @@ bool prepareBagDatabase(const QString& path, qint64* linkedBagId)
         ok = db.open();
         if (ok) {
             QSqlQuery shots(db);
-            ok = shots.exec(QStringLiteral("CREATE TABLE shots (id INTEGER PRIMARY KEY, bag_id INTEGER)"))
-                && CoffeeBagStorage::ensureTableStatic(db);
+            // A bag delete unlinks recipes, so the fixture carries the table it writes.
+            ok = shots.exec(QStringLiteral("CREATE TABLE shots (id INTEGER PRIMARY KEY, bean_values_id INTEGER)"))
+                && shots.exec(QStringLiteral("CREATE TABLE recipes (id INTEGER PRIMARY KEY, bag_id INTEGER)"))
+                && ShotRowFixtures::createBagTables(db);
             if (ok && linkedBagId) {
                 CoffeeBag bag;
                 bag.roasterName = QStringLiteral("Fixture roaster");
                 bag.coffeeName = QStringLiteral("Linked bag");
                 *linkedBagId = CoffeeBagStorage::insertBagStatic(db, bag);
                 QSqlQuery shot(db);
-                shot.prepare(QStringLiteral("INSERT INTO shots (bag_id) VALUES (:bagId)"));
-                shot.bindValue(QStringLiteral(":bagId"), *linkedBagId);
+                shot.prepare(QStringLiteral("INSERT INTO shots (bean_values_id) VALUES (:valuesId)"));
+                shot.bindValue(QStringLiteral(":valuesId"),
+                               CoffeeBagStorage::currentValuesIdStatic(db, *linkedBagId));
                 ok = *linkedBagId > 0 && shot.exec();
             }
         }
@@ -79,7 +83,7 @@ public:
     { finishedCountRequestIds.append(std::move(requestId)); }
     void requestBag(QString, qint64) override {}
     void execute(QString requestId, QString operation, qint64 bagId,
-                 QVariantMap, bool, QVariantMap expectedEditable,
+                 QVariantMap, QVariantMap expectedEditable,
                  qint64 expectedActiveBagId) override
     {
         calls.append({std::move(requestId), std::move(operation), bagId,
@@ -344,7 +348,7 @@ private slots:
         const qsizetype committedBeforeUpdate = committedRows.size();
         const QString successRequestId = service->requestUpdateBag(bagId,
             {{QStringLiteral("yieldValue"), 45.0}, {QStringLiteral("yieldMode"), QStringLiteral("ratio")}},
-            false, opened, bagId);
+            opened, bagId);
         QTRY_COMPARE_WITH_TIMEOUT(updated.size(), 1, 5000);
         QVERIFY(updated.last().at(1).toBool());
         QTRY_COMPARE_WITH_TIMEOUT(completed.size(), 1, 5000);
@@ -361,7 +365,7 @@ private slots:
         // A stale dialog from the same selected bag cannot overwrite the new spec.
         const QString staleRequestId = service->requestUpdateBag(bagId,
             {{QStringLiteral("yieldValue"), 31.0}, {QStringLiteral("yieldMode"), QStringLiteral("absolute")}},
-            false, opened, bagId);
+            opened, bagId);
         QTRY_COMPARE_WITH_TIMEOUT(updated.size(), 2, 5000);
         QVERIFY(!updated.last().at(1).toBool());
         QCOMPARE(failed.last().at(2).toString(), QStringLiteral("staleData"));
@@ -375,7 +379,7 @@ private slots:
         dye.setActiveBagId(static_cast<int>(linkedBagId));
         const QString wrongActiveBagRequestId = service->requestUpdateBag(bagId,
             {{QStringLiteral("yieldValue"), 32.0}, {QStringLiteral("yieldMode"), QStringLiteral("absolute")}},
-            false, {{QStringLiteral("yieldValue"), 45.0},
+            {{QStringLiteral("yieldValue"), 45.0},
                     {QStringLiteral("yieldMode"), QStringLiteral("ratio")}}, bagId);
         QTRY_COMPARE_WITH_TIMEOUT(updated.size(), 3, 5000);
         QVERIFY(!updated.last().at(1).toBool());
@@ -429,7 +433,30 @@ private slots:
             });
         QTRY_VERIFY_WITH_TIMEOUT(finalRowRead, 5000);
 
-
+        // Update Bag clamps to the range the session resolves within, so the bag
+        // never stores a design the brewed shot cannot match (1:150 against a
+        // 1:100 session bound); a value of 0 or less clears the anchor.
+        dye.setActiveBagId(static_cast<int>(bagId));
+        QTRY_COMPARE_WITH_TIMEOUT(dye.activeBagYieldValue(), 52.0, 5000);
+        struct Clamp { double value; QString mode; double storedValue; QString storedMode; };
+        QVariantMap expected{{QStringLiteral("yieldValue"), 52.0},
+                             {QStringLiteral("yieldMode"), QStringLiteral("absolute")}};
+        for (const Clamp& c : {Clamp{150.0, "ratio", 100.0, "ratio"},
+                               Clamp{0.1, "ratio", 0.5, "ratio"},
+                               Clamp{900.0, "absolute", 500.0, "absolute"},
+                               Clamp{-5.0, "absolute", 0.0, "none"}}) {
+            const qsizetype before = completed.size();
+            service->requestUpdateBag(bagId,
+                {{QStringLiteral("yieldValue"), c.value}, {QStringLiteral("yieldMode"), c.mode}},
+                expected, bagId);
+            QTRY_COMPARE_WITH_TIMEOUT(completed.size(), before + 1, 5000);
+            QVERIFY(completed.last().at(3).toBool());
+            QCOMPARE(dye.activeBagYieldValue(), c.storedValue);
+            QCOMPARE(dye.activeBagYieldMode(), c.storedMode);
+            expected = {{QStringLiteral("yieldValue"), c.storedValue},
+                        {QStringLiteral("yieldMode"), c.storedMode}};
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(storage.isDbWorkIdle(), 5000);
     }
 
     void nativeSourceReadsAndAppliesBagLifecycleTransitions()

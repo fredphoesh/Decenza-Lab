@@ -15,8 +15,10 @@
 // fields (id, grinder/bean strings, ratios, change diffs) are compared
 // directly to expected JSON literals.
 
+#include <cmath>
 #include <QtTest>
 #include <tuple>
+#include <QDateTime>
 #include <QSet>
 #include <QFile>
 #include <QSqlDatabase>
@@ -84,6 +86,10 @@ private:
     }
 
     QString m_templateDbPath;
+
+    // grindSuggestionFor takes the KB id the profile catalog resolves; these fixtures'
+    // titles resolve by title alone.
+    static QString kbOf(const QString& title) { return ShotSummarizer::computeProfileKbId(title); }
 
     // Stand up a fresh DB at `path` with the full ShotHistoryStorage schema.
     // The schema template is built exactly once in initTestCase(); each test's
@@ -657,25 +663,6 @@ private slots:
             QCOMPARE(ShotHistoryStorage::previousShotIdStatic(db, latest), renamed);
             QCOMPARE(ShotHistoryStorage::previousShotIdStatic(db, renamed), mid);
             QCOMPARE(ShotHistoryStorage::previousShotIdStatic(db, mid), preMigration);
-        });
-    }
-
-    // Newer and Older on the web page step by (timestamp, id): two imported shots
-    // that share a second are both reachable, and the ends answer 0.
-    void neighbourShots_orderByTimestampThenId()
-    {
-        const QString path = freshDbPath();
-        initAndClose(path);
-        withRawDb(path, QStringLiteral("neighbours"), [&](QSqlDatabase& db) {
-            const qint64 a = insertShot(db, { .timestamp = 1000, .profileName = QStringLiteral("A") });
-            const qint64 b = insertShot(db, { .timestamp = 1000, .profileName = QStringLiteral("B") });
-            const qint64 c = insertShot(db, { .timestamp = 1200, .profileName = QStringLiteral("C") });
-            QCOMPARE(ShotHistoryStorage::neighbourShotIdStatic(db, c, false), b);
-            QCOMPARE(ShotHistoryStorage::neighbourShotIdStatic(db, b, false), a);
-            QCOMPARE(ShotHistoryStorage::neighbourShotIdStatic(db, a, true), b);
-            QCOMPARE(ShotHistoryStorage::neighbourShotIdStatic(db, b, true), c);
-            QCOMPARE(ShotHistoryStorage::neighbourShotIdStatic(db, a, false), qint64(0));
-            QCOMPARE(ShotHistoryStorage::neighbourShotIdStatic(db, c, true), qint64(0));
         });
     }
 
@@ -2053,7 +2040,7 @@ private slots:
     //
     // Fixtures default beanBrand/beanType empty and use close
     // timestamps, so every dialed-in shot is one undated roast batch.
-    // A shot qualifies as dialed-in via enjoyment >= 50 (insertShot
+    // A shot qualifies as dialed-in via enjoyment >= 75 (insertShot
     // writes no roast_date / drink_tds; targetWeight → yield_override,
     // not profile_json, so the on-target path is not exercised here).
     // ------------------------------------------------------------------
@@ -2290,6 +2277,11 @@ private slots:
             // discriminate. The settings can.
             QCOMPARE(r.value(QStringLiteral("conversionKey")).toDouble(), 2.0);
 
+            // This basket's shots lie exactly on 12 + (UGS − 2)·2 (8/10/12 at UGS
+            // 0/1/2), so every number it publishes, median or derived, is on that
+            // line; one drawn from the other basket sits 6 steps lower. An exact
+            // value, not a cutoff, so moving a profile on the UGS chart cannot
+            // break it.
             const QJsonArray profiles = r.value(QStringLiteral("profiles")).toArray();
             QVERIFY(!profiles.isEmpty());
             int checked = 0;
@@ -2302,13 +2294,13 @@ private slots:
                 const double rgs = po.value(QStringLiteral("rgs")).toString().toDouble(&ok);
                 if (!ok) continue;
                 ++checked;
-                QVERIFY2(rgs >= 7.0,
+                const QString name = po.value(QStringLiteral("profileName")).toString();
+                const double expected = 12.0 + (po.value(QStringLiteral("ugs")).toDouble() - 2.0) * 2.0;
+                QVERIFY2(std::abs(rgs - expected) < 0.01,
                          qPrintable(QStringLiteral(
-                             "profile %1 published rgs %2 for a shot on the coarse "
-                             "basket; that basket dials 8/10/12 and the other 2/4/6, "
-                             "so anything under 7 came from the other package")
-                             .arg(po.value(QStringLiteral("profileName")).toString())
-                             .arg(rgs)));
+                             "profile %1 published rgs %2, expected %3 from the coarse "
+                             "basket's own shots; the other basket's would be 6 lower")
+                             .arg(name).arg(rgs).arg(expected)));
             }
             QVERIFY2(checked > 0,
                      "no profile published a numeric rgs — the assertion above "
@@ -2347,10 +2339,11 @@ private slots:
                      QStringLiteral("approximate"));
             QCOMPARE(r.value(QStringLiteral("conversionKey")).toDouble(), 2.0);
             QVERIFY(r.contains(QStringLiteral("coffeeAnchor")));
-            // Seeded profiles are in the current batch → history median.
+            // calSeed rates every shot 80, so a seeded profile's own setting is its
+            // top-rated shot.
             const QJsonObject lo = calProfile(r, QStringLiteral("Londinium"));
             QCOMPARE(lo.value(QStringLiteral("source")).toString(),
-                     QStringLiteral("history"));
+                     QStringLiteral("rated"));
             QCOMPARE(lo.value(QStringLiteral("rgs")).toString(), QStringLiteral("2"));
             // Validated span 0.0..2.0; cap 1.5 → numeric in [-1.5, 3.5].
             // Adaptive v2 (UGS 1.25) is in range but unseeded → derived;
@@ -2419,9 +2412,9 @@ private slots:
         });
     }
 
-    // History's three pairs say 2 steps/UGS; the anchors say 4. A marked pair
-    // defines the span outright (Decenza-Descendant), and the disagreement is reported.
-    void calibrationAnchors_overrideHistoryAndReportDisagreement()
+    // History's three pairs say 2 steps/UGS; the anchors say 4. The anchor joins
+    // the median rather than replacing it, and the disagreement is reported.
+    void calibrationAnchors_combineWithHistoryAndReportDisagreement()
     {
         const QString path = freshDbPath();
         initAndClose(path);
@@ -2444,8 +2437,8 @@ private slots:
             const QJsonObject r = DialingBlocks::buildGrinderCalibrationBlock(
                 db, QStringLiteral("Niche Zero"), AdviceScope(projectionForShot(db, coarse).equipmentId),
                 QStringLiteral("espresso"), coarse);
-            QCOMPARE(r.value(QStringLiteral("basis")).toString(), QStringLiteral("anchors"));
-            QCOMPARE(r.value(QStringLiteral("conversionKey")).toDouble(), 4.0);
+            QCOMPARE(r.value(QStringLiteral("basis")).toString(), QStringLiteral("both"));
+            QCOMPARE(r.value(QStringLiteral("conversionKey")).toDouble(), 2.0);  // median of 2, 2, 2, 4
             const QJsonObject marked = r.value(QStringLiteral("markedAnchors")).toObject();
             QCOMPARE(marked.value(QStringLiteral("status")).toString(), QStringLiteral("valid"));
             QCOMPARE(marked.value(QStringLiteral("agreesWithHistory")).toBool(), false);
@@ -2477,12 +2470,7 @@ private slots:
                 return DialingBlocks::markGrindCalibrationAnchor(db, id, QString::fromLatin1(side));
             };
             QCOMPARE(mark(fine, "fine"), QString());
-            // Another bag replaces the old pair instead of refusing: the other side
-            // is cleared so the new bag's second anchor can follow.
-            QCOMPARE(mark(otherBag, "coarse"), QString());
-            QCOMPARE(EquipmentStorage::loadCalibrationAnchorsStatic(
-                         db, projectionForShot(db, fine).equipmentId).fineShotId, qint64(0));
-            QCOMPARE(mark(fine, "fine"), QString());
+            QCOMPARE(mark(otherBag, "coarse"), QStringLiteral("differentCoffee"));
             QCOMPARE(mark(tooClose, "coarse"), QStringLiteral("tooClose"));
             QCOMPARE(mark(light, "coarse"), QStringLiteral("tooLight"));
             QCOMPARE(mark(unplaced, "coarse"), QStringLiteral("noUgs"));
@@ -2491,7 +2479,7 @@ private slots:
             const CalibrationAnchors stored = EquipmentStorage::loadCalibrationAnchorsStatic(
                 db, projectionForShot(db, fine).equipmentId);
             QCOMPARE(stored.fineShotId, fine);
-            QCOMPARE(stored.coarseShotId, qint64(0));  // re-marking fine cleared otherBag; refusals wrote nothing
+            QCOMPARE(stored.coarseShotId, qint64(0));  // every refusal wrote nothing
 
             // Migration 46's trigger: deleting an anchor shot clears its side.
             QSqlQuery del(db);
@@ -2501,40 +2489,46 @@ private slots:
         });
     }
 
-    // Genius Grind: a rated shot is the baseline until the bean's reference is
-    // marked, which then wins; the package's anchors supply the span.
-    void geniusSuggestion_referenceThenRating()
+    // A full pair blocks a one-sided move to another bag ("differentCoffee"), so
+    // replacePair is the only way to start a new pair; a refusal keeps the old one.
+    void calibrationAnchors_replacePairStartsANewPair()
     {
         const QString path = freshDbPath();
         initAndClose(path);
-        withRawDb(path, QStringLiteral("genius_reference"), [&](QSqlDatabase& db) {
-            const qint64 fine = anchorSeed(db, QStringLiteral("g-fine"), 1000,
+        withRawDb(path, QStringLiteral("calib_anchor_replace"), [&](QSqlDatabase& db) {
+            const qint64 fine = anchorSeed(db, QStringLiteral("p-fine"), 1000,
                     QStringLiteral("Londinium"), QStringLiteral("londinium"), QStringLiteral("2"));
-            const qint64 coarse = anchorSeed(db, QStringLiteral("g-coarse"), 1100,
+            const qint64 coarse = anchorSeed(db, QStringLiteral("p-coarse"), 1100,
                     QStringLiteral("Rao Allongé"), QStringLiteral("allonge"), QStringLiteral("18"));
+            const qint64 sameBag = anchorSeed(db, QStringLiteral("p-same"), 1150,
+                    QStringLiteral("Londinium"), QStringLiteral("londinium"), QStringLiteral("2"));
+            const qint64 newBag = anchorSeed(db, QStringLiteral("p-new"), 1200,
+                    QStringLiteral("Londinium"), QStringLiteral("londinium"), QStringLiteral("3"),
+                    QStringLiteral("OtherRoaster"));
+            const qint64 unplaced = anchorSeed(db, QStringLiteral("p-custom"), 1300,
+                    QStringLiteral("My Secret Pull"), QString(), QStringLiteral("3"),
+                    QStringLiteral("OtherRoaster"));
+            const auto mark = [&](qint64 id, bool replacePair) {
+                return DialingBlocks::markGrindCalibrationAnchor(db, id, QStringLiteral("fine"),
+                                                                 nullptr, 0, replacePair);
+            };
             QCOMPARE(DialingBlocks::markGrindCalibrationAnchor(db, fine, QStringLiteral("fine")), QString());
             QCOMPARE(DialingBlocks::markGrindCalibrationAnchor(db, coarse, QStringLiteral("coarse")), QString());
             const qint64 pkg = projectionForShot(db, fine).equipmentId;
-            const qint64 ref = anchorSeed(db, QStringLiteral("g-ref"), 1200,
-                    QStringLiteral("Londinium"), QStringLiteral("londinium"), QStringLiteral("4"),
-                    QString());
-            const auto genius = [&](const QString& title) {
-                return DialingBlocks::geniusSuggestionFor(db, pkg, QString(), QStringLiteral("TestBean"),
-                                                          QString(), title);
-            };
-            QSqlQuery rate(db);
-            QVERIFY(rate.exec(QStringLiteral("UPDATE shots SET enjoyment = 80, grinder_setting = '6' "
-                                             "WHERE id = %1").arg(ref)));
-            const QVariantMap rated = genius(QStringLiteral("Londinium"));
-            QCOMPARE(rated.value(QStringLiteral("basis")).toString(), QStringLiteral("rating"));
-            QCOMPARE(rated.value(QStringLiteral("setting")).toString().toDouble(), 6.0);
-            QVERIFY(rate.exec(QStringLiteral("UPDATE shots SET enjoyment = 0, grinder_setting = '4' "
-                                             "WHERE id = %1").arg(ref)));
-            QCOMPARE(DialingBlocks::markBeanReferenceShot(db, ref, nullptr, pkg), QString());
-            QCOMPARE(genius(QStringLiteral("Londinium")).value(QStringLiteral("basis")).toString(),
-                     QStringLiteral("reference"));
-            QCOMPARE(genius(QStringLiteral("Londinium")).value(QStringLiteral("setting")).toString().toDouble(), 4.0);
-            QCOMPARE(genius(QStringLiteral("Rao Allongé")).value(QStringLiteral("setting")).toString().toDouble(), 20.0);
+
+            // A plain mark from the same bag swaps one side and keeps the other.
+            QCOMPARE(mark(sameBag, false), QString());
+            QCOMPARE(EquipmentStorage::loadCalibrationAnchorsStatic(db, pkg).fineShotId, sameBag);
+            QCOMPARE(EquipmentStorage::loadCalibrationAnchorsStatic(db, pkg).coarseShotId, coarse);
+
+            QCOMPARE(mark(newBag, false), QStringLiteral("differentCoffee"));
+            QCOMPARE(mark(unplaced, true), QStringLiteral("noUgs"));
+            QCOMPARE(EquipmentStorage::loadCalibrationAnchorsStatic(db, pkg).coarseShotId, coarse);
+
+            QCOMPARE(mark(newBag, true), QString());
+            const CalibrationAnchors stored = EquipmentStorage::loadCalibrationAnchorsStatic(db, pkg);
+            QCOMPARE(stored.fineShotId, newBag);
+            QCOMPARE(stored.coarseShotId, qint64(0));
         });
     }
 
@@ -2551,8 +2545,7 @@ private slots:
                     QStringLiteral("Rao Allongé"), QStringLiteral("allonge"), QStringLiteral("18"));
             QCOMPARE(DialingBlocks::markGrindCalibrationAnchor(db, fine, QStringLiteral("fine")), QString());
             QCOMPARE(DialingBlocks::markGrindCalibrationAnchor(db, coarse, QStringLiteral("coarse")), QString());
-            QSqlQuery edit(db);
-            QVERIFY(edit.exec(QStringLiteral("UPDATE shots SET bean_brand = 'OtherRoaster' WHERE id = %1").arg(coarse)));
+            QVERIFY(ShotRowFixtures::editShotBean(db, coarse, [](CoffeeBag& b) { b.roasterName = "OtherRoaster"; }));
 
             const qint64 pkg = projectionForShot(db, fine).equipmentId;
             const QVariantMap status = DialingBlocks::grindCalibrationForPackage(db, pkg);
@@ -2561,9 +2554,9 @@ private slots:
         });
     }
 
-    // The recipe wizard's starting grind: the block's own number for the picked
-    // profile on this bag, and nothing where the block publishes none.
-    void grindSuggestion_onlyWhereCalibrationPublishes()
+    // A profile with no own setting: the starting shot moved by the key inside the
+    // validated range, a refusal with the UGS move outside it.
+    void grindSuggestion_derivesInsideRangeRefusesOutside()
     {
         const QString path = freshDbPath();
         initAndClose(path);
@@ -2578,20 +2571,511 @@ private slots:
                 cur = calSeed(db, QStringLiteral("g-gs-%1").arg(i), 1200 + i,
                         QStringLiteral("Gentle & Sweet"), QStringLiteral("gentle-and-sweet"), QStringLiteral("6"));
             }
+            // Rated 75 but 12 g: it may start a suggestion, never feed the key. Mined, its
+            // A-Flow (UGS 1.5) pair with Londinium (slope 12) would fail the spread gate.
+            for (int i = 0; i < 2; ++i)
+                ggSeed(db, QStringLiteral("g-af-%1").arg(i), 1300 + i, QStringLiteral("A-Flow"),
+                       QStringLiteral("a-flow"), QStringLiteral("20"), 75, 12.0);
             const qint64 pkg = projectionForShot(db, cur).equipmentId;
             const auto suggest = [&](const char* brand, const char* profile) {
                 return DialingBlocks::grindSuggestionFor(db, pkg, QString::fromLatin1(brand),
-                    QStringLiteral("TestBean"), QString(), QString::fromLatin1(profile));
+                    QStringLiteral("TestBean"), QString(), kbOf(QString::fromLatin1(profile)));
             };
 
-            // Anchored on the latest Gentle & Sweet shot (UGS 2, setting 6):
+            // calSeed rates every shot 80, above the A-Flow 75s, so the newest of them
+            // starts it (Gentle & Sweet, UGS 2, setting 6):
             // Adaptive v2 (UGS 1.25) = 6 + (1.25 − 2)·2 = 4.5.
             const QVariantMap av = suggest("TestRoaster", "Adaptive v2");
             QCOMPARE(av.value(QStringLiteral("setting")).toString(), QStringLiteral("4.5"));
             QCOMPARE(av.value(QStringLiteral("source")).toString(), QStringLiteral("derived"));
-            QCOMPARE(av.value(QStringLiteral("anchorProfileName")).toString(), QStringLiteral("Gentle & Sweet"));
-            QVERIFY2(suggest("TestRoaster", "TurboTurbo").isEmpty(), "outside the range: no number");
-            QVERIFY2(suggest("OtherRoaster", "Adaptive v2").isEmpty(), "no shot of this bag: no number");
+            QCOMPARE(av.value(QStringLiteral("startProfileName")).toString(), QStringLiteral("Gentle & Sweet"));
+            // The rated-only A-Flow shots still give A-Flow its own setting.
+            const QVariantMap af = suggest("TestRoaster", "A-Flow");
+            QCOMPARE(af.value(QStringLiteral("setting")).toString(), QStringLiteral("20"));
+            QCOMPARE(af.value(QStringLiteral("source")).toString(), QStringLiteral("rated"));
+            // TurboTurbo (UGS 6) is 4 coarser than the Gentle & Sweet start (UGS 2).
+            const QVariantMap turbo = suggest("TestRoaster", "TurboTurbo");
+            QCOMPARE(turbo.value(QStringLiteral("reason")).toString(), QStringLiteral("outsideRange"));
+            QCOMPARE(turbo.value(QStringLiteral("ugsDelta")).toDouble(), 4.0);
+            QCOMPARE(turbo.value(QStringLiteral("ugsDirection")).toString(), QStringLiteral("coarser"));
+            QVERIFY(!turbo.contains(QStringLiteral("setting")));
+            // The cap: Extractamundo Dos (UGS 2.5) is past the range but within 1.5 of it,
+            // 6 + 0.5·2 = 7; Turbo Shot (UGS 5) is past the cap.
+            const QVariantMap ed = suggest("TestRoaster", "Extractamundo Dos");
+            QCOMPARE(ed.value(QStringLiteral("setting")).toString(), QStringLiteral("7"));
+            QCOMPARE(ed.value(QStringLiteral("source")).toString(), QStringLiteral("derived"));
+            QCOMPARE(suggest("TestRoaster", "Turbo Shot").value(QStringLiteral("reason")).toString(),
+                     QStringLiteral("outsideRange"));
+            QCOMPARE(suggest("OtherRoaster", "Adaptive v2").value(QStringLiteral("reason")).toString(),
+                     QStringLiteral("noShots"));
+            QCOMPARE(suggest("TestRoaster", "My Secret Pull").value(QStringLiteral("reason")).toString(),
+                     QStringLiteral("profileNotOnChart"));
+            QCOMPARE(DialingBlocks::grindSuggestionFor(db, 0, QStringLiteral("TestRoaster"),
+                         QStringLiteral("TestBean"), QString(), kbOf(QStringLiteral("Adaptive v2")))
+                         .value(QStringLiteral("reason")).toString(), QStringLiteral("noEquipment"));
+
+            // A bag with no roaster: its shots' rows store NULL and the caller passes a null
+            // QString, which binds SQL NULL. It must still find the bag's shots.
+            QSqlQuery all(db);
+            QVERIFY(all.exec(QStringLiteral("SELECT id FROM shots")));
+            QList<qint64> shotIds;
+            while (all.next())
+                shotIds << all.value(0).toLongLong();
+            for (qint64 shotId : shotIds)
+                QVERIFY(ShotRowFixtures::editShotBean(db, shotId, [](CoffeeBag& b) { b.roasterName.clear(); }));
+            const QVariantMap noRoaster = DialingBlocks::grindSuggestionFor(db, pkg, QString(),
+                QStringLiteral("TestBean"), QString(), kbOf(QStringLiteral("Adaptive v2")));
+            QCOMPARE(noRoaster.value(QStringLiteral("setting")).toString(), QStringLiteral("4.5"));
+
+            // A package with no grinder gives no number.
+            QVERIFY(all.exec(QStringLiteral("DELETE FROM equipment_items WHERE kind = 'grinder'")));
+            QVERIFY(DialingBlocks::grindSuggestionFor(db, pkg, QString(), QStringLiteral("TestBean"),
+                        QString(), kbOf(QStringLiteral("Adaptive v2"))).isEmpty());
+        });
+    }
+
+    // ---- Genius Grind starting shot and own settings (add-genius-grind-widget) ----
+    // Unrated shots qualify through the on-target path (final weight within 10% of
+    // the 36 g target), so a rating only ever comes from the `enjoyment` argument.
+    qint64 ggSeed(QSqlDatabase& db, const QString& uuid, qint64 ts, const QString& name,
+                  const QString& kbId, const QString& setting, int enjoyment,
+                  double finalWeight = 36.0, const QString& bean = QStringLiteral("TestBean"),
+                  const QString& beverage = QStringLiteral("espresso"))
+    {
+        return insertShot(db, ShotRow{
+            .uuid = uuid, .timestamp = ts, .profileName = name, .profileKbId = kbId,
+            .beverageType = beverage, .finalWeight = finalWeight,
+            .beanBrand = QStringLiteral("TestRoaster"), .beanType = bean,
+            .grinderModel = QStringLiteral("Niche Zero"), .grinderBurrs = QStringLiteral("63mm conical"),
+            .grinderSetting = setting, .enjoyment = enjoyment, .targetWeight = 36.0 });
+    }
+    // Unrated history with a key of 2 over UGS 0..2 (Londinium 2, D-Flow / Q 4,
+    // Gentle & Sweet 6), so a derived number needs no rated shot to exist.
+    void ggSeedKeyOfTwo(QSqlDatabase& db, qint64 ts0)
+    {
+        for (int i = 0; i < 2; ++i) {
+            ggSeed(db, QStringLiteral("k-lo-%1").arg(i), ts0 + i, QStringLiteral("Londinium"),
+                   QStringLiteral("londinium"), QStringLiteral("2"), 0);
+            ggSeed(db, QStringLiteral("k-dq-%1").arg(i), ts0 + 10 + i, QStringLiteral("D-Flow / Q"),
+                   QStringLiteral("d-flow-q-variant"), QStringLiteral("4"), 0);
+            ggSeed(db, QStringLiteral("k-gs-%1").arg(i), ts0 + 20 + i, QStringLiteral("Gentle & Sweet"),
+                   QStringLiteral("gentle-and-sweet"), QStringLiteral("6"), 0);
+        }
+    }
+
+    // An unrated D-Flow / Q shot stored with curves whose pour peaks at peakBar,
+    // so the calibration's analysis sees the profile's 6-9 bar band. peakBar < 0
+    // stores no samples at all.
+    qint64 ggSeedQ(QSqlDatabase& db, const QString& uuid, qint64 ts, const QString& setting,
+                   double peakBar, int enjoyment = 0)
+    {
+        QFile f(QStringLiteral(PROFILES_DIR) + QStringLiteral("/d_flow_q.json"));
+        if (!f.open(QIODevice::ReadOnly)) return -1;
+        const qint64 id = insertShot(db, ShotRow{
+            .uuid = uuid, .timestamp = ts, .profileName = QStringLiteral("D-Flow / Q"),
+            .profileKbId = QStringLiteral("d-flow-q-variant"), .beverageType = QStringLiteral("espresso"),
+            .finalWeight = 36.0, .beanBrand = QStringLiteral("TestRoaster"),
+            .beanType = QStringLiteral("TestBean"), .grinderModel = QStringLiteral("Niche Zero"),
+            .grinderBurrs = QStringLiteral("63mm conical"), .grinderSetting = setting,
+            .enjoyment = enjoyment, .profileJson = QString::fromUtf8(f.readAll()),
+            .targetWeight = 36.0 });
+        if (peakBar < 0) return id;
+        QList<HistoryPhaseMarker> phases;
+        QVector<QPointF> pr, fl, wt, dc, pg, fg;
+        ShotCurveFixtures::bandFixture(peakBar, phases, pr, fl, wt, dc, pg, fg);
+        const auto series = [](const QVector<QPointF>& pts) {
+            QJsonArray t, v;
+            for (const QPointF& p : pts) { t.append(p.x()); v.append(p.y()); }
+            return QJsonObject{{QStringLiteral("t"), t}, {QStringLiteral("v"), v}};
+        };
+        const QJsonObject root{{QStringLiteral("pressure"), series(pr)}, {QStringLiteral("flow"), series(fl)},
+                               {QStringLiteral("weight"), series(wt)}, {QStringLiteral("pressureGoal"), series(pg)},
+                               {QStringLiteral("flowGoal"), series(fg)}};
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("INSERT INTO shot_samples (shot_id, sample_count, data_blob) VALUES (?, ?, ?)"));
+        q.addBindValue(id);
+        q.addBindValue(pr.size());
+        q.addBindValue(qCompress(QJsonDocument(root).toJson(QJsonDocument::Compact), 9));
+        if (!q.exec()) return -1;
+        for (const HistoryPhaseMarker& m : phases) {
+            q.prepare(QStringLiteral("INSERT INTO shot_phases (shot_id, time_offset, label, frame_number, is_flow_mode) "
+                                     "VALUES (?, ?, ?, ?, ?)"));
+            q.addBindValue(id);
+            q.addBindValue(m.time);
+            q.addBindValue(m.label);
+            q.addBindValue(m.frameNumber);
+            q.addBindValue(m.isFlowMode ? 1 : 0);
+            if (!q.exec()) return -1;
+        }
+        return id;
+    }
+
+    // grinder-ugs-calibration: "Good shots SHALL be ordered by their Shot Summary
+    // criticisms" (genius-grind-least-criticised-start). Each case is its own bag.
+    void geniusGrind_leastCriticisedStart_data()
+    {
+        // peaks/settings/ratings newest last; expected = index of the starting shot
+        QTest::addColumn<QList<double>>("peaks");
+        QTest::addColumn<QStringList>("settings");
+        QTest::addColumn<QList<int>>("ratings");
+        QTest::addColumn<int>("expected");
+        QTest::newRow("clean older beats newer above band")
+            << QList<double>{8.0, 10.2} << QStringList{"5", "4.5"} << QList<int>{0, 0} << 0;
+        QTest::newRow("nearest the band when all missed it")
+            << QList<double>{10.4, 9.6, 10.1} << QStringList{"4", "4.5", "5"} << QList<int>{0, 0, 0} << 1;
+        QTest::newRow("newest of equals")
+            << QList<double>{8.0, 7.5, 8.2} << QStringList{"4", "4.5", "5"} << QList<int>{0, 0, 0} << 2;
+        QTest::newRow("rating outranks a criticism")
+            << QList<double>{10.2, 8.0} << QStringList{"4", "5"} << QList<int>{80, 0} << 0;
+        QTest::newRow("no samples counts as no criticism")
+            << QList<double>{10.2, -1.0} << QStringList{"4", "5"} << QList<int>{0, 0} << 1;
+    }
+
+    void geniusGrind_leastCriticisedStart()
+    {
+        QFETCH(QList<double>, peaks);
+        QFETCH(QStringList, settings);
+        QFETCH(QList<int>, ratings);
+        QFETCH(int, expected);
+        const QString path = freshDbPath();
+        initAndClose(path);
+        withRawDb(path, QStringLiteral("gg_least"), [&](QSqlDatabase& db) {
+            QList<qint64> ids;
+            for (qsizetype i = 0; i < peaks.size(); ++i) {
+                ids.append(ggSeedQ(db, QStringLiteral("q-%1").arg(i), 1000 + 10 * i, settings[i],
+                                   peaks[i], ratings[i]));
+                QVERIFY(ids.last() > 0);
+            }
+            const qint64 pkg = projectionForShot(db, ids.first()).equipmentId;
+            const QVariantMap r = DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"),
+                QStringLiteral("TestBean"), QString(), kbOf(QStringLiteral("D-Flow / Q")));
+            QCOMPARE(r.value(QStringLiteral("startShotId")).toLongLong(), ids[expected]);
+            QCOMPARE(r.value(QStringLiteral("setting")).toString(), settings[expected]);
+        });
+    }
+
+    void geniusGrind_startingShotFollowsRatings()
+    {
+        const QString path = freshDbPath();
+        initAndClose(path);
+        withRawDb(path, QStringLiteral("gg_start"), [&](QSqlDatabase& db) {
+            const qint64 rated = ggSeed(db, QStringLiteral("cr"), 900, QStringLiteral("Cremina"),
+                                        QStringLiteral("cremina-lever-machine"), QStringLiteral("1.5"), 85);
+            ggSeedKeyOfTwo(db, 1000);
+            const qint64 pkg = projectionForShot(db, rated).equipmentId;
+            const auto suggest = [&](const QString& profile) {
+                return DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"),
+                    QStringLiteral("TestBean"), QString(), kbOf(profile));
+            };
+            const auto setRating = [&](qint64 id, int rating) {
+                QSqlQuery u(db);
+                QVERIFY(u.exec(QStringLiteral("UPDATE shots SET enjoyment = %1 WHERE id = %2").arg(rating).arg(id)));
+            };
+
+            // Rated 85 starts the estimate though later unrated shots exist:
+            // Adaptive v2 (UGS 1.25) = 1.5 + 1.25·2 = 4.
+            QVariantMap av = suggest(QStringLiteral("Adaptive v2"));
+            QCOMPARE(av.value(QStringLiteral("setting")).toString(), QStringLiteral("4"));
+            QCOMPARE(av.value(QStringLiteral("source")).toString(), QStringLiteral("derived"));
+            QCOMPARE(av.value(QStringLiteral("startShotId")).toLongLong(), rated);
+            QCOMPARE(av.value(QStringLiteral("startRating")).toInt(), 85);
+            // The shot's own title, not the chart's "Cremina lever machine".
+            QCOMPARE(av.value(QStringLiteral("startProfileName")).toString(), QStringLiteral("Cremina"));
+            // A profile's own latest shot comes before a rated shot at its UGS (Cremina 1.5).
+            const QVariantMap lon = suggest(QStringLiteral("Londinium"));
+            QCOMPARE(lon.value(QStringLiteral("setting")).toString(), QStringLiteral("2"));
+            QCOMPARE(lon.value(QStringLiteral("source")).toString(), QStringLiteral("history"));
+            // A higher-rated shot on a profile off the chart has no UGS to move from.
+            ggSeed(db, QStringLiteral("cx"), 970, QStringLiteral("My Secret Pull"), QString(),
+                   QStringLiteral("9"), 95);
+            QCOMPARE(suggest(QStringLiteral("Adaptive v2")).value(QStringLiteral("startShotId")).toLongLong(), rated);
+
+            // 75+ still comes before the latest unrated shot.
+            setRating(rated, 80);
+            QCOMPARE(suggest(QStringLiteral("Adaptive v2")).value(QStringLiteral("setting")).toString(),
+                     QStringLiteral("4"));
+            // 60 is not a shot to reproduce: the latest good shot (Gentle & Sweet 6)
+            // starts it, 6 + (1.25 − 2)·2 = 4.5.
+            setRating(rated, 60);
+            QCOMPARE(suggest(QStringLiteral("Adaptive v2")).value(QStringLiteral("setting")).toString(),
+                     QStringLiteral("4.5"));
+            setRating(rated, 80);
+
+            // A rating outranks a badge.
+            QSqlQuery badge(db);
+            QVERIFY(badge.exec(QStringLiteral("UPDATE shots SET channeling_detected = 1 WHERE id = %1").arg(rated)));
+            QCOMPARE(suggest(QStringLiteral("Adaptive v2")).value(QStringLiteral("startShotId")).toLongLong(), rated);
+
+            // Unrated, it is just an old shot: the latest good shot (Gentle & Sweet 6)
+            // starts it, 6 + (1.25 − 2)·2 = 4.5.
+            QVERIFY(badge.exec(QStringLiteral("UPDATE shots SET channeling_detected = 0 WHERE id = %1").arg(rated)));
+            setRating(rated, 0);
+            QCOMPARE(suggest(QStringLiteral("Adaptive v2")).value(QStringLiteral("setting")).toString(),
+                     QStringLiteral("4.5"));
+
+            // Two shots rated 90: the newer one starts it.
+            setRating(rated, 90);
+            const qint64 newer = ggSeed(db, QStringLiteral("cr2"), 950, QStringLiteral("Cremina"),
+                                        QStringLiteral("cremina-lever-machine"), QStringLiteral("1"), 90);
+            QCOMPARE(suggest(QStringLiteral("Adaptive v2")).value(QStringLiteral("startShotId")).toLongLong(), newer);
+
+            // Apply writes startRpm. An unbranded "Niche Zero" matches no registry entry,
+            // so it counts as a custom grinder and keeps the shot's RPM; named Niche /
+            // Zero it is fixed-speed, and a stale RPM is dropped.
+            QSqlQuery rpm(db);
+            // The AI's coffeeAnchor follows the same rule.
+            const auto anchorOf = [&](const QString& model) {
+                return DialingBlocks::buildGrinderCalibrationBlock(db, model, AdviceScope(pkg),
+                    QStringLiteral("espresso"), newer).value(QStringLiteral("coffeeAnchor")).toObject();
+            };
+            QVERIFY(rpm.exec(QStringLiteral("UPDATE shots SET rpm = 1400 WHERE id = %1").arg(newer)));
+            QCOMPARE(suggest(QStringLiteral("Adaptive v2")).value(QStringLiteral("startRpm")).toInt(), 1400);
+            QCOMPARE(anchorOf(QStringLiteral("Niche Zero")).value(QStringLiteral("rpm")).toInt(), 1400);
+            // A profile's own setting carries its own shot's RPM.
+            QCOMPARE(calProfile(DialingBlocks::buildGrinderCalibrationBlock(db, QStringLiteral("Niche Zero"),
+                         AdviceScope(pkg), QStringLiteral("espresso"), newer),
+                         QStringLiteral("Cremina lever machine")).value(QStringLiteral("rpm")).toInt(), 1400);
+            QVERIFY(rpm.exec(QStringLiteral("UPDATE equipment_items SET brand = 'Niche', model = 'Zero' "
+                                            "WHERE package_id = %1 AND kind = 'grinder'").arg(pkg)));
+            const QVariantMap fixed = suggest(QStringLiteral("Adaptive v2"));
+            QCOMPARE(fixed.value(QStringLiteral("startShotId")).toLongLong(), newer);
+            QCOMPARE(fixed.value(QStringLiteral("startRpm")).toInt(), 0);
+            const QJsonObject fixedAnchor = anchorOf(QStringLiteral("Zero"));
+            QCOMPARE(fixedAnchor.value(QStringLiteral("setting")).toString(), QStringLiteral("1"));
+            QVERIFY(!fixedAnchor.contains(QStringLiteral("rpm")));
+            const QJsonObject fixedOwn = calProfile(DialingBlocks::buildGrinderCalibrationBlock(db,
+                QStringLiteral("Zero"), AdviceScope(pkg), QStringLiteral("espresso"), newer),
+                QStringLiteral("Cremina lever machine"));
+            QCOMPARE(fixedOwn.value(QStringLiteral("rgs")).toString(), QStringLiteral("1"));
+            QVERIFY(!fixedOwn.contains(QStringLiteral("rpm")));
+        });
+    }
+
+    void geniusGrind_ownSettingRules()
+    {
+        const QString path = freshDbPath();
+        initAndClose(path);
+        withRawDb(path, QStringLiteral("gg_own"), [&](QSqlDatabase& db) {
+            // No key anywhere in this database: one bag per coffee, one profile each.
+            const qint64 first = ggSeed(db, QStringLiteral("a1"), 1000, QStringLiteral("Rao Allongé"),
+                                        QStringLiteral("allonge"), QStringLiteral("31"), 0);
+            ggSeed(db, QStringLiteral("a2"), 1010, QStringLiteral("Rao Allongé"), QStringLiteral("allonge"),
+                   QStringLiteral("30"), 0);
+            const qint64 a3 = ggSeed(db, QStringLiteral("a3"), 1020, QStringLiteral("Rao Allongé"),
+                                     QStringLiteral("allonge"), QStringLiteral("29.5"), 0);
+            const qint64 pkg = projectionForShot(db, first).equipmentId;
+            const auto suggest = [&](const QString& bean, const QString& profile) {
+                return DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"),
+                    bean, QString(), kbOf(profile));
+            };
+            const QString kAllonge = QStringLiteral("Rao Allongé");
+
+            // Unrated shots give the latest one, not their median (30), and need no key.
+            QVariantMap r = suggest(QStringLiteral("TestBean"), kAllonge);
+            QCOMPARE(r.value(QStringLiteral("setting")).toString(), QStringLiteral("29.5"));
+            QCOMPARE(r.value(QStringLiteral("source")).toString(), QStringLiteral("history"));
+            QCOMPARE(r.value(QStringLiteral("startShotId")).toLongLong(), a3);
+
+            // A rated shot on the profile gives its own setting.
+            ggSeed(db, QStringLiteral("a4"), 1005, kAllonge, QStringLiteral("allonge"), QStringLiteral("30.5"), 80);
+            r = suggest(QStringLiteral("TestBean"), kAllonge);
+            QCOMPARE(r.value(QStringLiteral("setting")).toString(), QStringLiteral("30.5"));
+            QCOMPARE(r.value(QStringLiteral("source")).toString(), QStringLiteral("rated"));
+
+            // A profile never pulled, no key: no number, the move in UGS instead, from the
+            // rated Allongé (UGS 8) to Cremina (UGS 0).
+            r = suggest(QStringLiteral("TestBean"), QStringLiteral("Cremina"));
+            QCOMPARE(r.value(QStringLiteral("reason")).toString(), QStringLiteral("notCalibrated"));
+            QCOMPARE(r.value(QStringLiteral("ugsDelta")).toDouble(), 8.0);
+            QCOMPARE(r.value(QStringLiteral("ugsDirection")).toString(), QStringLiteral("finer"));
+
+            // Rated 60 and missed its weight: not a shot to reproduce, and not dialed in.
+            const QString kMid = QStringLiteral("MidBean");
+            ggSeed(db, QStringLiteral("m1"), 1900, QStringLiteral("Cremina"),
+                   QStringLiteral("cremina-lever-machine"), QStringLiteral("21.5"), 60, 30.0, kMid);
+            QCOMPARE(suggest(kMid, QStringLiteral("Cremina")).value(QStringLiteral("reason")).toString(),
+                     QStringLiteral("noStart"));
+
+            // Rated 80 though it missed its weight: its own setting, no key.
+            const QString kCr = QStringLiteral("CrBean");
+            ggSeed(db, QStringLiteral("c1"), 2000, QStringLiteral("Cremina"),
+                   QStringLiteral("cremina-lever-machine"), QStringLiteral("21.5"), 80, 30.0, kCr);
+            r = suggest(kCr, QStringLiteral("Cremina"));
+            QCOMPARE(r.value(QStringLiteral("setting")).toString(), QStringLiteral("21.5"));
+            QCOMPARE(r.value(QStringLiteral("source")).toString(), QStringLiteral("rated"));
+            // Same UGS on another profile (Londinium, UGS 0), no key.
+            r = suggest(kCr, QStringLiteral("Londinium"));
+            QCOMPARE(r.value(QStringLiteral("setting")).toString(), QStringLiteral("21.5"));
+            QCOMPARE(r.value(QStringLiteral("source")).toString(), QStringLiteral("sameUgs"));
+
+            // A low-rated latest shot is skipped even though it hit its weight.
+            const QString kLow = QStringLiteral("LowBean");
+            ggSeed(db, QStringLiteral("l1"), 3000, QStringLiteral("Cremina"),
+                   QStringLiteral("cremina-lever-machine"), QStringLiteral("21"), 0, 36.0, kLow);
+            ggSeed(db, QStringLiteral("l2"), 3010, QStringLiteral("Cremina"),
+                   QStringLiteral("cremina-lever-machine"), QStringLiteral("22"), 40, 36.0, kLow);
+            QCOMPARE(suggest(kLow, QStringLiteral("Cremina")).value(QStringLiteral("setting")).toString(),
+                     QStringLiteral("21"));
+            // Same UGS needs a rated shot: the unrated 21 does not carry to Londinium.
+            QCOMPARE(suggest(kLow, QStringLiteral("Londinium")).value(QStringLiteral("reason")).toString(),
+                     QStringLiteral("notCalibrated"));
+
+            // A shot rated 50-74 is not a bad one: dialed in and newest, it is the latest good shot.
+            const QString kSoSo = QStringLiteral("SoSoBean");
+            ggSeed(db, QStringLiteral("s1"), 3500, QStringLiteral("Cremina"),
+                   QStringLiteral("cremina-lever-machine"), QStringLiteral("21"), 0, 36.0, kSoSo);
+            ggSeed(db, QStringLiteral("s2"), 3510, QStringLiteral("Cremina"),
+                   QStringLiteral("cremina-lever-machine"), QStringLiteral("22"), 60, 36.0, kSoSo);
+            r = suggest(kSoSo, QStringLiteral("Cremina"));
+            QCOMPARE(r.value(QStringLiteral("setting")).toString(), QStringLiteral("22"));
+            QCOMPARE(r.value(QStringLiteral("source")).toString(), QStringLiteral("history"));
+
+            // Only low-rated shots: nothing to start from.
+            const QString kBad = QStringLiteral("BadBean");
+            ggSeed(db, QStringLiteral("b1"), 4000, QStringLiteral("Cremina"),
+                   QStringLiteral("cremina-lever-machine"), QStringLiteral("20"), 30, 36.0, kBad);
+            ggSeed(db, QStringLiteral("b2"), 4010, QStringLiteral("Cremina"),
+                   QStringLiteral("cremina-lever-machine"), QStringLiteral("20.5"), 49, 36.0, kBad);
+            QCOMPARE(suggest(kBad, QStringLiteral("Cremina")).value(QStringLiteral("reason")).toString(),
+                     QStringLiteral("noStart"));
+
+            // A rated 12 g ristretto counts; a rated cleaning shot never does, not even as
+            // the bag's latest shot: 100 days on, it would end the ristretto's batch.
+            const QString kRis = QStringLiteral("RisBean");
+            ggSeed(db, QStringLiteral("r1"), 5000, QStringLiteral("Cremina"),
+                   QStringLiteral("cremina-lever-machine"), QStringLiteral("19"), 80, 12.0, kRis);
+            ggSeed(db, QStringLiteral("r2"), 5000 + 100 * 86400, QStringLiteral("Cremina"),
+                   QStringLiteral("cremina-lever-machine"), QStringLiteral("5"), 95, 36.0, kRis,
+                   QStringLiteral("cleaning"));
+            QCOMPARE(suggest(kRis, QStringLiteral("Cremina")).value(QStringLiteral("setting")).toString(),
+                     QStringLiteral("19"));
+
+            // An unnamed coffee is refused before anything is read.
+            QCOMPARE(DialingBlocks::grindSuggestionFor(db, pkg, QString(), QString(), QString(), kbOf(kAllonge))
+                         .value(QStringLiteral("reason")).toString(), QStringLiteral("noBean"));
+        });
+    }
+
+    void geniusGrind_bagMembership()
+    {
+        const QString path = freshDbPath();
+        initAndClose(path);
+        withRawDb(path, QStringLiteral("gg_bag"), [&](QSqlDatabase& db) {
+            constexpr qint64 kDay = 86400;
+            const qint64 first = ggSeed(db, QStringLiteral("r"), 1000, QStringLiteral("Cremina"),
+                                        QStringLiteral("cremina-lever-machine"), QStringLiteral("20.5"), 85);
+            const qint64 pkg = projectionForShot(db, first).equipmentId;
+            QVariantMap r;
+
+            // A dated bag is its own roast date only: neither an undated shot of the same
+            // coffee within 90 days nor another roast date can start it.
+            const QString kDated = QStringLiteral("Dated");
+            const qint64 undated = ggSeed(db, QStringLiteral("du"), 5000, QStringLiteral("Cremina"),
+                                          QStringLiteral("cremina-lever-machine"), QStringLiteral("17"), 90,
+                                          36.0, kDated);
+            const qint64 otherRoast = ggSeed(db, QStringLiteral("dr"), 5100, QStringLiteral("Cremina"),
+                                             QStringLiteral("cremina-lever-machine"), QStringLiteral("16"), 95,
+                                             36.0, kDated);
+            const qint64 own = ggSeed(db, QStringLiteral("dc"), 5200, QStringLiteral("Cremina"),
+                                      QStringLiteral("cremina-lever-machine"), QStringLiteral("19"), 0,
+                                      36.0, kDated);
+            QVERIFY(ShotRowFixtures::editShotBean(db, otherRoast, [](CoffeeBag& b) { b.roastDate = "2025-10-01"; }));
+            QVERIFY(ShotRowFixtures::editShotBean(db, own, [](CoffeeBag& b) { b.roastDate = "2026-01-01"; }));
+            r = DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"), kDated,
+                                                  QStringLiteral("2026-01-01"), kbOf(QStringLiteral("Cremina")));
+            QCOMPARE(r.value(QStringLiteral("startShotId")).toLongLong(), own);
+            QCOMPARE(r.value(QStringLiteral("setting")).toString(), QStringLiteral("19"));
+            // An older roast of the same coffee starts from its own shot, not the newest roast's.
+            r = DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"), kDated,
+                                                  QStringLiteral("2025-10-01"), kbOf(QStringLiteral("Cremina")));
+            QCOMPARE(r.value(QStringLiteral("startShotId")).toLongLong(), otherRoast);
+            // And an undated bag of the same coffee never resolves to a dated bag's shot.
+            r = DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"), kDated,
+                                                  QString(), kbOf(QStringLiteral("Cremina")));
+            QCOMPARE(r.value(QStringLiteral("startShotId")).toLongLong(), undated);
+
+            // Undated coffee: a rated shot 150 days before the latest one is another bag,
+            // so the unrated latest shot starts it.
+            const QString kBean = QStringLiteral("Undated");
+            ggSeed(db, QStringLiteral("o"), 1000, QStringLiteral("Cremina"),
+                   QStringLiteral("cremina-lever-machine"), QStringLiteral("18"), 80, 36.0, kBean);
+            const qint64 current = ggSeed(db, QStringLiteral("n"), 1000 + 150 * kDay, QStringLiteral("D-Flow / Q"),
+                                          QStringLiteral("d-flow-q-variant"), QStringLiteral("20"), 0, 36.0, kBean);
+            r = DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"), kBean, QString(),
+                                                  kbOf(QStringLiteral("Cremina")));
+            QCOMPARE(r.value(QStringLiteral("startShotId")).toLongLong(), current);
+            // One rated 80 days before it is the same bag.
+            const qint64 sameBag = ggSeed(db, QStringLiteral("w"), 1000 + 70 * kDay, QStringLiteral("Cremina"),
+                                          QStringLiteral("cremina-lever-machine"), QStringLiteral("19"), 70,
+                                          36.0, kBean);
+            r = DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"), kBean, QString(),
+                                                  kbOf(QStringLiteral("Cremina")));
+            QCOMPARE(r.value(QStringLiteral("startShotId")).toLongLong(), sameBag);
+        });
+    }
+
+    // Ten bag pairs publish a key whatever their spread; nine that fail the gate do not.
+    void geniusGrind_plentyOfHistoryPublishesUngated()
+    {
+        const auto keyFrom = [&](int bags) {
+            const QString path = freshDbPath();
+            initAndClose(path);
+            bool published = false;
+            double key = 0.0;
+            withRawDb(path, QStringLiteral("gg_ungated_%1").arg(bags), [&](QSqlDatabase& db) {
+                qint64 last = 0;
+                for (int b = 0; b < bags; ++b) {
+                    // Slopes alternate 1 and 3 steps/UGS: median 2, spread far past the gate.
+                    const QString bean = QStringLiteral("Bag%1").arg(b);
+                    const QString high = QString::number(10 + (b % 2 ? 6 : 2));
+                    for (int i = 0; i < 2; ++i) {
+                        ggSeed(db, QStringLiteral("u-%1-lo-%2").arg(b).arg(i), 1000 + b * 100 + i,
+                               QStringLiteral("Londinium"), QStringLiteral("londinium"),
+                               QStringLiteral("10"), 0, 36.0, bean);
+                        last = ggSeed(db, QStringLiteral("u-%1-gs-%2").arg(b).arg(i), 1050 + b * 100 + i,
+                                      QStringLiteral("Gentle & Sweet"), QStringLiteral("gentle-and-sweet"),
+                                      high, 0, 36.0, bean);
+                    }
+                }
+                DialingBlocks::GrindCalibrationStatus st;
+                DialingBlocks::buildGrinderCalibrationBlock(db, QStringLiteral("Niche Zero"),
+                    AdviceScope(projectionForShot(db, last).equipmentId), QStringLiteral("espresso"),
+                    last, nullptr, &st);
+                published = st.keyPublished;
+                key = st.conversionKey;
+            });
+            return std::make_pair(published, key);
+        };
+        const auto ten = keyFrom(10);
+        QVERIFY2(ten.first, "10 bag pairs must publish a key whatever their spread");
+        QCOMPARE(ten.second, 2.0);
+        // Nine: five slopes of 1, four of 3, median 1, spread 2 — past the gate.
+        QVERIFY2(!keyFrom(9).first, "9 pairs that fail the spread gate must not");
+    }
+
+    // The AI block starts from the same shot the widget does, and says which.
+    void geniusGrind_payloadNamesTheRatedStart()
+    {
+        const QString path = freshDbPath();
+        initAndClose(path);
+        withRawDb(path, QStringLiteral("gg_payload"), [&](QSqlDatabase& db) {
+            const qint64 rated = ggSeed(db, QStringLiteral("cr"), 900, QStringLiteral("Cremina"),
+                                        QStringLiteral("cremina-lever-machine"), QStringLiteral("1.5"), 85);
+            QSqlQuery badge(db);
+            QVERIFY(badge.exec(QStringLiteral("UPDATE shots SET channeling_detected = 1 WHERE id = %1").arg(rated)));
+            ggSeedKeyOfTwo(db, 1000);
+            const qint64 cur = ggSeed(db, QStringLiteral("dq"), 1100, QStringLiteral("D-Flow / Q"),
+                                      QStringLiteral("d-flow-q-variant"), QStringLiteral("4"), 0);
+            const QJsonObject block = DialingBlocks::buildGrinderCalibrationBlock(
+                db, QStringLiteral("Niche Zero"), AdviceScope(projectionForShot(db, cur).equipmentId),
+                QStringLiteral("espresso"), cur);
+            const QJsonObject anchor = block.value(QStringLiteral("coffeeAnchor")).toObject();
+            QCOMPARE(anchor.value(QStringLiteral("enjoyment0to100")).toInt(), 85);
+            QCOMPARE(anchor.value(QStringLiteral("setting")).toString(), QStringLiteral("1.5"));
+            QCOMPARE(QDateTime::fromString(anchor.value(QStringLiteral("timestamp")).toString(), Qt::ISODate)
+                         .toSecsSinceEpoch(), qint64(900));
+            QCOMPARE(calProfile(block, QStringLiteral("Cremina lever machine"))
+                         .value(QStringLiteral("source")).toString(), QStringLiteral("rated"));
         });
     }
 
@@ -3884,20 +4368,38 @@ private slots:
     // -------------------------------------------------------------------
     void shippedKb_grindDirectionBetween()
     {
-        QCOMPARE(ShotSummarizer::grindDirectionBetween(
+        const auto direction = [](const QString& from, const QString& to) {
+            return ShotSummarizer::grindDirectionBetweenKbIds(
+                ShotSummarizer::computeProfileKbId(from), ShotSummarizer::computeProfileKbId(to));
+        };
+        QCOMPARE(direction(
                      QStringLiteral("Cremina lever machine"), QStringLiteral("Rao Allongé")),
                  QStringLiteral("coarser"));
-        QCOMPARE(ShotSummarizer::grindDirectionBetween(
+        QCOMPARE(direction(
                      QStringLiteral("Rao Allongé"), QStringLiteral("Cremina lever machine")),
                  QStringLiteral("finer"));
         // Same profile (via alias resolution) → "same".
-        QCOMPARE(ShotSummarizer::grindDirectionBetween(
+        QCOMPARE(direction(
                      QStringLiteral("D-Flow / default"), QStringLiteral("D-Flow / default")),
                  QStringLiteral("same"));
+        // Filter profiles carry no UGS but sit coarser than every espresso
+        // profile, Allongé (UGS 8) included.
+        const QString pourOver = QStringLiteral("Pour over basket/V60 15g in, 250g out");
+        QCOMPARE(direction(
+                     QStringLiteral("D-Flow / default"), pourOver),
+                 QStringLiteral("coarser"));
+        QCOMPARE(direction(
+                     QStringLiteral("Rao Allongé"), pourOver),
+                 QStringLiteral("coarser"));
+        QCOMPARE(direction(
+                     pourOver, QStringLiteral("Cremina lever machine")),
+                 QStringLiteral("finer"));
+        QVERIFY(direction(
+                    pourOver, QStringLiteral("Filter 2.0")).isEmpty());
         // Either side unresolved or UGS-less → empty (no fabricated direction).
-        QVERIFY(ShotSummarizer::grindDirectionBetween(
+        QVERIFY(direction(
                     QStringLiteral("No Such Profile XYZ"), QStringLiteral("Rao Allongé")).isEmpty());
-        QVERIFY(ShotSummarizer::grindDirectionBetween(
+        QVERIFY(direction(
                     QString(), QStringLiteral("Rao Allongé")).isEmpty());
     }
 
@@ -4103,6 +4605,15 @@ private slots:
 
             QCOMPARE(ShotSummarizer::expertBandForKbId(kbId).has_value(), row.hasBand);
         }
+
+        // Filter grinds sit far off the espresso chart, so a pour-over profile must
+        // carry no UGS rather than an inferred espresso-range value.
+        const QString pourOver = ShotSummarizer::computeProfileKbId(
+            QStringLiteral("Pour over basket/V60 15g in, 250g out"));
+        QCOMPARE(pourOver, QStringLiteral("pour-over-basket"));
+        QVERIFY2(std::isnan(ShotSummarizer::ugsForKbId(pourOver)),
+                 qPrintable(QStringLiteral("pour-over-basket has UGS %1")
+                     .arg(ShotSummarizer::ugsForKbId(pourOver))));
     }
 
     // -------------------------------------------------------------------
@@ -4111,7 +4622,7 @@ private slots:
     // rendered from the struct EXACTLY once. Mirrors the real assembly
     // split (shotAnalysisSystemPrompt's "## Current Profile Knowledge"
     // section emits the raw KB `prose`; buildUserPrompt/
-    // renderShotAnalysisProse's "## Detector Observations" section emits
+    // buildShotAnalysisProse's "## Detector Observations" section emits
     // ShotAnalysis::analyzeShot's struct-rendered band-deviation sentence,
     // which only fires when the shot's actual peak/flow falls outside the
     // band): concatenating both halves — the way the real advisor turn
@@ -4340,9 +4851,9 @@ private slots:
     // beanbase_json is read by POSITIONAL index in loadShotRecordStatic — a
     // future column inserted mid-SELECT would silently shift the read and
     // every consumer would treat the garbage as "unlinked". Round-trip via
-    // the production write path (updateShotMetadataStatic) pins the index,
-    // the sparse-emit contract, the ""-clears contract, and partial-update
-    // preservation in one go.
+    // the production write path (a bag pick through updateShotMetadataStatic)
+    // pins the index, the sparse-emit contract, the no-bean clear, and
+    // partial-update preservation in one go.
     void beanBaseJsonDbRoundTripAndClear()
     {
         const QString dbPath = freshDbPath();
@@ -4367,8 +4878,11 @@ private slots:
             QVERIFY(!projectionForShot(db, id).toVariantMap().contains("beanBaseJson"));
 
             // Link via the production edit path; byte-identical round-trip.
-            QVERIFY(ShotHistoryStorage::updateShotMetadataStatic(
-                db, id, {{"beanBaseJson", blob}}));
+            CoffeeBag bag;
+            bag.roasterName = "Prodigal Coffee";
+            bag.beanBaseData = blob;
+            const qint64 bagId = CoffeeBagStorage::insertBagStatic(db, bag);
+            QVERIFY(ShotHistoryStorage::updateShotMetadataStatic(db, id, {{"bagId", bagId}}));
             rec = ShotHistoryStorage::loadShotRecordStatic(db, id);
             QCOMPARE(rec.beanBaseJson, blob);
             QCOMPARE(projectionForShot(db, id).toVariantMap()
@@ -4380,16 +4894,15 @@ private slots:
             rec = ShotHistoryStorage::loadShotRecordStatic(db, id);
             QCOMPARE(rec.beanBaseJson, blob);
 
-            // "" clears (the unlink-in-edit-mode / MCP {} contract).
-            QVERIFY(ShotHistoryStorage::updateShotMetadataStatic(
-                db, id, {{"beanBaseJson", QString()}}));
+            // No bag clears it.
+            QVERIFY(ShotHistoryStorage::updateShotMetadataStatic(db, id, {{"bagId", -1}}));
             rec = ShotHistoryStorage::loadShotRecordStatic(db, id);
             QCOMPARE(rec.beanBaseJson, QString());
             QVERIFY(!projectionForShot(db, id).toVariantMap().contains("beanBaseJson"));
         });
     }
     // ==========================================
-    // Grind step derivation and the distinct-value getters
+    // Grind step derivation
     // ==========================================
     //
     // Not migration tests — nothing here touches the schema. They live in this
@@ -4417,30 +4930,23 @@ private slots:
         });
     }
 
-    // ==========================================
-    // Grind step derivation and the distinct-value getters.
-    //
-    // NOT migration tests — nothing below touches the schema. They live here
-    // because this file already owns the DB fixtures and links decenza_shotlib,
-    // and a separate target for nine tests would cost a build target to buy
-    // nothing but a better filename.
-    // ==========================================
+    // What the grind picker reads (GrindRowSource's grindContext request).
+    static QVariantMap grindContext(ShotHistoryStorage& s, const QString& model) {
+        QSignalSpy ready(&s, &ShotHistoryStorage::grindContextRequestReady);
+        s.requestGrindContextForRequest(QStringLiteral("ctx"), model);
+        if (!ready.wait(15000) && ready.isEmpty()) return {};
+        return ready.at(0).at(1).toMap();
+    }
+    static double grindStep(ShotHistoryStorage& s, const QString& model) {
+        return grindContext(s, model).value(QStringLiteral("grindStep")).toDouble();
+    }
+    static double rpmStep(ShotHistoryStorage& s, const QString& model) {
+        return grindContext(s, model).value(QStringLiteral("rpmStep")).toDouble();
+    }
 
-    // THE regression test for this change. The step derived correctly as 0.25 and
-    // was then lost: it lived behind a distinct-cache key, an invalidation cleared
-    // that key, and the re-fetch racing the next refresh was discarded in silence.
-    // The widget sat on its 1.0 fallback for the rest of the session while the AI
-    // payload still reported 0.25 for the same grinder.
-    //
-    // The trigger was a data change — every shot save wiped the cache. So that is
-    // what this drives: derive, write a shot that MOVES the answer, derive again.
-    //
-    // The write must change the derived step, not just add a row. An earlier
-    // version of this test inserted a setting already on the seeded lattice, so
-    // SELECT DISTINCT returned byte-identical rows and the second assertion could
-    // not fail unless the first did — it was a copy of its own first half. Here
-    // the history starts on a 0.5 lattice and the new shot introduces the first
-    // repeated 0.25 gap, so a reader that did not see the write answers 0.5.
+    // The step derived correctly as 0.25 and was then lost behind a cache key
+    // that a shot save cleared. The write here MOVES the answer (a 0.5 lattice
+    // gains its first repeated 0.25 gap), so a reader that missed it answers 0.5.
     void grindStepSurvivesDataChange() {
         QString path = freshDbPath();
         initAndClose(path);
@@ -4462,9 +4968,8 @@ private slots:
 
         ShotHistoryStorage s;
         QVERIFY(s.initialize(path));
-        QCOMPARE(s.grindStepForGrinder("Zero"), 0.5);
+        QCOMPARE(grindStep(s, "Zero"), 0.5);
 
-        // 6.25 and 6.75 introduce two 0.25 gaps — the smallest repeated gap moves.
         withRawDb(path, "step_after_write", [](QSqlDatabase& db) {
             const qint64 now = QDateTime::currentSecsSinceEpoch();
             const char* settings[] = { "6.25", "6.75" };
@@ -4479,94 +4984,18 @@ private slots:
                 QVERIFY(insertShot(db, r) > 0);
             }
         });
-        QCOMPARE(s.grindStepForGrinder("Zero"), 0.25);
+        QCOMPARE(grindStep(s, "Zero"), 0.25);
         s.close();
         QTRY_VERIFY(s.isDbWorkIdle());
     }
 
-    // The getters read the database, so a write is visible to the very next call
-    // with no signal in between. Before this change they returned a cached list
-    // and the new value appeared only once an async refresh had landed — and for
-    // composite keys like this one, often never.
-    void distinctSettingsSeeWritesImmediately() {
+    // Zero steps by 0.25; equipment-less shots step by 0.1, so the pooled
+    // history's step is 0.1 and any answer that fell back to the pool shows it.
+    void grindStepFallsBackToPooledHistory() {
         QString path = freshDbPath();
         initAndClose(path);
-        seedQuarterStepHistory(path, QStringLiteral("Zero"), 6);
-
-        ShotHistoryStorage s;
-        QVERIFY(s.initialize(path));
-        const qsizetype before = s.getDistinctGrinderSettingsForGrinder("Zero").size();
-        QVERIFY(before > 0);
-
-        withRawDb(path, "distinct_after_write", [](QSqlDatabase& db) {
-            ShotRow r;
-            r.uuid = QStringLiteral("uuid-distinct-new");
-            r.timestamp = QDateTime::currentSecsSinceEpoch() + 1;
-            r.profileName = QStringLiteral("p");
-            r.grinderBrand = QStringLiteral("Niche");
-            r.grinderModel = QStringLiteral("Zero");
-            r.grinderSetting = QStringLiteral("42.5");   // not on the seeded lattice
-            QVERIFY(insertShot(db, r) > 0);
-        });
-
-        const QStringList after = s.getDistinctGrinderSettingsForGrinder("Zero");
-        QCOMPARE(after.size(), before + 1);
-        QVERIFY2(after.contains("42.5"), "a live getter must see a write immediately");
-        s.close();
-        QTRY_VERIFY(s.isDbWorkIdle());
-    }
-
-    // One distinct setting defines no step. 0 means "cannot derive" and the caller
-    // substitutes its own fallback — it is NOT a step of zero.
-    // Seeds a SECOND grinder that does derive, deliberately. 0.0 is this
-    // function's universal failure value — not-ready, query-failed and thin
-    // history all return it — so asserting only `Solo == 0` would pass just as
-    // well against a completely broken query path. Asserting Zero == 0.25 in the
-    // same database proves the query works, which is what makes Solo's 0 mean
-    // "one sample defines no step".
-    void grindStepThinHistoryReturnsZero() {
-        QString path = freshDbPath();
-        initAndClose(path);
+        seedQuarterStepHistory(path, QStringLiteral("Zero"), 28);
         seedQuarterStepHistory(path, QStringLiteral("Solo"), 1);
-        seedQuarterStepHistory(path, QStringLiteral("Zero"), 6);
-
-        ShotHistoryStorage s;
-        QVERIFY(s.initialize(path));
-        QCOMPARE(s.grindStepForGrinder("Zero"), 0.25);   // the query works
-        QCOMPARE(s.grindStepForGrinder("Solo"), 0.0);    // ...and one sample still yields 0
-        s.close();
-        QTRY_VERIFY(s.isDbWorkIdle());
-    }
-
-    // Same grinder, differently typed. NOT a regression test — main folded here
-    // too (both its cached getter and its derivation used LOWER(TRIM())). This is
-    // a forward guard on the now-shared grinderModelMatchSql(): an exact compare
-    // would read a differently-cased model back as a grinder with no history,
-    // which is invisible because empty is indistinguishable from new.
-    void grindStepFoldsModelCaseAndWhitespace() {
-        QString path = freshDbPath();
-        initAndClose(path);
-        seedQuarterStepHistory(path, QStringLiteral("Zero"), 28);
-
-        ShotHistoryStorage s;
-        QVERIFY(s.initialize(path));
-        QCOMPARE(s.grindStepForGrinder("  zero  "), 0.25);
-        QCOMPARE(s.grindStepForGrinder("ZERO"), 0.25);
-        s.close();
-        QTRY_VERIFY(s.isDbWorkIdle());
-    }
-
-    // An empty model means "no grinder selected" and must derive from the full
-    // cross-grinder history — the ShotServer /beans form depends on it, since a new
-    // bag has no equipment chosen yet.
-    void grindStepEmptyModelUsesFullHistory() {
-        QString path = freshDbPath();
-        initAndClose(path);
-        seedQuarterStepHistory(path, QStringLiteral("Zero"), 28);
-
-        // Shots with NO equipment row at all, stepping by 0.1. Only a query that
-        // drops the equipment join can see these, so without them the test cannot
-        // tell an all-grinders pass from a per-grinder one.
         withRawDb(path, "no_equipment", [](QSqlDatabase& db) {
             const qint64 now = QDateTime::currentSecsSinceEpoch();
             for (int i = 0; i < 6; ++i) {
@@ -4582,19 +5011,18 @@ private slots:
 
         ShotHistoryStorage s;
         QVERIFY(s.initialize(path));
-        // 0.1 is the smallest repeated gap across the full history, reachable only
-        // if equipment-less shots are included.
-        QCOMPARE(s.grindStepForGrinder(""), 0.1);
-        // The per-grinder answer is unchanged.
-        QCOMPARE(s.grindStepForGrinder("Zero"), 0.25);
+        QCOMPARE(grindStep(s, "Zero"), 0.25);
+        // Folded through grinderModelMatchSql(); an exact compare would pool.
+        QCOMPARE(grindStep(s, "  zero  "), 0.25);
+        QCOMPARE(grindStep(s, "ZERO"), 0.25);
+        // One sample defines no step, and no grinder means every grinder.
+        QCOMPARE(grindStep(s, "Solo"), 0.1);
+        QCOMPARE(grindStep(s, ""), 0.1);
         s.close();
         QTRY_VERIFY(s.isDbWorkIdle());
     }
 
-    // grindRpmStepForGrinder had NO coverage at all while this change rewrote both
-    // it and its helper. It returns the same 0.0 sentinel for "no grinder", "not
-    // ready" and "query failed", and the caller silently substitutes a 50 RPM
-    // default — the same shape as the bug this PR fixes, on the RPM wheel.
+    // Without a derivable RPM history the picker steps by 50 RPM.
     void grindRpmStepDerivesFromHistory() {
         QString path = freshDbPath();
         initAndClose(path);
@@ -4617,23 +5045,18 @@ private slots:
 
         ShotHistoryStorage s;
         QVERIFY(s.initialize(path));
-        QCOMPARE(s.grindRpmStepForGrinder("E80"), 100.0);
-        // Folded like its settings twin — both go through grinderModelMatchSql().
-        QCOMPARE(s.grindRpmStepForGrinder("  e80  "), 100.0);
-        // An empty model has no meaningful RPM history to pool: the documented
-        // precondition of grinderWideRpmStep, guarded at the call site.
-        QCOMPARE(s.grindRpmStepForGrinder(""), 0.0);
-        // A grinder with no recorded RPMs at all.
-        QCOMPARE(s.grindRpmStepForGrinder("Zero"), 0.0);
+        QCOMPARE(rpmStep(s, "E80"), 100.0);
+        QCOMPARE(rpmStep(s, "  e80  "), 100.0);
+        QCOMPARE(rpmStep(s, ""), 50.0);
+        QCOMPARE(rpmStep(s, "Zero"), 50.0);
         s.close();
         QTRY_VERIFY(s.isDbWorkIdle());
     }
 
     // The SQL orders lexicographically, so "10" sorts before "9". sortGrinderSettings()
-    // re-sorts numerically, and GrindRowSource pushes this list onto the wheel IN
-    // LIST ORDER — so the ordering is directly user-visible. Nothing asserted it:
-    // deleting the sortGrinderSettings() call left the whole suite green.
-    void distinctSettingsAreSortedNumerically() {
+    // re-sorts numerically, and GrindRowSource pushes observedSettings onto the
+    // wheel in list order, so the order is user-visible.
+    void grindContextSortsObservedSettingsNumerically() {
         QString path = freshDbPath();
         initAndClose(path);
         withRawDb(path, "sort_seed", [](QSqlDatabase& db) {
@@ -4653,40 +5076,8 @@ private slots:
 
         ShotHistoryStorage s;
         QVERIFY(s.initialize(path));
-        const QStringList got = s.getDistinctGrinderSettingsForGrinder("Zero");
-        QCOMPARE(got, QStringList({ "2", "9", "10", "11" }));
-        s.close();
-        QTRY_VERIFY(s.isDbWorkIdle());
-    }
-
-    // getDistinctGrinderBurrsForModel binds brand and model POSITIONALLY. A
-    // transposition returns an empty list, which is indistinguishable from "no
-    // burrs recorded" — silent, and the only getter with two positional binds.
-    void distinctBurrsBindBrandAndModelInOrder() {
-        QString path = freshDbPath();
-        initAndClose(path);
-        withRawDb(path, "burrs_seed", [](QSqlDatabase& db) {
-            const qint64 now = QDateTime::currentSecsSinceEpoch();
-            // Two models under ONE brand, so a swapped bind cannot accidentally match.
-            const char* models[] = { "Zero", "Duo" };
-            const char* burrs[]  = { "Steel", "Ceramic" };
-            for (int i = 0; i < 2; ++i) {
-                ShotRow r;
-                r.uuid = QStringLiteral("uuid-burrs-%1").arg(i);
-                r.timestamp = now - i * 60;
-                r.profileName = QStringLiteral("p");
-                r.grinderBrand = QStringLiteral("Niche");
-                r.grinderModel = QString::fromLatin1(models[i]);
-                r.grinderBurrs = QString::fromLatin1(burrs[i]);
-                r.grinderSetting = QStringLiteral("5");
-                QVERIFY(insertShot(db, r) > 0);
-            }
-        });
-
-        ShotHistoryStorage s;
-        QVERIFY(s.initialize(path));
-        QCOMPARE(s.getDistinctGrinderBurrsForModel("Niche", "Zero"), QStringList({ "Steel" }));
-        QCOMPARE(s.getDistinctGrinderBurrsForModel("Niche", "Duo"),  QStringList({ "Ceramic" }));
+        QCOMPARE(grindContext(s, QStringLiteral("Zero")).value(QStringLiteral("observedSettings")).toStringList(),
+                 QStringList({ "2", "9", "10", "11" }));
         s.close();
         QTRY_VERIFY(s.isDbWorkIdle());
     }
@@ -4714,7 +5105,7 @@ private slots:
     //
     // adviceScope_stepSizeStaysGrinderWide() pins the OTHER side of the
     // boundary, and is not optional: grind step size must stay grinder-wide to
-    // agree with the Grind quick-select widget's grindStepForGrinder(). Without
+    // agree with the grind picker's step (grindStepStatic). Without
     // it, "scope everything by package" reads as the fix and silently breaks
     // that agreement.
 
@@ -5008,7 +5399,7 @@ private slots:
             // 0.25 exists ONLY across the Decent rows (9.5 -> 9.75 -> 10). The
             // Graph rows alone yield 0.5. So 0.25 here proves the step is still
             // derived grinder-wide, which is what keeps the advisor's step equal
-            // to the Grind quick-select widget's grindStepForGrinder(). If a
+            // to the grind picker's step (grindStepStatic). If a
             // future change scopes step derivation to the package, this fails --
             // and it should, because the widget would then disagree with the
             // advice on the same screen.

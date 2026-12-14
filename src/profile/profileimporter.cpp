@@ -11,15 +11,10 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QStandardPaths>
 #include <QTextStream>
 #include <QTimer>
 #include <QRegularExpression>
 #include <QDebug>
-
-#ifdef Q_OS_IOS
-#import <Foundation/Foundation.h>
-#endif
 
 namespace {
 
@@ -200,11 +195,6 @@ void ProfileImporter::scanProfiles()
     m_detectedPath = de1plusPath;
     emit detectedPathChanged();
     scanProfilesFromPath(de1plusPath);
-}
-
-void ProfileImporter::scanProfilesFromUrl(const QUrl& folderUrl)
-{
-    scanProfilesFromPath(folderUrl.toLocalFile());
 }
 
 void ProfileImporter::scanProfilesFromPath(const QString& path)
@@ -404,47 +394,6 @@ void ProfileImporter::importProfile(const QString& sourcePath)
     }
 }
 
-void ProfileImporter::importProfileFromUrl(const QUrl& fileUrl)
-{
-    QString localPath;
-
-#ifdef Q_OS_IOS
-    // On iOS, FileDialog returns security-scoped URLs from UIDocumentPicker.
-    // We must access the security-scoped resource, copy the file to temp, then release.
-    NSURL* nsUrl = fileUrl.toNSURL();
-    bool accessGranted = [nsUrl startAccessingSecurityScopedResource];
-
-    localPath = fileUrl.toLocalFile();
-    if (localPath.isEmpty()) {
-        localPath = fileUrl.toString(QUrl::PreferLocalFile);
-    }
-
-    // Copy to temp so we can release the security scope before importProfile reads it
-    QString tempPath = QStandardPaths::writableLocation(QStandardPaths::TempLocation)
-                       + "/" + QFileInfo(localPath).fileName();
-    QFile::remove(tempPath);
-    bool copied = QFile::copy(localPath, tempPath);
-
-    if (accessGranted) {
-        [nsUrl stopAccessingSecurityScopedResource];
-    }
-
-    if (!copied) {
-        setStatus("Failed to access file");
-        emit importFailed("Could not read the selected file");
-        return;
-    }
-    localPath = tempPath;
-#else
-    localPath = fileUrl.toLocalFile();
-    if (localPath.isEmpty()) {
-        localPath = fileUrl.toString(QUrl::PreferLocalFile);
-    }
-#endif
-
-    importProfile(localPath);
-}
-
 void ProfileImporter::forceImportProfile(const QString& sourcePath)
 {
     if (m_importing) {
@@ -483,48 +432,6 @@ void ProfileImporter::forceImportProfile(const QString& sourcePath)
         m_importing = false;
         emit isImportingChanged();
         emit importFailed("Failed to save profile: " + profile.title());
-    }
-}
-
-void ProfileImporter::importProfileWithName(const QString& sourcePath, const QString& newName)
-{
-    if (m_importing) {
-        return;
-    }
-
-    m_importing = true;
-    emit isImportingChanged();
-
-    // Load the profile
-    Profile profile = loadProfileWithBeverageInference(sourcePath);
-
-    if (!profile.isValid()) {
-        const QString message = refusalMessage(profile, sourcePath);
-        setStatus(message);
-        m_importing = false;
-        emit isImportingChanged();
-        emit importFailed(message);
-        return;
-    }
-
-    // Set new name
-    profile.setTitle(newName);
-    QString filename = m_saveHelper->titleToFilename(newName);
-
-    QString fullPath = ProfileSaveHelper::downloadedProfilesPath() + "/" + filename + ".json";
-    if (profile.saveToFile(fullPath)) {
-        setStatus("Imported: " + newName);
-        m_importing = false;
-        emit isImportingChanged();
-        emit importSuccess(newName);
-        if (m_controller) {
-            m_controller->profileManager()->refreshProfiles();
-        }
-    } else {
-        setStatus("Failed to save: " + newName);
-        m_importing = false;
-        emit isImportingChanged();
-        emit importFailed("Failed to save profile: " + newName);
     }
 }
 

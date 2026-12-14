@@ -65,7 +65,6 @@ FirmwareUpdater::FirmwareUpdater(DE1Device* device, FirmwareAssetCache* cache,
     m_eraseTimeoutTimer.setSingleShot(true);
     m_verifyTimeoutTimer.setSingleShot(true);
     m_verifyDisconnectGrace.setSingleShot(true);
-    m_chunkPumpTimer.setInterval(m_chunkPumpIntervalMs);
 
     connect(&m_postEraseWaitTimer, &QTimer::timeout,
             this, &FirmwareUpdater::onPostEraseWaitComplete);
@@ -285,18 +284,6 @@ void FirmwareUpdater::setInstalledVersionProvider(std::function<uint32_t()> fn) 
 void FirmwareUpdater::setPreconditionProvider(std::function<bool()> fn) {
     m_preconditionProvider = std::move(fn);
 }
-
-void FirmwareUpdater::setPostEraseWaitMs(int ms) { m_postEraseWaitMs = ms; }
-
-void FirmwareUpdater::setChunkPumpIntervalMs(int ms) {
-    m_chunkPumpIntervalMs = ms;
-    m_chunkPumpTimer.setInterval(ms);
-}
-
-void FirmwareUpdater::setEraseTimeoutMs(int ms)            { m_eraseTimeoutMs            = ms; }
-void FirmwareUpdater::setVerifyTimeoutMs(int ms)           { m_verifyTimeoutMs           = ms; }
-void FirmwareUpdater::setVerifyDisconnectGraceMs(int ms)   { m_verifyDisconnectGraceMs   = ms; }
-void FirmwareUpdater::setPostUploadSettleMs(int ms)        { m_postUploadSettleMs        = ms; }
 
 // ---- Read-only state helpers -------------------------------------------
 
@@ -613,7 +600,6 @@ void FirmwareUpdater::beginErasePhase() {
         failWith(QStringLiteral("No DE1 transport configured"), false);
         return;
     }
-    m_eraseInProgressSeen = false;
     m_eraseRequestAcked   = false;
 
     // Subscribe to write ACKs before the erase request goes out, so its own
@@ -728,7 +714,7 @@ void FirmwareUpdater::beginUploadPhase() {
 
     setProgress(0.0);
     setState(State::Uploading);
-    m_chunkPumpTimer.start();
+    m_chunkPumpTimer.start(m_chunkPumpIntervalMs);
 }
 
 void FirmwareUpdater::loadCachedPayload() {
@@ -744,8 +730,7 @@ void FirmwareUpdater::loadCachedPayload() {
     m_firmwareBytes = f.readAll();
 
     // Fingerprint what we are about to write to flash. The cache now rejects
-    // a spliced file before it gets here (FirmwareAssetCache::versionMatchesMeta
-    // on the resume path, plus the size ceiling and structural checks in
+    // a spliced file before it gets here (the size ceiling and structural checks in
     // validateFile), so this is no longer the only line of defence — but it is
     // the only one that states, in a submitted log, exactly which bytes went
     // to the machine. Compare against the selected Decaid manifest entry.
@@ -918,7 +903,6 @@ void FirmwareUpdater::onFwMapResponse(uint16_t windowIncrement, uint8_t fwToEras
         if (fwToErase == 1) {
             // "Still erasing." Older firmware emits this before the
             // completion notification; v1333+ skips it. Informational.
-            m_eraseInProgressSeen = true;
             return;
         }
         if (windowIncrement != 0 || fwToMap != 1) {

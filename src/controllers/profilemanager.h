@@ -178,7 +178,6 @@ class ProfileManager : public QObject {
     // `unresolved-type` diagnostic, and giving Profile a Q_GADGET to satisfy it would mean
     // annotating ~50 accessors to expose something no caller wants. The accessor below stays:
     // it is used from maincontroller.cpp, in C++ only.
-    Q_PROPERTY(bool isCurrentProfileParamsBased READ isCurrentProfileParamsBased NOTIFY currentProfileChanged)
     Q_PROPERTY(QString currentEditorType READ currentEditorType NOTIFY currentProfileChanged)
     Q_PROPERTY(double profileTargetTemperature READ profileTargetTemperature NOTIFY currentProfileChanged)
     Q_PROPERTY(double profileTargetWeight READ profileTargetWeight NOTIFY currentProfileChanged)
@@ -234,7 +233,6 @@ public:
     QString baseProfileName() const { return m_baseProfileName; }
     Q_INVOKABLE QString previousProfileName() const { return m_previousProfileName; }
     bool isProfileModified() const { return m_profileModified; }
-    bool isCurrentProfileParamsBased() const;
     QString currentEditorType() const;
     static bool isDFlowTitle(const QString& title);
     static bool isAFlowTitle(const QString& title);
@@ -556,6 +554,9 @@ public:
     // only — never a click count (the KB's own cross-profile rule).
     Q_INVOKABLE QString grindDirectionBetween(const QString& sourceProfileTitle,
                                               const QString& targetProfileTitle) const;
+    // The KB id the catalog resolved for this title (title, editor type, then shape),
+    // else the title alone. Empty when neither resolves or the shape is ambiguous.
+    QString kbIdForTitle(const QString& profileTitle) const;
     // Installed-catalog lookup: profile title → normalized beverage_type
     // ("" when the title isn't installed). MCP/web recipe surfaces resolve
     // drink-type derivation through this — recipes referencing INSTALLED
@@ -565,37 +566,15 @@ public:
     // thread, pass by value — ProfileManager itself is main-thread-only.
     QString beverageTypeForTitle(const QString& profileTitle) const;
     QHash<QString, QString> beverageTypeByTitleSnapshot() const;
-    // Installed-catalog lookup: profile title (trimmed, lower-cased) → base
-    // espresso_temperature (°C). Read-only web/MCP recipe surfaces fold this
-    // with the recipe's stored offset to show the RESULTING brew temperature
-    // (a recipe carries only the offset). Same snapshot-on-main-thread contract
-    // as beverageTypeByTitleSnapshot for background-thread closures.
-    QHash<QString, double> espressoTempByTitleSnapshot() const;
     // Exact-title snapshot used by ShotServer's recipe shot-plan projection.
     // Profile frames were already read during refreshProfiles(); request
     // handlers must not reopen profile files on the UI thread.
     QHash<QString, RecipeProfileDisplayNumbers> recipeProfileDisplaySnapshot() const;
     QHash<QString, WaterAmount::ProfileDefaults> recipeBrewDefaultsSnapshot() const;
 
-    // Installed titles, EXACT — not trimmed or lower-cased like the two
-    // snapshots above. Those are lookups where a near-match is better than
-    // nothing; this one answers "will this recipe activate", and activation
-    // resolves through findProfileByTitle, which compares exactly. Reusing a
-    // case-folded key here would let the web call a recipe fine that the app
-    // marks as missing its profile — the surface drift CLAUDE.md warns about.
-    // Same snapshot-on-main-thread contract as the two above.
-    QSet<QString> installedTitlesSnapshot() const {
-        QSet<QString> titles;
-        titles.reserve(m_allProfiles.size());
-        for (const ProfileInfo& info : m_allProfiles)
-            titles.insert(info.title);
-        return titles;
-    }
-
     // === Read-only protection ===
     Q_INVOKABLE bool isCurrentProfileReadOnly() const;
     Q_INVOKABLE bool isBuiltInFilename(const QString& filename) const;
-    Q_INVOKABLE bool resetProfileToDefault(const QString& filename);
 
     // === Profile editing ===
     Q_INVOKABLE void uploadProfileFromParams(const QVariantMap& profileParams);

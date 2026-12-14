@@ -108,8 +108,11 @@ T.Page {
         : TranslationManager.translate("espresso.accessible.stopShot", "Stop espresso shot")
 
     function stopAndGoBack() {
-        if (Object.keys(pendingMachineActions).length > 0)
-            return
+        // A target change can still be awaiting its remote reply when Stop is tapped.
+        for (const id of Object.keys(pendingMachineActions)) {
+            if (pendingMachineActions[id].operation !== "bump-target-weight")
+                return
+        }
         // A drink's hot water shown in the cup: Stop stops the water. Checked
         // first because Skip clears the cup-view flag while the water still runs.
         // A successful stop needs no navigation here: the hot water ending does it.
@@ -187,9 +190,6 @@ T.Page {
 
     // ========== ACCESSIBILITY ANNOUNCEMENTS ==========
 
-    // Track last announced weight for milestone announcements
-    property real lastAnnouncedWeight: 0
-
     // Helper to check if accessibility announcements are enabled
     function accessibilityEnabled() {
         return typeof AccessibilityManager !== "undefined" && AccessibilityManager !== null && AccessibilityManager.enabled
@@ -223,12 +223,10 @@ T.Page {
             } else if (event === "shotStarted") {
                 espressoPage.displayedFrameName = ""
                 if (!espressoPage.accessibilityEnabled()) return
-                espressoPage.lastAnnouncedWeight = 0
                 AccessibilityManager.announce(
                     TranslationManager.translate("espresso.accessibility.started", "Extraction started"), true)
             } else if (event === "shotEnded") {
                 if (!espressoPage.accessibilityEnabled()) return
-                accessibilityUpdateTimer.stop()
                 Qt.callLater(function() {
                     var finalStatus = TranslationManager.translate("espresso.accessibility.ended", "Extraction finished") + ". "
                     finalStatus += espressoPage.getAccessibilityValue(1) + ". "
@@ -287,47 +285,17 @@ T.Page {
         }
     }
 
-    // Announce weight milestones (every 10g) - respects user settings
-    Connections {
-        target: MachineState
-        function onScaleWeightChanged() {
-            if (!espressoPage.accessibilityEnabled()) return
-            if (!AccessibilityManager.extractionAnnouncementsEnabled) return
-            // Only announce milestones if mode includes milestones
-            var mode = AccessibilityManager.extractionAnnouncementMode
-            if (mode !== "milestones_only" && mode !== "both") return
-
-            var w = MachineState.scaleWeight
-            // Announce every 10g milestone
-            if (Math.floor(w / 10) > Math.floor(espressoPage.lastAnnouncedWeight / 10) && w > 0) {
-                AccessibilityManager.announce(Math.floor(w) + " " +
-                    TranslationManager.translate("espresso.accessibility.grams", "grams"))
-                espressoPage.lastAnnouncedWeight = w
-            }
-        }
-    }
-
-    // Periodic update timer - uses configurable interval from AccessibilityManager
-    Timer {
-        id: accessibilityUpdateTimer
-        interval: AccessibilityManager.extractionAnnouncementInterval * 1000
-        repeat: true
-        running: espressoPage.accessibilityEnabled() &&
-                 AccessibilityManager.extractionAnnouncementsEnabled &&
-                 (AccessibilityManager.extractionAnnouncementMode === "timed" ||
-                  AccessibilityManager.extractionAnnouncementMode === "both") &&
-                 (MachineState.phase === MachineState.Phase.Preinfusion ||
-                  MachineState.phase === MachineState.Phase.Pouring)
-        onTriggered: {
-            var time = MachineState.shotTime.toFixed(0)
-            var weight = espressoPage.currentWeight.toFixed(1)
-            AccessibilityManager.announce(
-                TranslationManager.translate("espresso.accessibility.time", "Time") + " " + time + " " +
-                TranslationManager.translate("espresso.accessibility.seconds", "seconds") + ", " +
-                TranslationManager.translate("espresso.accessibility.weight", "weight") + " " + weight + " " +
-                TranslationManager.translate("espresso.accessibility.grams", "grams")
-            )
-        }
+    // Extraction announcements: time + weight while pouring, and every 10 g.
+    LiveOperation {
+        active: true
+        weight: espressoPage.currentWeight
+        summary: (MachineState.phase === MachineState.Phase.Preinfusion
+                  || MachineState.phase === MachineState.Phase.Pouring)
+            ? TranslationManager.translate("espresso.accessibility.time", "Time") + " " + MachineState.shotTime.toFixed(0) + " " +
+              TranslationManager.translate("espresso.accessibility.seconds", "seconds") + ", " +
+              TranslationManager.translate("espresso.accessibility.weight", "weight") + " " + espressoPage.currentWeight.toFixed(1) + " " +
+              TranslationManager.translate("espresso.accessibility.grams", "grams")
+            : ""
     }
 
     // ========== END ACCESSIBILITY ANNOUNCEMENTS ==========
@@ -787,12 +755,14 @@ T.Page {
 
             // Timer
             ColumnLayout {
+                id: timeColumn
                 visible: espressoPage.showStats
                 Layout.preferredWidth: Theme.scaled(100)
                 spacing: Theme.scaled(2)
 
                 Accessible.role: Accessible.StaticText
                 Accessible.name: espressoPage.getAccessibilityValue(1)
+                onActiveFocusChanged: LiveAnnouncer.readoutFocusChanged(timeColumn)
 
                 Text {
                     text: MachineState.shotTime.toFixed(1) + "s"
@@ -835,6 +805,7 @@ T.Page {
 
                 Accessible.role: Accessible.StaticText
                 Accessible.name: espressoPage.getAccessibilityValue(2)
+                onActiveFocusChanged: LiveAnnouncer.readoutFocusChanged(pressureColumn)
 
                 Text {
                     text: DE1Device.pressure.toFixed(1)
@@ -878,6 +849,7 @@ T.Page {
 
                 Accessible.role: Accessible.StaticText
                 Accessible.name: espressoPage.getAccessibilityValue(3)
+                onActiveFocusChanged: LiveAnnouncer.readoutFocusChanged(flowColumn)
 
                 Text {
                     text: DE1Device.flow.toFixed(1)
@@ -909,12 +881,14 @@ T.Page {
 
             // Temperature
             ColumnLayout {
+                id: temperatureColumn
                 visible: espressoPage.showStats
                 Layout.preferredWidth: Theme.scaled(80)
                 spacing: Theme.scaled(2)
 
                 Accessible.role: Accessible.StaticText
                 Accessible.name: espressoPage.getAccessibilityValue(4)
+                onActiveFocusChanged: LiveAnnouncer.readoutFocusChanged(temperatureColumn)
 
                 Text {
                     text: Theme.cToDisplay(DE1Device.temperature).toFixed(1)
@@ -933,12 +907,14 @@ T.Page {
 
             // Weight flow rate (delta weight from scale)
             ColumnLayout {
+                id: weightFlowColumn
                 visible: espressoPage.showStats
                 Layout.preferredWidth: Theme.scaled(80)
                 spacing: Theme.scaled(2)
 
                 Accessible.role: Accessible.StaticText
                 Accessible.name: espressoPage.getAccessibilityValue(6)
+                onActiveFocusChanged: LiveAnnouncer.readoutFocusChanged(weightFlowColumn)
 
                 Text {
                     text: MachineState.smoothedScaleFlowRate.toFixed(1)
@@ -986,6 +962,7 @@ T.Page {
 
                 Accessible.role: Accessible.StaticText
                 Accessible.name: espressoPage.getAccessibilityValue(5)
+                onActiveFocusChanged: LiveAnnouncer.readoutFocusChanged(weightVolumeColumn)
 
                 ColumnLayout {
                     visible: espressoPage.showStats

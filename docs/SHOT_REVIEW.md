@@ -272,6 +272,17 @@ Requires ≥ 5 qualifying samples to yield a result. The check fires when
 `|delta| > FLOW_DEVIATION_THRESHOLD` (0.4 mL/s); positive delta = coarse,
 negative = fine.
 
+**Limiter-pinned (inside Arm 1, #2321).** On the same samples Arm 1 averages,
+`limiterPinned` fires when at least `GRIND_LIMITER_PIN_FRACTION` (half) of them
+have pressure within `GRIND_LIMITER_PIN_MARGIN_BAR` (0.5 bar) of their flow
+step's pressure limiter and flow more than `GRIND_LIMITER_PIN_SHORTFALL` (10%)
+under goal: the puck, not the pump, set the flow. It catches a too-fine shot
+whose delta stays inside 0.4 mL/s because the limiter held the pressure.
+Limits come from the shot's own saved profile (`Profile::flowStepPressureLimitsBar`,
+through `AnalysisInputs` and `ShotSummarizer`'s history path); without them the
+arm never fires. It sets the grind badge, a "grind too fine" caution and the
+grind-fine verdict, and blocks `verifiedClean`.
+
 The stationarity gate was added in the issue #1128 fix (see §7) to silence
 a false positive on "dynamic bloom" frames configured `pump=flow, flow=0,
 exit_pressure_under` — frames where the firmware ramps the flow command
@@ -329,7 +340,7 @@ yield/target < 0.70). Either path proves the detector saw enough to speak.
 
 `verifiedClean = true` is stricter — it requires the **flow arm's full
 gates** (≥ 5 samples, ≥ 15 s pressurized at ≥ 4 bar) AND none of
-`chokedPuck`, `yieldOvershoot`, or `|delta| > FLOW_DEVIATION_THRESHOLD`
+`chokedPuck`, `yieldOvershoot`, `limiterPinned` or `|delta| > FLOW_DEVIATION_THRESHOLD`
 fires. The 15 s gate is load-bearing here: a healthy sustained pressurized
 pour is what the positive signal actually asserts. The Shot Summary dialog
 emits a `[good]` line on `verifiedClean = true`, distinct from the prior
@@ -674,6 +685,17 @@ intentionally NOT exposed as a separate field; external agents read
 The four legacy badge booleans (`channelingDetected`, etc.) on
 `convertShotRecord` remain available for backwards compatibility.
 
+### Genius Grind ranks its starting shots by the same results
+
+When no shot of the bag is rated 75+, the grind calibration starts from the
+least-criticised good shot (`decenza::criticismRank` in
+`history/shotbadgeprojection.h`): no criticism, then transient channeling or a
+flow trend, then outside the expert band (nearest first, by
+`DetectorResults::expertBandMissFraction`), then anything that badges now. It gets
+the results from `ShotHistoryStorage::analyzeStoredShotStatic`, which shares
+the load path's `analyzeShot` call but writes nothing, so a stored badge can be
+stale while the ranking is not. Nothing is persisted.
+
 ---
 
 ## 4. Persistence semantics
@@ -704,7 +726,7 @@ or hand-rolled gate conditions in the storage layer.
 |---|---|
 | `pourTruncatedDetected` | `d.pourTruncated` |
 | `channelingDetected` | `d.channelingSeverity == "sustained"` (Transient does NOT fire the badge) |
-| `grindIssueDetected` | `d.grindHasData && (d.grindChokedPuck \|\| d.grindYieldOvershoot \|\| std::abs(d.grindFlowDeltaMlPerSec) > FLOW_DEVIATION_THRESHOLD)` |
+| `grindIssueDetected` | `d.grindHasData && (d.grindChokedPuck \|\| d.grindYieldOvershoot \|\| d.grindLimiterPinned \|\| std::abs(d.grindFlowDeltaMlPerSec) > FLOW_DEVIATION_THRESHOLD)` |
 | `skipFirstFrameDetected` | `d.skipFirstFrame` |
 
 Notes on the projection:
@@ -771,8 +793,8 @@ document's gate semantics are unaffected.
 
 ### Residual gap (Issue #894)
 
-`requestShotsFiltered` → `buildFilterQuery()` (around
-`shothistorystorage.cpp:1463-1474`) builds badge filters against the **stored
+`requestShotsFiltered` → `buildFilterQuery()`
+(`shothistorystorage_queries.cpp:242`) builds badge filters against the **stored
 columns**, not the recomputed values. The MCP `shots_list` tool reads the
 same stored columns. So a shot whose recomputed badges no longer match the
 stored values is consistent in the detail view (after one open, lazy persist
@@ -863,18 +885,18 @@ curated corpus of shot fixtures and prints (or validates) the verdicts.
   lever-clean (Cremina, E61, Damian LRv3, classic Italian), lever / E61
   failure modes (80's Espresso choked moderate / puck failure, classic
   Italian fast, Londinium gusher, blooming aborted / choker, puck-failure
-  short gusher), grind-fine (Malabar D-Flow), and Adaptive v2 cases (Gagne).
+  short gusher), grind-fine (Malabar D-Flow, a D-Flow / Q shot pinned at its
+  limiter), and Adaptive v2 cases (Gagne).
 - **Manifest**: `tests/data/shots/manifest.json` — golden verdicts per
   fixture.
-- **CTest target**: `shot_corpus_regression` (declared in
-  `tests/CMakeLists.txt`) runs `shot_eval --validate manifest.json`. Linux
-  CI catches detector regressions before merge.
+- **Test**: `tst_shotcorpus` (declared in `tests/CMakeLists.txt`) runs
+  `shot_eval --validate manifest.json` as part of the regular suite.
 
 To add a fixture:
 
 1. Drop the captured shot JSON in `tests/data/shots/`.
 2. Add an entry to `manifest.json` with the expected badge / verdict.
-3. Run `shot_eval --validate` locally (or via the ctest target) to confirm.
+3. Run `shot_eval --validate` locally (or `tst_shotcorpus`) to confirm.
 4. Commit both files together so the manifest documents the new golden.
 
 ---

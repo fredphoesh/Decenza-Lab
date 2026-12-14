@@ -6,10 +6,8 @@
 #include "bluetoothlogging.h"
 #include "../network/localnetworkaccess.h"
 #include "core/deviceinfo.h"
-#include "core/fileshare.h"
 #include "core/logfields.h"
 #include "core/permissionrequests.h"
-#include "network/webdebuglogger.h"
 #include "refractometers/refractometerlogging.h"
 #include "de1logging.h"
 #include "scales/scalelogging.h"
@@ -20,9 +18,8 @@
 #include "scales/decentscale.h"
 #include "scales/scalefactory.h"
 #include "scales/scaletypeids.h"
-#include "refractometers/difluidr1.h"
-#include "refractometers/difluidr2.h"
 #include "refractometers/refractometerdevice.h"
+#include "refractometers/refractometermodel.h"
 #include "../core/settings_hardware.h"
 #include "../core/translationmanager.h"
 #include "../network/wifiscalediscovery.h"
@@ -99,6 +96,20 @@ constexpr auto kKeyHuntChain     = "hunt.chain";
 
 BLEManager* BLEManager::s_instance = nullptr;
 
+#ifdef Q_OS_ANDROID
+namespace {
+// Called by DecenzaActivity's uncaught-exception handler on Qt's dying BLE
+// handler thread (QTBUG-152552); everything else happens on the Qt thread.
+void nativeOnBleBinderDied(JNIEnv*, jclass)
+{
+    QMetaObject::invokeMethod(qApp, []() {
+        if (BLEManager* manager = BLEManager::instance())
+            manager->onBleBinderDied();
+    }, Qt::QueuedConnection);
+}
+}  // namespace
+#endif
+
 BLEManager::BLEManager(QObject* parent)
     : QObject(parent)
 {
@@ -115,6 +126,18 @@ BLEManager::BLEManager(QObject* parent)
     m_localDevice = new QBluetoothLocalDevice(this);
     connect(m_localDevice, &QBluetoothLocalDevice::hostModeStateChanged,
             this, &BLEManager::onHostModeStateChanged);
+#endif
+
+#ifdef Q_OS_ANDROID
+    {
+        QJniEnvironment env;
+        const JNINativeMethod methods[] = {
+            {"nativeOnBleBinderDied", "()V", reinterpret_cast<void*>(nativeOnBleBinderDied)},
+        };
+        if (!env.registerNativeMethods("io/github/kulitorum/decenza_de1/DecenzaActivity", methods, 1))
+            BT_WARN_TAGGED("BLEManager", QStringLiteral(
+                "could not register the dead-binder callback — a BLE binder death will not force a reconnect"));
+    }
 #endif
 
     // Timer for scale connection timeout (20 seconds)
@@ -217,10 +240,8 @@ bool BLEManager::isBluetoothAvailable() const
     if (m_disabled) return true;  // simulator mode — always report available
 
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    // On both Apple platforms QBluetoothLocalDevice is unreliable: it doesn't
-    // exist on iOS, and on macOS hostMode() always returns HostConnectable
-    // regardless of the real BT state (QTBUG-50838). CBCentralManager is the
-    // native source of truth, wrapped in AppleBtState. Created lazily here so
+    // CBCentralManager, wrapped in AppleBtState, is the one source on both Apple
+    // platforms (iOS has no QBluetoothLocalDevice; see applebtstate.h). Created lazily here so
     // simulator-mode launches don't pay the CoreBluetooth init / permission
     // prompt cost (m_disabled is set before QML's first binding evaluation).
     if (!m_appleBtState) {
@@ -277,7 +298,6 @@ void BLEManager::onHostModeStateChanged(QBluetoothLocalDevice::HostMode mode)
             // Power-off leg done — bring it back up, and re-arm the watchdog so
             // the power-ON leg is itself covered (powerOn never landing must not
             // leave the radio off).
-            m_recoverySawPoweredOff = true;
             btDebug(QStringLiteral("adapter powered off during recovery — powering back on"));
             setAdapterPower(true);
             m_adapterRecoverySafetyTimer->start();
@@ -288,7 +308,41 @@ void BLEManager::onHostModeStateChanged(QBluetoothLocalDevice::HostMode mode)
     }
 #endif
 
+    if (m_rearmWhenBluetoothOn && isBluetoothAvailable()) {
+        BT_INFO_TAGGED("BLEManager", QStringLiteral("Bluetooth back on — reconnecting after the BLE thread death"));
+        rearmAfterBinderDeath();
+    }
+
     emit bluetoothAvailableChanged();
+}
+
+void BLEManager::onBleBinderDied()
+{
+    BT_WARN_TAGGED("BLEManager", QStringLiteral(
+        "Qt's BLE thread died with the Bluetooth binder — forcing DE1 and scale reconnect"));
+    emit bleBinderDied();
+    resetScaleConnectionState();
+    // Each Qt controller has its own handler thread (QtBluetoothLE.java:827-829),
+    // so if the scale's died it still reports connected, and the reconnect below
+    // would skip it as "already connected".
+    if (m_scaleDevice && m_scaleDevice->bleTransport())
+        emit disconnectScaleRequested();
+    if (isBluetoothAvailable()) {
+        rearmAfterBinderDeath();
+    } else {
+        m_rearmWhenBluetoothOn = true;
+        BT_INFO_TAGGED("BLEManager", QStringLiteral("Bluetooth is off — reconnecting once it is back on"));
+    }
+}
+
+void BLEManager::rearmAfterBinderDeath()
+{
+    m_rearmWhenBluetoothOn = false;
+    emit bleStackRecovered();
+    // Scan-only: a parked direct connect to a scale that may be gone is the
+    // contention #1303 avoids; the scan reconnects it when it advertises.
+    if (!m_savedScaleAddress.isEmpty())
+        tryDirectConnectToScale(/*allowDirectConnect=*/false);
 }
 
 // Android API level, or -1 where it cannot be read (and on every other
@@ -342,7 +396,6 @@ void BLEManager::finishAdapterRecovery(bool adapterOn)
 #ifndef Q_OS_IOS
     m_adapterRecoverySafetyTimer->stop();
     m_adapterRecoveryInFlight = false;
-    m_recoverySawPoweredOff = false;
     m_wedgeSince = QDateTime();
 
     if (adapterOn) {
@@ -524,7 +577,6 @@ void BLEManager::maybeRecoverWedgedStack(const QString& reason)
     }
 
     m_adapterRecoveryInFlight = true;
-    m_recoverySawPoweredOff = false;
     m_lastAdapterRecovery = now;
     m_adapterRecoveryCount++;
     m_wedgeSince = QDateTime();
@@ -912,15 +964,6 @@ QVariantList BLEManager::discoveredScales() const {
         result.append(map);
     }
     return result;
-}
-
-QBluetoothDeviceInfo BLEManager::getScaleDeviceInfo(const QString& address) const {
-    for (const auto& entry : m_scales) {
-        if (entry.address.compare(address, Qt::CaseInsensitive) == 0) {
-            return entry.device;  // Default-constructed for WiFi entries.
-        }
-    }
-    return QBluetoothDeviceInfo();
 }
 
 QString BLEManager::getScaleType(const QString& address) const {
@@ -1506,8 +1549,7 @@ void BLEManager::onDeviceDiscovered(const QBluetoothDeviceInfo& device) {
     // (no side effects) whether or not a scan is user-initiated, so PORTAL
     // discovery still runs unconditionally of m_scanningForScales.
     const bool isPortalByUuid = device.serviceUuids().contains(QBluetoothUuid(BelkaPortalProtocol::ServiceUuid));
-    const bool couldBeOtherSensor = DiFluidR2::isR2Device(device.name())
-        || DiFluidR1::isR1Device(device.name())
+    const bool couldBeOtherSensor = isRefractometerName(device.name())
         || !getScaleType(device).isEmpty();
     if (isPortalByUuid || (BelkaPortalDevice::isPortal(device) && !couldBeOtherSensor)) {
         emit portalDiscovered(device);
@@ -1520,8 +1562,8 @@ void BLEManager::onDeviceDiscovered(const QBluetoothDeviceInfo& device) {
     }
 
     // Check if it's a refractometer BEFORE scale detection (prevents misclassification
-    // — both R2 and R1 family names overlap with broad scale name heuristics).
-    if (DiFluidR2::isR2Device(device.name()) || DiFluidR1::isR1Device(device.name())) {
+    // — every DiFluid refractometer name overlaps with broad scale name heuristics).
+    if (isRefractometerName(device.name())) {
         // Avoid duplicates
         for (const auto& existing : m_refractometerDevices) {
             if (getDeviceIdentifier(existing) == getDeviceIdentifier(device)) {
@@ -1765,8 +1807,10 @@ void BLEManager::onScanFinished() {
     // cycle instead of waiting out the background reconnect tick's dead window.
     // Scan-finished is the continuation event — no polling timer. Deliberately
     // not restarted from onScanError: the background tick recovers from errors.
+    // Not gated on m_disabled: that is the DE1 simulator, and a real refractometer is
+    // hunted against it the way scanForDevices() lets a manual scan find one.
     if (m_refractometerHunt && !m_savedRefractometerAddress.isEmpty()
-        && !isRefractometerConnected() && !m_disabled && isBluetoothAvailable()) {
+        && !isRefractometerConnected() && isBluetoothAvailable()) {
         // DEBUG, not INFO: this fires once per scan cycle for as long as the
         // review page is open with the refractometer absent, so at INFO it would
         // be the dominant line in the view. The hunt turning on and off is the
@@ -2223,6 +2267,8 @@ bool BLEManager::hasSavedBleScale() const {
     });
 }
 
+// A failing WiFi primary falls back to BLE and returns once reachable (switchToWifiPrimary());
+// a BLE primary is never moved onto WiFi, because Bluetooth is the more reliable transport.
 void BLEManager::beginWifiFallbackToBleScan() {
     if (m_firmwareUpdateActive) return;
     const QString hostname = m_savedScaleAddress.startsWith(QStringLiteral("wifi:"), Qt::CaseInsensitive)
@@ -2563,6 +2609,15 @@ void BLEManager::clearSavedRefractometer() {
     emit disconnectRefractometerRequested();
 }
 
+void BLEManager::reportRefractometerConnectFailure(const QString& error) {
+    if (m_refractometerConnectFailureReported) {
+        refractometerDebug(QStringLiteral("Connect failure already shown this review session"));
+        return;
+    }
+    m_refractometerConnectFailureReported = true;
+    emit refractometerErrorOccurred(error);
+}
+
 void BLEManager::setRefractometerDevice(RefractometerDevice* device) {
     // The instance addresses are the point, not decoration: the bug this line was
     // added for was CHURN — a second Refractometer created while the first was
@@ -2583,6 +2638,7 @@ void BLEManager::setRefractometerDevice(RefractometerDevice* device) {
         m_refractometerConnectedConn =
         connect(m_refractometerDevice, &RefractometerDevice::connectedChanged,
                 this, [this]() {
+            if (isRefractometerConnected()) m_refractometerConnectFailureReported = false;
             emit refractometerConnectedChanged();
             // Keep the hunt persistent while the review page is open: onScanFinished
             // only re-chains when a scan is already in flight, and none is once we
@@ -2655,8 +2711,6 @@ void BLEManager::tryDirectConnectToRefractometer() {
         skipReason = QStringLiteral("the post-shot review page is closed");
     } else if (m_savedRefractometerAddress.isEmpty()) {
         skipReason = QStringLiteral("no refractometer is paired");
-    } else if (m_disabled) {
-        skipReason = QStringLiteral("BLE is off (simulator mode)");
     } else if (!isBluetoothAvailable()) {
         skipReason = QStringLiteral("Bluetooth is unavailable — the reconnect tick will retry");
     } else if (m_scanningForScales) {
@@ -2681,6 +2735,7 @@ void BLEManager::setRefractometerHunt(bool active, const QString& reason) {
     }
     m_refractometerHunt = active;
     if (active) {
+        m_refractometerConnectFailureReported = false;
         m_refractometerHuntTimer.start();
         m_refractometerHuntScanRequests = 0;
     }
@@ -2713,11 +2768,6 @@ void BLEManager::setRefractometerHunt(bool active, const QString& reason) {
 void BLEManager::setSavedDE1Address(const QString& address, const QString& name) {
     m_savedDE1Address = address;
     m_savedDE1Name = name;
-}
-
-void BLEManager::clearSavedDE1() {
-    m_savedDE1Address.clear();
-    m_savedDE1Name.clear();
 }
 
 void BLEManager::tryDirectConnectToDE1() {
@@ -3574,47 +3624,14 @@ void BLEManager::de1Warn(const QString& message, const QString& source) {
     DE1_WARN_STDERR_DYN(source, message);
 }
 
-// The refractometer tiers. Same shape as the scale ones, different marker.
-//
-// Both record into the scale log because that is the view the refractometer is
-// shown in — it is listed on the connections page beside the scales, and its
-// "Share Log" is the same export. The marker is what keeps the two subsystems
-// separable in the system log despite sharing that one sink.
+// The refractometer tiers. Same shape as the scale ones, different marker, so
+// the two subsystems stay separable in the system log.
 void BLEManager::refractometerDebug(const QString& message, const QString& source) {
     REFRACTOMETER_LOG_STDERR_DYN(source, message);
 }
 
 void BLEManager::refractometerInfo(const QString& message, const QString& source) {
     REFRACTOMETER_INFO_STDERR_DYN(source, message);
-}
-
-// The private scale-log channel that used to live here is GONE:
-// appendScaleLog(), m_scaleLogMessages, clearScaleLog(), getScaleLogPath(),
-// writeScaleLogToFile(), shareScaleLog() and scale_debug_log.txt.
-//
-// It existed because the connections-page view and the "Share Log" button had no
-// other source. Both now read the system log — the view through
-// WebDebugLogger::sessionLinesMatching(), Share through shareSystemLog() below —
-// so the buffer was a second copy of lines already on disk, capped at 1000, and
-// the file was a scale-only subset that omitted the DE1 and everything else that
-// ran alongside a failure. Users have been asked for the system log for a while;
-// this removes the thing that made the other file look like an alternative.
-//
-void BLEManager::shareSystemLog() {
-    // The system log is what users are asked for now, and it is already on disk —
-    // nothing to assemble first, unlike the scale log above.
-    WebDebugLogger* logger = WebDebugLogger::instance();
-    if (!logger) {
-        scaleWarn(QStringLiteral("Cannot share the debug log: the logger is not installed"));
-        return;
-    }
-    const FileShare::Result r =
-        FileShare::shareFile(logger->logFilePath(), QStringLiteral("Share Debug Log"));
-    if (!r.ok) {
-        scaleWarn(QStringLiteral("Share failed: %1").arg(r.message));
-    } else if (!r.message.isEmpty()) {
-        scaleInfo(r.message);
-    }
 }
 
 QString BLEManager::translateUiString(const QString& key, const QString& fallback) const {

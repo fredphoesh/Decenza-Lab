@@ -2,70 +2,39 @@ import QtQuick
 import QtQuick.Layouts
 import Decenza
 
-// Layout widget (Decenza-Descendant): the UGS grind suggestion for the current
-// profile and active bean on the active equipment. Tapping opens GeniusGrindDialog
-// to try another bean or profile and apply the result.
+// Layout widget: the grind suggestion for the loaded profile and the active bag on
+// the active equipment (add-genius-grind-widget; designed by Mark Palmos). Tapping
+// opens GeniusGrindDialog to try another bean or profile and apply the result.
 LayoutWidgetItem {
     id: root
 
-    property var suggestion: ({})
-    property var _activeBag: null
-
     readonly property string labelText: TranslationManager.translate("geniusGrind.label", "Genius Grind")
     readonly property string profileTitle: String(ProfileService.currentProfileSummary.title || "")
+    readonly property var _activeBag: {
+        const bags = BagService.bags
+        const activeId = Number(BagService.activeBagId)
+        for (let i = 0; i < bags.length; ++i) {
+            if (Number(bags[i].id) === activeId) return bags[i]
+        }
+        return null
+    }
+    readonly property GrindSuggestionRequest _request: GrindSuggestionRequest {
+        active: root._activeBag !== null
+        packageId: EquipmentService.activePackageId
+        roaster: String(root._activeBag ? root._activeBag.roasterName || "" : "")
+        coffee: String(root._activeBag ? root._activeBag.coffeeName || "" : "")
+        roastDate: String(root._activeBag ? root._activeBag.roastDate || "" : "")
+        profileTitle: root.profileTitle
+    }
     readonly property string valueText: {
-        const setting = String(root.suggestion.setting || "")
-        if (setting.length === 0) return "—"
-        return setting + (root.suggestion.basis === "auto" ? "*" : "")
+        const setting = String(root._request.suggestion.setting || "")
+        return setting.length > 0 ? setting : "—"
     }
-    readonly property string requestKey: EquipmentService.activePackageId + "|" + BagService.activeBagId
-                                          + "|" + root.profileTitle
 
-    onRequestKeyChanged: BagService.requestInventory()
+    // The host refreshes the bag list after every change but loads it only when asked.
+    // Only here: on the in-process replica it flips loading synchronously, so calling
+    // it from a change handler re-fires that handler's own bindings.
     Component.onCompleted: BagService.requestInventory()
-
-    function requestSuggestion(): void {
-        root.suggestion = ({})
-        const bag = root._activeBag
-        const packageId = EquipmentService.activePackageId
-        if (!bag || root.profileTitle.length === 0 || packageId <= 0 || !EquipmentService.ready)
-            return
-        EquipmentService.requestGeniusSuggestion(packageId, String(bag.roasterName || ""),
-                                                  String(bag.coffeeName || ""),
-                                                  String(bag.roastDate || ""), root.profileTitle)
-    }
-
-    Connections {
-        target: BagService
-        function onInventoryReady(bags) {
-            let found = null
-            for (let i = 0; i < bags.length; ++i) {
-                if (Number(bags[i].id) === Number(BagService.activeBagId)) found = bags[i]
-            }
-            root._activeBag = found
-            root.requestSuggestion()
-        }
-        function onBagsChanged() {
-            BagService.requestInventory()
-        }
-    }
-
-    Connections {
-        target: EquipmentService
-        function onGeniusSuggestionReady(suggestion) {
-            const bag = root._activeBag
-            if (!bag || suggestion.packageId !== EquipmentService.activePackageId
-                || suggestion.beanBrand !== String(bag.roasterName || "")
-                || suggestion.beanType !== String(bag.coffeeName || "")
-                || suggestion.roastDate !== String(bag.roastDate || "")
-                || suggestion.profileTitle !== root.profileTitle)
-                return
-            root.suggestion = suggestion
-        }
-        function onGrindCalibrationChanged(packageId) {
-            root.requestSuggestion()
-        }
-    }
 
     implicitWidth: root.isCompact ? col.implicitWidth : tile.implicitWidth
     implicitHeight: root.isCompact ? col.implicitHeight : tile.implicitHeight
@@ -88,6 +57,7 @@ LayoutWidgetItem {
             text: root.labelText
             color: root.zoneTextColor
             font: Theme.labelFont
+            Accessible.ignored: true
         }
         Text {
             Layout.fillWidth: true
@@ -96,7 +66,8 @@ LayoutWidgetItem {
             text: root.valueText
             color: root.zoneTextColor
             font.pixelSize: Theme.scaled(21)
-            font.bold: true
+            font.bold: root.zoneValueBold
+            Accessible.ignored: true
         }
     }
 
@@ -107,8 +78,8 @@ LayoutWidgetItem {
         onAccessibleClicked: root.openDialog()
     }
 
-    // --- Centre: an action tile matching the compiled tiles (CustomItem full mode),
-    // with the number where their icon sits ---
+    // --- Centre: an action tile matching the compiled tiles, with the number where
+    // their icon sits ---
     Item {
         id: tile
         visible: !root.isCompact
@@ -139,8 +110,7 @@ LayoutWidgetItem {
                 verticalAlignment: Text.AlignVCenter
                 text: root.valueText
                 color: tile.contentColor
-                font.pixelSize: Theme.scaled(40)
-                font.bold: true
+                font: Theme.valueFont
                 Accessible.ignored: true
             }
             Text {

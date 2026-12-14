@@ -81,6 +81,7 @@ ShotProjection ShotHistoryStorage::convertShotRecord(const ShotRecord& record)
     p.equipmentState = record.equipmentState;
     p.equipmentName = record.equipmentName;
     p.drinkTdsPct = record.drinkTds;
+    p.drinkTdsTempC = record.drinkTdsTempC;
     p.drinkEyPct = record.drinkEy;
     p.espressoNotes = record.espressoNotes;
     p.beanNotes = record.beanNotes;
@@ -202,7 +203,7 @@ ShotProjection ShotHistoryStorage::convertShotRecord(const ShotRecord& record)
                 inputs.analysisFlags, inputs.firstFrameSeconds,
                 record.targetWeight, record.summary.finalWeight,
                 inputs.frameCount, inputs.expertBand,
-                profileKbResolved);
+                profileKbResolved, inputs.framePressureLimitsBar);
             analysisPtr = &analysisOwned;
 
             // The shot's OWN derivation, for the "Based on X" line. Only a
@@ -252,6 +253,7 @@ ShotProjection ShotHistoryStorage::convertShotRecord(const ShotRecord& record)
             grind["sampleCount"] = static_cast<qlonglong>(d.grindSampleCount);
             grind["chokedPuck"] = d.grindChokedPuck;
             grind["yieldOvershoot"] = d.grindYieldOvershoot;
+            grind["limiterPinned"] = d.grindLimiterPinned;
             grind["verifiedClean"] = d.grindVerifiedClean;
             if (d.grindGateYieldRatio > 0.0) {
                 grind["yieldRatio"] = d.grindGateYieldRatio;

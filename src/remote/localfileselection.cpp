@@ -1,5 +1,6 @@
 #include "localfileselection.h"
 #include "filebundlepolicy.h"
+#include "core/diagnosticlogging.h"
 
 #include <QFileInfo>
 #include <QDir>
@@ -47,6 +48,17 @@ bool validSaveFormat(const QString& name, qint64 bytes, const QString& mimeType,
         || (suffix == QLatin1String("log") && bytes <= FileBundlePolicy::MaximumLogBytes
             && mimeType == QLatin1String("text/plain") && filter == QLatin1String("Log files (*.log)")));
 }
+
+#ifndef __EMSCRIPTEN__
+// The Android save picker returns a content:// document it has just created, empty. QSaveFile
+// cannot rename onto one and refuses it without direct write (qtbase/src/corelib/io/qsavefile.cpp,
+// the Q_OS_ANDROID "content:// virtual file" branch, Qt 6.12.1). Being new, it is ours to delete
+// when the save does not complete.
+bool isPickerDocument(const QString& path)
+{
+    return path.startsWith(QLatin1String("content://"));
+}
+#endif
 }
 
 #ifdef __EMSCRIPTEN__
@@ -157,6 +169,13 @@ QString LocalFileSelection::pathForUrl(const QUrl& url)
     // toLocalFile() would discard the selected browser File handle.
     if (url.scheme() == QLatin1String("weblocalfile"))
         return url.toString(QUrl::FullyEncoded);
+#ifdef Q_OS_ANDROID
+    // Android's open picker returns a content:// document. Qt's content file engine opens it
+    // for reading and reports its display name as fileName() (qfileinfo.cpp:829,
+    // androidcontentfileengine.cpp:246-248, Qt 6.12.1), so the type check still sees ".jpg".
+    if (url.scheme() == QLatin1String("content"))
+        return url.toString(QUrl::FullyEncoded);
+#endif
     return {};
 }
 
@@ -336,6 +355,7 @@ void LocalFileSelection::inspectResolvedFiles(const QString& requestId, const QS
                                     {QStringLiteral("size"), file.size}});
     }
     if (!reason.isEmpty()) {
+        DIAG_WARN(APP, "LocalFileSelection") << "Selection refused:" << kind << reason;
 #ifdef __EMSCRIPTEN__
         for (const SelectedFile& file : files)
             if (file.wasmRegistered) QWasmFileEngineHandler::removeFile(file.path);
@@ -657,6 +677,8 @@ bool LocalFileSelection::beginSaveFile(const QString& requestId, const QString& 
         dialog->deleteLater();
         const bool ready = accepted && !path.isEmpty()
             && beginSaveFileAtPath(requestId, safeName, totalBytes, path, mimeType, filter);
+        if (accepted && !ready && isPickerDocument(path))
+            QFile::remove(path);
         queueSaveFileReady(requestId, generation, ready,
             ready ? QString() : accepted ? QStringLiteral("saveFailed") : QStringLiteral("saveCancelled"));
     };
@@ -714,12 +736,15 @@ bool LocalFileSelection::beginSaveFileAtPath(const QString& requestId,
         || m_saveFiles.size() >= 1 || m_saveFiles.contains(requestId))
         return false;
     auto* output = new QSaveFile(path, this);
-    output->setDirectWriteFallback(false);
+    // Local paths keep QSaveFile's atomic write-then-rename.
+    const bool pickerDocument = isPickerDocument(path);
+    output->setDirectWriteFallback(pickerDocument);
     if (!output->open(QIODevice::WriteOnly)) {
         output->deleteLater();
         return false;
     }
-    m_saveFiles.insert(requestId, SaveFile{safeName, mimeType, totalBytes, 0, {}, output});
+    m_saveFiles.insert(requestId, SaveFile{safeName, mimeType, totalBytes, 0, {}, output,
+                                           pickerDocument ? path : QString()});
     return true;
 #endif
 }

@@ -4,14 +4,13 @@
 #include <limits>
 
 #include <QCryptographicHash>
-#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QLoggingCategory>
-#include <QNetworkAccessManager>
-#include <QSaveFile>
-#include <QStandardPaths>
 
 Q_LOGGING_CATEGORY(firmwareLog, "decenza.firmware")
 
@@ -23,6 +22,12 @@ QString productLabelForChannel(FirmwareAssetCache::Channel channel) {
     return channel == FirmwareAssetCache::Channel::Stable
         ? QStringLiteral("Stable")
         : QStringLiteral("Early access");
+}
+
+FirmwareAssetCache::CheckResult::Kind classify(uint32_t remote, uint32_t installed) {
+    using Kind = FirmwareAssetCache::CheckResult::Kind;
+    if (isPulledBuild(installed) || remote > installed) return Kind::Newer;
+    return remote < installed ? Kind::Older : Kind::Same;
 }
 
 // The manifest's `channel` field picks the build, so moving a build between
@@ -224,43 +229,15 @@ FirmwareAssetCache::FirmwareAssetCache(QObject* parent)
 {
 }
 
-FirmwareAssetCache::~FirmwareAssetCache() {
-    if (m_ownsManager) {
-        delete m_manager;
-    }
-}
-
-void FirmwareAssetCache::setNetworkManager(QNetworkAccessManager* manager) {
-    if (m_ownsManager) {
-        delete m_manager;
-        m_ownsManager = false;
-    }
-    m_manager = manager;
-}
-
-void FirmwareAssetCache::setCacheRoot(const QString& absolutePath) {
-    m_cacheRoot = absolutePath;
-}
-
 bool FirmwareAssetCache::hasCacheOverride() const {
     return !m_cacheRoot.isEmpty();
-}
-
-QString FirmwareAssetCache::currentUrl() const {
-    QString error;
-    const auto entry = selectedEntry(&error);
-    if (!entry) {
-        return QString::fromLatin1(FIRMWARE_MANIFEST_RESOURCE);
-    }
-    return entry->resourcePath();
 }
 
 void FirmwareAssetCache::setChannel(Channel channel) {
     if (m_channel == channel) return;
     m_channel = channel;
-    if (hasCacheOverride()) {
-        clearCache();
-    }
+    if (hasCacheOverride())
+        QFile::remove(cachePath());
 }
 
 QString FirmwareAssetCache::cachePath() const {
@@ -269,12 +246,8 @@ QString FirmwareAssetCache::cachePath() const {
         const auto entry = selectedEntry(&error);
         return entry ? entry->resourcePath() : QString();
     }
-    ensureCacheDir();
+    QDir().mkpath(m_cacheRoot);
     return QDir(m_cacheRoot).filePath(QStringLiteral("bootfwupdate.dat"));
-}
-
-QString FirmwareAssetCache::metaPath() const {
-    return cachePath() + QStringLiteral(".meta.json");
 }
 
 std::optional<Header> FirmwareAssetCache::cachedHeader() const {
@@ -284,61 +257,6 @@ std::optional<Header> FirmwareAssetCache::cachedHeader() const {
     }
     QByteArray bytes = f.read(HEADER_SIZE);
     return parseHeader(bytes);
-}
-
-bool FirmwareAssetCache::versionMatchesMeta(uint32_t headerVersion) const {
-    return m_meta.version == 0 || m_meta.version == headerVersion;
-}
-
-void FirmwareAssetCache::clearCache() {
-    if (!hasCacheOverride()) {
-        m_meta = {};
-        m_metaLoaded = false;
-        return;
-    }
-    QFile::remove(cachePath());
-    QFile::remove(metaPath());
-    m_meta = {};
-    m_metaLoaded = false;
-}
-
-void FirmwareAssetCache::ensureCacheDir() const {
-    if (m_cacheRoot.isEmpty()) {
-        const_cast<FirmwareAssetCache*>(this)->m_cacheRoot =
-            QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
-                .filePath(QStringLiteral("firmware"));
-    }
-    QDir().mkpath(m_cacheRoot);
-}
-
-void FirmwareAssetCache::loadMetaFromDisk() {
-    if (m_metaLoaded || !hasCacheOverride()) return;
-    m_metaLoaded = true;
-
-    QFile f(metaPath());
-    if (!f.open(QIODevice::ReadOnly)) {
-        return;
-    }
-    QByteArray bytes = f.readAll();
-    auto parsed = parseMeta(bytes);
-    if (parsed) {
-        m_meta = *parsed;
-    } else {
-        DIAG_CWARN(DE1, "Firmware", firmwareLog) << "Malformed sidecar meta at" << metaPath()
-                               << "- ignoring";
-    }
-}
-
-void FirmwareAssetCache::saveMetaToDisk() {
-    if (!hasCacheOverride()) return;
-    ensureCacheDir();
-    QSaveFile f(metaPath());
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        DIAG_CWARN(DE1, "Firmware", firmwareLog) << "Cannot write sidecar meta:" << f.errorString();
-        return;
-    }
-    f.write(serializeMeta(m_meta));
-    f.commit();
 }
 
 void FirmwareAssetCache::failDownload(const QString& reason) {
@@ -376,12 +294,6 @@ std::optional<FirmwareCatalogEntry> FirmwareAssetCache::selectedEntry(QString* e
     return std::nullopt;
 }
 
-QString FirmwareAssetCache::selectedVersionLabel() const {
-    QString error;
-    const auto entry = selectedEntry(&error);
-    return entry ? entry->versionLabel : QString();
-}
-
 QString FirmwareAssetCache::selectedChannelLabel() const {
     return productLabelForChannel(m_channel);
 }
@@ -396,7 +308,6 @@ void FirmwareAssetCache::checkForUpdate(uint32_t installedVersion) {
     m_installedVersion = installedVersion;
 
     if (hasCacheOverride()) {
-        loadMetaFromDisk();
         const auto header = cachedHeader();
         if (!header) {
             CheckResult errorResult;
@@ -407,11 +318,7 @@ void FirmwareAssetCache::checkForUpdate(uint32_t installedVersion) {
         }
         CheckResult r;
         r.remoteVersion = header->version;
-        r.kind = (header->version > installedVersion)
-             ? CheckResult::Newer
-             : (header->version < installedVersion)
-               ? CheckResult::Older
-               : CheckResult::Same;
+        r.kind = classify(header->version, installedVersion);
         r.versionLabel = QString::number(header->version);
         r.channelLabel = productLabelForChannel(m_channel);
         emit checkFinished(r);
@@ -430,11 +337,7 @@ void FirmwareAssetCache::checkForUpdate(uint32_t installedVersion) {
 
     CheckResult r;
     r.remoteVersion = entry->build;
-    r.kind = (entry->build > installedVersion)
-         ? CheckResult::Newer
-         : (entry->build < installedVersion)
-           ? CheckResult::Older
-           : CheckResult::Same;
+    r.kind = classify(entry->build, installedVersion);
     r.versionLabel = entry->versionLabel;
     r.channelLabel = productLabelForChannel(m_channel);
     r.releaseNotes = entry->releaseNotes;

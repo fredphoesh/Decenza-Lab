@@ -15,9 +15,11 @@
 #include "core/settings_mcp.h"
 #include "ai/aimanager.h"
 #include "ble/blemanager.h"
+#include "ble/refractometers/refractometermodel.h"
 #include "ble/refractometers/refractometerproxy.h"
 #include "core/dbutils.h"
 #include "core/shotreviewproposal.h"
+#include "network/beanbase_blob.h"
 #include "core/shotreviewpersistentplan.h"
 #include "history/shotreviewcommit.h"
 #include "history/shothistorystorage.h"
@@ -133,12 +135,12 @@ NativeShotReviewActionSource::NativeShotReviewActionSource(MainController* contr
             if (success) invalidateCarryForShot(shotId);
         });
         connect(controller->shotHistory(), &ShotHistoryStorage::shotMetadataUpdateRequestFinished,
-                this, [this](const QString& id, qint64 shotId, bool success, const QString& reason) {
+                this, [this](const QString& id, qint64 shotId, bool success, const QString& reason, bool refused) {
             const auto it = m_pendingReviewShotWrites.find(id);
             if (it == m_pendingReviewShotWrites.end() || it.value() != shotId) return;
             m_pendingReviewShotWrites.erase(it);
             finish(id, QStringLiteral("updateReviewShot"), success,
-                   {{QStringLiteral("shotId"), shotId}}, reason);
+                   {{QStringLiteral("shotId"), shotId}, {QStringLiteral("refused"), refused}}, reason);
         });
     }
     if (controller->bagStorage()) {
@@ -199,6 +201,8 @@ NativeShotReviewActionSource::NativeShotReviewActionSource(MainController* contr
         });
         connect(refractometer, &RefractometerProxy::temperatureChanged,
                 this, &NativeShotReviewActionSource::publishRefractometerState);
+        connect(refractometer, &RefractometerProxy::batteryChanged,
+                this, &NativeShotReviewActionSource::publishRefractometerState);
         connect(refractometer, &RefractometerProxy::nameChanged,
                 this, &NativeShotReviewActionSource::publishRefractometerState);
         connect(refractometer, &RefractometerProxy::measurementComplete,
@@ -207,6 +211,12 @@ NativeShotReviewActionSource::NativeShotReviewActionSource(MainController* contr
                 this, [this](int completed, int total) {
             m_sessions.noteMeasurementStarted();
             emit refractometerAverageProgress(m_sessions.measurementOwner(), completed, total);
+        });
+    }
+    // Native shows these from BLEManager directly; a web client hears them only here.
+    if (m_bleManager) {
+        connect(m_bleManager, &BLEManager::refractometerErrorOccurred, this, [this](const QString& message) {
+            emit refractometerError(m_sessions.measurementOwner(), message);
         });
     }
     if (controller->aiManager()) {
@@ -313,9 +323,13 @@ void NativeShotReviewActionSource::publishRefractometerState()
         || (m_refractometer && m_refractometer->measuring()));
     setRefractometerTds(m_refractometer ? m_refractometer->tds() : 0.0);
     setRefractometerTemperature(m_refractometer ? m_refractometer->temperature() : 0.0);
+    setRefractometerBatteryLevel(m_refractometer ? m_refractometer->batteryLevel() : -1);
+    setRefractometerBatteryCharging(m_refractometer && m_refractometer->batteryCharging());
     setRefractometerName(m_refractometer ? m_refractometer->name() : QString());
     setSavedRefractometerAddress(m_settings ? m_settings->savedRefractometerAddress() : QString());
-    setSavedRefractometerName(m_settings ? m_settings->savedRefractometerName() : QString());
+    const QString savedName = m_settings ? m_settings->savedRefractometerName() : QString();
+    setSavedRefractometerName(savedName);
+    setSavedRefractometerModel(refractometerModelId(refractometerModelForName(savedName)));
 }
 
 void NativeShotReviewActionSource::openClient(const QString& clientId, bool native)
@@ -487,6 +501,8 @@ void NativeShotReviewActionSource::finishCarryPreview(const QString& requestId,
                 return;
             }
         }
+        if (field.key() == QLatin1String("beanBaseJson"))
+            savedValue = BeanBaseBlob::valuesOnly(savedValue.toString());
         const bool numeric = field.key() == QLatin1String("doseWeight")
             || field.key() == QLatin1String("rpm") || field.key() == QLatin1String("bagId")
             || field.key() == QLatin1String("equipmentId");
@@ -959,8 +975,13 @@ void NativeShotReviewActionSource::execute(QString requestId, QString operation,
                         && currentProposal->requestId == proposal.requestId)
                         self->m_reviewProposals.remove(reviewId);
                     if (error.isEmpty()) {
-                        if (!proposal.persistentPlan.value(QStringLiteral("bagPatch")).toMap().isEmpty())
+                        const QVariantMap& plan = proposal.persistentPlan;
+                        const bool beanCarried = plan.value(QStringLiteral("beanFromShot")).toBool();
+                        if (beanCarried || !plan.value(QStringLiteral("bagPatch")).toMap().isEmpty())
                             emit self->m_controller->bagStorage()->bagsChanged();
+                        if (beanCarried)
+                            emit self->m_controller->bagStorage()->bagVisualizerFieldsChanged(
+                                plan.value(QStringLiteral("bagId")).toLongLong());
                         if (!proposal.persistentPlan.value(QStringLiteral("recipePatch")).toMap().isEmpty())
                             emit self->m_controller->recipeStorage()->recipesChanged();
                         if (!proposal.persistentPlan.value(QStringLiteral("equipmentPatch")).toMap().isEmpty())

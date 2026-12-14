@@ -280,9 +280,9 @@ static void writeBacktraceToFile(FILE* f)
 // kTombstoneSummaryBudget AHEAD of this capture, at the next launch (plus one
 // ~130-char line when the tombstone is of a second fault). On the
 // 5000 path that leaves this capture ~650-1200 chars, depending on the last
-// debug message. That is the part that gives way because the summary keeps
-// the head and the tail of ART's abort message, and a ref-table dump's
-// Summary, naming the leaked class, is its tail. On the 10000 path
+// debug message. That is the part that gives way because the summary already
+// keeps the reason and, for a ref-table dump, the top of the Summary that
+// names the leaked class (see summarizeTombstone()). On the 10000 path
 // insertTombstoneSummary() drops the backtrace instead when the whole overruns
 // and the tombstone holds the whole crashing thread of this same crash.
 //
@@ -833,6 +833,24 @@ static void writeBacktraceToFile(FILE* f)
 }
 #endif
 
+QString CrashHandler::currentBacktrace()
+{
+#if defined(Q_OS_ANDROID) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    char* data = nullptr;
+    size_t size = 0;
+    FILE* f = open_memstream(&data, &size);
+    if (!f)
+        return QStringLiteral("(backtrace not captured: open_memstream failed)");
+    writeBacktraceToFile(f);
+    fclose(f);
+    const QString text = QString::fromUtf8(data, qsizetype(size)).trimmed();
+    free(data);
+    return text;
+#else
+    return QStringLiteral("(no backtrace on this platform)");
+#endif
+}
+
 void CrashHandler::writeCrashLog(int signal, const char* signalName, void* faultPc)
 {
     // Open crash log file (using raw C file I/O - safer in signal handler)
@@ -1200,16 +1218,6 @@ CrashHandler::PreviousCrash CrashHandler::previousCrash()
     return PreviousCrash::Pending;
 }
 
-QString CrashHandler::readAndClearCrashLog()
-{
-    QString content = readCrashLog();
-
-    // Remove the crash log after reading
-    QFile::remove(crashLogPath());
-
-    return content;
-}
-
 QString CrashHandler::readCrashLog()
 {
     QString path = crashLogPath();
@@ -1372,16 +1380,12 @@ QString CrashHandler::selectCrashNarrative(const QStringList& lines, qsizetype c
     // WARN and above end with " {category=… source=file:line}" (WebDebugLogger's
     // diagnosticContext()). A cut keeps that suffix: it is what locates the line.
     const auto clip = [](const QString& text) {
-        // A QML GC retaining path is a single chain: cutting at 300 characters
-        // can remove the root that explains it. The full report remains budgeted.
-        const qsizetype limit = text.contains(QLatin1String("[Memory][QmlGc] MARK_PATH "))
-            ? qsizetype(900) : kMaxLineChars;
-        if (text.size() <= limit)
+        if (text.size() <= kMaxLineChars)
             return text;
         const qsizetype context = text.endsWith(QLatin1Char('}'))
             ? text.lastIndexOf(QStringLiteral(" {")) : -1;
         const QString suffix = context > 0 ? text.mid(context) : QString();
-        const qsizetype keep = qMax(qsizetype(80), limit - suffix.size());
+        const qsizetype keep = qMax(qsizetype(80), kMaxLineChars - suffix.size());
         return text.left(qMin(context > 0 ? context : text.size(), keep))
             + QStringLiteral(" …") + suffix;
     };
@@ -1998,13 +2002,26 @@ CrashHandler::TombstoneSummary CrashHandler::summarizeTombstone(const QByteArray
     }
 
     if (!t.abortMessage.isEmpty()) {
-        // Head and tail: ART puts the reason first and, for a reference-table
-        // overflow, the Summary naming the leaked class last.
+        // Head and tail: ART puts the reason first, and a CheckJNI error ends
+        // with the calling method. A reference-table dump also keeps the top of
+        // its Summary, which ART sorts largest count first
+        // (SummaryElementComparator, art/runtime/reference_table.cc), so the
+        // leaked class is mid-message and the tail holds only "1 of" lines (#2288).
         constexpr qsizetype kAbortHead = 250;
         constexpr qsizetype kAbortTail = 550;
+        constexpr qsizetype kSummaryTop = 400;
         QString msg = t.abortMessage.trimmed();
-        if (msg.size() > kAbortHead + kAbortTail)
-            msg = msg.left(kAbortHead) + QStringLiteral(" … ") + msg.right(kAbortTail);
+        if (msg.size() > kAbortHead + kAbortTail) {
+            const qsizetype summaryAt = msg.indexOf(QLatin1String("Summary:"));
+            if (summaryAt >= 0 && msg.size() - summaryAt > kAbortTail) {
+                const qsizetype head = qMin(kAbortHead, summaryAt);
+                msg = msg.left(head) + (summaryAt > head ? QStringLiteral(" … ") : QString())
+                    + msg.mid(summaryAt, kSummaryTop) + QStringLiteral(" … ")
+                    + msg.right(kAbortTail - kSummaryTop);
+            } else {
+                msg = msg.left(kAbortHead) + QStringLiteral(" … ") + msg.right(kAbortTail);
+            }
+        }
         out += QStringLiteral("  Abort message: %1\n")
                    .arg(msg.replace(QLatin1Char('\n'), QStringLiteral("\n    ")));
     }

@@ -42,13 +42,6 @@ T.ApplicationWindow {
     // scaleDialogDeferred and stopReason now live on the AppShell singleton, which
     // is where the pages that share them can actually see the declaration.
 
-    // True when the app is allowed to start machine operations on-screen.
-    // The hardware Group Head Controller (GHC), when present and active, takes
-    // exclusive control of starting shots/steam/etc., so on-screen start calls
-    // are only valid in headless (no/inactive GHC) or simulation mode.
-    readonly property bool canStartOperations: DE1Device.isHeadless || DE1Device.simulationMode
-
-
     // Single, global Brew Settings dialog — reachable from anywhere via
     // root.openBrewSettings() (home-screen content, the persistent status bar, the
     // "Open Brew Settings" action, layout previews). Lives at the root, not inside
@@ -739,15 +732,16 @@ T.ApplicationWindow {
                 // Skip a stale generic connection error if the DE1 has since
                 // reconnected (e.g. an overnight link drop that self-healed while
                 // the popup sat behind the screensaver queue, #1423). Permission
-                // errors still need the user to act, so they always show.
+                // and refractometer errors are not about the DE1, so they always show.
                 if (!next.params.isLocationError && !next.params.isBluetoothError
-                        && DE1Device && DE1Device.connected) {
+                        && !next.params.isRefractometerError && DE1Device && DE1Device.connected) {
                     showNextPendingPopup()  // Skip stale connection error, show next
                     break
                 }
                 bleErrorDialog.errorMessage = next.params.errorMessage || ""
                 bleErrorDialog.isLocationError = next.params.isLocationError || false
                 bleErrorDialog.isBluetoothError = next.params.isBluetoothError || false
+                bleErrorDialog.isRefractometerError = next.params.isRefractometerError || false
                 bleErrorDialog.open()
                 break
             case "refill":
@@ -1204,6 +1198,7 @@ T.ApplicationWindow {
         property string errorMessage: ""
         property bool isLocationError: false
         property bool isBluetoothError: false
+        property bool isRefractometerError: false
 
         background: Rectangle {
             color: Theme.surfaceColor
@@ -1212,23 +1207,14 @@ T.ApplicationWindow {
             border.color: Theme.primaryContrastColor
         }
 
-        // Title is dynamic per error type AND platform. On Android, the BLE
-        // discovery agent requires Location permission for any kind of BLE
-        // scanning, so "Enable Location" is the right call-to-action even
-        // when the error string mentions Bluetooth. On macOS / iOS / Windows
-        // / Linux, Bluetooth has its own permission separate from Location,
-        // so we should distinguish — e.g. macOS Tahoe occasionally reports
-        // MissingPermissionsError from QBluetoothDeviceDiscoveryAgent after
-        // sleep/wake, which routes here, and "Enable Location" would be the
-        // wrong instruction.
+        // BLEManager identifies the denied permission, including on Android.
         Tr { id: trEnableLocation;     key: "main.dialog.enableLocation.title";  fallback: "Enable Location";    visible: false }
         Tr { id: trEnableBluetooth;    key: "main.dialog.enableBluetooth.title"; fallback: "Enable Bluetooth";   visible: false }
         // Generic title for non-permission errors. The Location /
         // Bluetooth-permission cases above keep their specific titles.
         Tr { id: trBleErrorGeneric;    key: "main.dialog.bleError.title";        fallback: "Connection Error";   visible: false }
+        Tr { id: trRefractometerError; key: "main.dialog.refractometerError.title"; fallback: "Refractometer";    visible: false }
         Tr { id: trErrorPrefix;        key: "common.accessibility.errorPrefix";  fallback: "Error:";             visible: false }
-
-        readonly property bool isAndroidPlatform: Qt.platform.os === "android"
 
         onOpened: {
             if (AccessibilityManager.enabled) {
@@ -1241,15 +1227,9 @@ T.ApplicationWindow {
 
             Text {
                 text: {
+                    if (bleErrorDialog.isRefractometerError) return trRefractometerError.text
                     if (bleErrorDialog.isLocationError) return trEnableLocation.text
-                    if (bleErrorDialog.isBluetoothError) {
-                        // On Android, Bluetooth scanning needs Location → keep
-                        // the call-to-action pointing at Location. Elsewhere,
-                        // Bluetooth has its own permission.
-                        return bleErrorDialog.isAndroidPlatform
-                               ? trEnableLocation.text
-                               : trEnableBluetooth.text
-                    }
+                    if (bleErrorDialog.isBluetoothError) return trEnableBluetooth.text
                     return trBleErrorGeneric.text
                 }
                 font: Theme.subtitleFont
@@ -1402,13 +1382,15 @@ T.ApplicationWindow {
         }
     }
 
-    function showBleError(message, isLocation, isBluetooth) {
+    function showBleError(message, isLocation, isBluetooth, isRefractometer) {
         if (root.screensaverActive) {
-            root.queuePopup("bleError", {errorMessage: message, isLocationError: isLocation, isBluetoothError: isBluetooth})
+            root.queuePopup("bleError", {errorMessage: message, isLocationError: isLocation,
+                                         isBluetoothError: isBluetooth, isRefractometerError: isRefractometer})
             return
         }
         bleErrorDialog.isLocationError = isLocation
         bleErrorDialog.isBluetoothError = isBluetooth
+        bleErrorDialog.isRefractometerError = isRefractometer
         bleErrorDialog.errorMessage = message
         bleErrorDialog.open()
     }
@@ -1416,10 +1398,13 @@ T.ApplicationWindow {
     Connections {
         target: BLEManager
         function onErrorOccurred(error) {
-            root.showBleError(error, false, false)
+            root.showBleError(error, false, false, false)
+        }
+        function onRefractometerErrorOccurred(error) {
+            root.showBleError(error, false, false, true)
         }
         function onPermissionDenied(location, message) {
-            root.showBleError(message, location, !location)
+            root.showBleError(message, location, !location, false)
         }
         function onFlowScaleFallback() {
             // Only show "No Scale Found" if user has a saved scale.
@@ -3119,15 +3104,6 @@ T.ApplicationWindow {
         }
     }
 
-    // Helper to announce arbitrary text for accessibility (used for non-page announcements)
-    function announceNavigation(text) {
-        if (typeof AccessibilityManager !== "undefined" && AccessibilityManager !== null && AccessibilityManager.enabled) {
-            AccessibilityManager.announce(text)
-        }
-    }
-
-    // Clean up text for TTS (replace underscores, expand units, etc.)
-
     property bool screensaverActive: false
 
     Connections {
@@ -3208,8 +3184,8 @@ T.ApplicationWindow {
 
         // Navigate to screensaver page for all modes (including "disabled")
         // For "disabled" mode, ScreensaverPage dims the backlight to minimum
-        // and shows a black overlay. We keep FLAG_KEEP_SCREEN_ON set to avoid
-        // potential EGL surface issues (QTBUG-45019 class of bugs).
+        // and shows a black overlay. FLAG_KEEP_SCREEN_ON stays set because the app runs its
+        // own screensaver instead of letting the system turn the screen off.
         // Pushed over the home screen, not replacing the stack, so waking is a pop rather
         // than a rebuild (~190 ms per wake on a Galaxy Tab A9+, #1976). The home screen's
         // own popups would stay above the screensaver, so they are closed too.
@@ -3306,7 +3282,7 @@ T.ApplicationWindow {
     Shortcut {
         sequence: "E"
         onActivated: {
-            if (MachineState.isReady && root.canStartOperations) {
+            if (MachineState.isReady && MachineControlService.appCanStart) {
                 WebDebugLogger.info("Keyboard", "main", ["Starting espresso via 'E' key"].map(String).join(" "))
                 DE1Device.startEspresso()
             } else {
@@ -3319,7 +3295,7 @@ T.ApplicationWindow {
     Shortcut {
         sequence: "S"
         onActivated: {
-            if (MachineState.isReady && root.canStartOperations) {
+            if (MachineState.isReady && MachineControlService.appCanStart) {
                 WebDebugLogger.info("Keyboard", "main", ["Starting steam via 'S' key"].map(String).join(" "))
                 DE1Device.startSteam()
             } else {
@@ -3332,7 +3308,7 @@ T.ApplicationWindow {
     Shortcut {
         sequence: "W"
         onActivated: {
-            if (MachineState.isReady && root.canStartOperations) {
+            if (MachineState.isReady && MachineControlService.appCanStart) {
                 WebDebugLogger.info("Keyboard", "main", ["Starting hot water via 'W' key"].map(String).join(" "))
                 DE1Device.startHotWater()
             } else {
@@ -3345,7 +3321,7 @@ T.ApplicationWindow {
     Shortcut {
         sequence: "F"
         onActivated: {
-            if (MachineState.isReady && root.canStartOperations) {
+            if (MachineState.isReady && MachineControlService.appCanStart) {
                 WebDebugLogger.info("Keyboard", "main", ["Starting flush via 'F' key"].map(String).join(" "))
                 DE1Device.startFlush()
             } else {
@@ -3544,9 +3520,8 @@ T.ApplicationWindow {
 
     // ============ DISCARDED ABORTED SHOT TOAST ============
     // Shown when MainController's aborted-shot classifier drops a shot that did
-    // not start (extraction < 10 s AND yield < 5 g). Notification only — there
-    // is no recovery path; the shot is intentionally not recorded. See issue
-    // #899 and openspec/changes/add-discard-aborted-shots.
+    // not start (rule in src/controllers/abortedshotclassifier.h). Notification
+    // only — there is no recovery path; the shot is intentionally not recorded.
     Tr { id: trDiscardedShotToast; key: "main.toast.shotDiscarded"; fallback: "Shot did not start — not recorded"; visible: false }
 
     StatusToast { id: discardedShotToast }
@@ -3937,9 +3912,6 @@ T.ApplicationWindow {
     Connections {
         target: WidgetLibrary
         function onEntryAdded(entryId) {
-            root.triggerLibraryThumbnailCapture(entryId)
-        }
-        function onRequestThumbnailCapture(entryId) {
             root.triggerLibraryThumbnailCapture(entryId)
         }
     }

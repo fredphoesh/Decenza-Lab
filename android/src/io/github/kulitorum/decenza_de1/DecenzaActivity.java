@@ -1,10 +1,16 @@
 package io.github.kulitorum.decenza_de1;
 
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.DeadObjectException;
 import android.util.Log;
+import android.view.View;
+import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
+import android.view.inputmethod.InputMethodManager;
 
 import org.qtproject.qt.android.bindings.QtActivity;
 
@@ -20,6 +26,7 @@ public class DecenzaActivity extends QtActivity {
 
     private static final String TAG = "DecenzaActivity";
     private Thread.UncaughtExceptionHandler defaultHandler;
+    private Boolean lastImeVisible;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -31,6 +38,7 @@ public class DecenzaActivity extends QtActivity {
         super.onCreate(savedInstanceState);
         StorageHelper.init(this);
         DiagnosticLog.d("App", TAG, "=== LIFECYCLE: onCreate ===");
+        installKeyboardDiagnostics();
 
         // Start the shutdown service so onTaskRemoved() will be called
         // when the app is swiped away from recent tasks
@@ -47,7 +55,7 @@ public class DecenzaActivity extends QtActivity {
     // Launcher Mode (Settings, `app/launcherMode`) enables the LauncherAlias
     // activity-alias so Decenza can be the tablet's home screen. Qt 6.11
     // added a branch to QtActivityBase.onCreate that skips loading the Qt
-    // libraries outright when the activity was launched through an alias:
+    // libraries outright when the activity was launched through an alias (QTBUG-152557):
     //
     //   if (isLaunchedAsAlias()) {
     //       Log.d(TAG, "Starting an alias-activity, skipping loading of the Qt libraries.");
@@ -80,6 +88,63 @@ public class DecenzaActivity extends QtActivity {
                 + " - retargeting to " + getClass().getName() + " so Qt loads its libraries");
         intent.setComponent(new ComponentName(this, getClass()));
         setIntent(intent);
+    }
+
+    // Android's half of the [App][SoftKeyboard] trace (#2313); the Qt half is Keyboard::installDiagnostics().
+    // Android shows the IME only for a focused view in a focused window, so every line carries the full
+    // state at that moment rather than relying on a change event. Only addOn* hooks: Qt owns the decor
+    // view's single-slot insets listener and animation callback.
+    private void installKeyboardDiagnostics() {
+        final View decor = getWindow().getDecorView();
+        ViewTreeObserver observer = decor.getViewTreeObserver();
+        observer.addOnGlobalFocusChangeListener((oldFocus, newFocus) -> logKeyboard("android focus changed"));
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+            return;
+        observer.addOnGlobalLayoutListener(() -> {
+            WindowInsets insets = decor.getRootWindowInsets();
+            if (insets == null)
+                return;
+            boolean visible = insets.isVisible(WindowInsets.Type.ime());
+            if (lastImeVisible != null && lastImeVisible == visible)
+                return;
+            lastImeVisible = visible;
+            logKeyboard("android ime visibility changed");
+        });
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        logKeyboard("window focus changed");
+    }
+
+    // Called by Keyboard (C++) on each Qt-side keyboard event, from the Qt thread.
+    public static void logKeyboardStateFromQt(Context context, String event) {
+        if (!(context instanceof DecenzaActivity))
+            return;
+        DecenzaActivity activity = (DecenzaActivity) context;
+        activity.runOnUiThread(() -> activity.logKeyboard("after qt " + event));
+    }
+
+    private void logKeyboard(String event) {
+        DiagnosticLog.d("App", "SoftKeyboard", event + ": " + keyboardState());
+    }
+
+    private String keyboardState() {
+        View focus = getCurrentFocus();
+        InputMethodManager imm = getSystemService(InputMethodManager.class);
+        StringBuilder state = new StringBuilder()
+                .append("androidFocus=").append(focus == null ? "none" : focus.getClass().getSimpleName())
+                .append(" windowFocus=").append(hasWindowFocus())
+                .append(" imeServed=").append(imm != null && focus != null && imm.isActive(focus));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
+            if (insets != null) {
+                state.append(" imeVisible=").append(insets.isVisible(WindowInsets.Type.ime()))
+                     .append(" imeHeight=").append(insets.getInsets(WindowInsets.Type.ime()).bottom);
+            }
+        }
+        return state.toString();
     }
 
     @Override
@@ -165,6 +230,9 @@ public class DecenzaActivity extends QtActivity {
                 () -> super.onRequestPermissionsResult(requestCode, permissions, grantResults));
     }
 
+    // Registered by BLEManager's constructor (blemanager.cpp).
+    private static native void nativeOnBleBinderDied();
+
     // Catches three closely-related dead-binder cases:
     //   1. DeadObjectException — the common case: a remote Bluetooth binder
     //      we were writing to died (BT toggled off, OEM power policy, driver
@@ -178,9 +246,11 @@ public class DecenzaActivity extends QtActivity {
     //      `instanceof` check misses it. We fall back to a class-name
     //      substring match to cover it. (Was caught by the original
     //      `contains("DeadSystem")` filter in PR #544 / issue #538.)
-    // Qt's QtBluetoothLE.executeWriteJob doesn't wrap the
-    // BluetoothGatt.writeCharacteristic binder call in try/catch (verified
-    // through Qt 6.11.1), so the RuntimeException it raises lands here.
+    // Through Qt 6.12.1, QtBluetoothLE doesn't wrap its BluetoothGatt binder
+    // calls in try/catch (QTBUG-152552), so the RuntimeException they raise
+    // lands here. 6.12.2 wraps the read/write jobs (Gerrit 792798) but not
+    // mBluetoothGatt.close() in handleOnConnectionStateChange or
+    // setCharacteristicNotification in handleOnDescriptorRead.
     // Issues #189 (v1.5.0), #538 (v1.4.x DeadSystemRuntimeException),
     // #1227 (v1.7.3 DeadObjectException).
     private static boolean isDeadObjectException(Throwable t) {
@@ -203,19 +273,17 @@ public class DecenzaActivity extends QtActivity {
             // GATT proxy unbound) — or, in the DeadSystemException subclass
             // case, system_server itself died. In all of these the BLE
             // handler thread is gone but the UI thread and the rest of the
-            // app are fine, so we drop a flag file for the C++ side to
-            // observe and trigger reconnect (see main.cpp ble recovery
-            // timer), and explicitly do NOT call defaultHandler — the
-            // process must stay alive.
+            // app are fine, so we tell BLEManager (onBleBinderDied), which
+            // forces the reconnect, and explicitly do NOT call
+            // defaultHandler — the process must stay alive.
             if (isDeadObjectException(throwable)) {
                 Log.w(TAG, "DeadObjectException on thread " + thread.getName() // log-marker-exempt: uncaught-exception handler writes logcat and a separate crash report without reentering Qt
                         + " — BLE binder died, signaling BLE recovery");
                 try {
-                    File flagFile = new File(getFilesDir(), "ble_dead_system");
-                    flagFile.createNewFile();
-                    Log.w(TAG, "Wrote BLE recovery flag: " + flagFile.getAbsolutePath()); // log-marker-exempt: uncaught-exception handler writes logcat and a separate crash report without reentering Qt
-                } catch (Exception e) {
-                    Log.e(TAG, "Failed to write BLE recovery flag: " + e.getMessage()); // log-marker-exempt: uncaught-exception handler writes logcat and a separate crash report without reentering Qt
+                    nativeOnBleBinderDied();
+                } catch (Throwable e) {
+                    // UnsatisfiedLinkError if BLEManager never registered it.
+                    Log.e(TAG, "Could not signal BLE recovery: " + e); // log-marker-exempt: the native call into Qt just failed, so logcat is the only place left to report it
                 }
                 // Don't call defaultHandler — keep the app alive.
                 // The BLE handler thread is dead but the UI thread and app are fine.

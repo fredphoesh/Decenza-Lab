@@ -1,5 +1,6 @@
 #include "recipeservicesource.h"
 
+#include "core/diagnosticlogging.h"
 #include "core/recipeeditfields.h"
 #include "core/settings_dye.h"
 #include "history/recipestorage.h"
@@ -343,6 +344,16 @@ void NativeRecipeServiceSource::execute(QString requestId, QString operation,
         return;
     }
 
+    // An older client naming a retired bean key, in its fields or a precondition
+    // snapshot, gets told why on every operation, not a generic refusal.
+    QString retired = RecipeEditFields::retiredBeanKeyError(fields);
+    if (retired.isEmpty())
+        retired = RecipeEditFields::retiredBeanKeyError(expectedEditable);
+    if (!retired.isEmpty()) {
+        finishOperation(requestId, operation, false, recipeId, retired);
+        return;
+    }
+
     if (operation == QLatin1String("create")) {
         const QString waterError = RecipeEditFields::waterError(
             fields.value(QStringLiteral("profileTitle")).toString(), fields.value(QStringLiteral("hotWaterJson")).toString());
@@ -386,6 +397,8 @@ void NativeRecipeServiceSource::execute(QString requestId, QString operation,
         || operation == QLatin1String("restore")
         || operation == QLatin1String("relink")) {
         if (recipeId <= 0 || !normalizeEditableSnapshot(&expectedEditable)) {
+            DIAG_WARN(RECIPES, "RecipeService") << operation << "of recipe" << recipeId
+                << "refused: the request carried no usable snapshot of the recipe";
             finishOperation(requestId, operation, false, recipeId,
                             QStringLiteral("invalidExpectedEditable"));
             return;
@@ -485,17 +498,6 @@ void NativeRecipeServiceSource::execute(QString requestId, QString operation,
         m_activationRequestId = requestId;
         m_activationRecipeId = recipeId;
         m_activateRecipe(recipeId);
-        return;
-    }
-
-    if (operation == QLatin1String("deactivate")) {
-        if (!fields.isEmpty() || !expectedEditable.isEmpty() || !m_deactivateRecipe) {
-            finishOperation(requestId, operation, false, recipeId,
-                            m_deactivateRecipe ? QStringLiteral("invalidRequest") : QStringLiteral("disconnected"));
-            return;
-        }
-        m_deactivateRecipe();
-        finishOperation(requestId, operation, true, -1, QString());
         return;
     }
 

@@ -12,6 +12,7 @@
 #include "core/settings.h"
 #include "core/settings_hardware.h"
 #include "core/settingsserializer.h"
+#include "history/coffeebagstorage.h"
 #include "history/shothistorystorage.h"
 #include "history/shotprojection.h"
 #include "machine/machinestate.h"
@@ -1617,15 +1618,20 @@ private slots:
 
         // Newer measurements from other coffees cannot evict this coffee's references.
         withTempDb(dbPath, "portal_other_coffee", [&](QSqlDatabase& db) {
+            CoffeeBag other;
+            other.roasterName = QStringLiteral("Other");
+            other.coffeeName = QStringLiteral("Coffee");
+            const qint64 otherValues = CoffeeBagStorage::placeBeanStatic(db, other, {});
+            QVERIFY(otherValues > 0);
             QSqlQuery q(db);
-            QVERIFY(q.exec(R"(
+            QVERIFY(q.exec(QStringLiteral(R"(
                 WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<201)
-                INSERT INTO shots(uuid,timestamp,profile_name,duration_seconds,bean_brand,bean_type,
+                INSERT INTO shots(uuid,timestamp,profile_name,duration_seconds,bean_values_id,
                                   dose_weight,final_weight,drink_tds,portal_mean_ec,portal_estimate_reliable,
                                   portal_mounting_mode,weight_source,portal_present)
-                SELECT 'other-'||i,1800000000+i,'Espresso',25,'Other','Coffee',16,32,10,8,1,
+                SELECT 'other-'||i,1800000000+i,'Espresso',25,%1,16,32,10,8,1,
                        'onScale','physical_scale',1 FROM n
-            )"));
+            )").arg(otherValues)));
         });
         ShotRecord loaded4;
         withTempDb(dbPath, "portal_cal_reload", [&](QSqlDatabase& db) {
@@ -1806,44 +1812,47 @@ private slots:
             QVERIFY(q.exec("DROP TRIGGER portal_pull_failure"));
         });
 
-        auto unicodeReference = makePortalRecord(QStringLiteral("unicode-reference"), 1700001100, 32.0, 8.0, 10.0);
-        unicodeReference.summary.beanBrand = QStringLiteral(" CAFÉ ");
-        unicodeReference.summary.beanType = QStringLiteral("ÅBØ");
-        const qint64 unicodeId = storage.importShotRecord(unicodeReference, true);
-        QVERIFY(unicodeId > 0);
-        auto secondUnicodeReference = makePortalRecord(QStringLiteral("unicode-reference-2"), 1700001120, 32.0, 9.0, 11.25);
-        secondUnicodeReference.summary.beanBrand = unicodeReference.summary.beanBrand;
-        secondUnicodeReference.summary.beanType = unicodeReference.summary.beanType;
-        QVERIFY(storage.importShotRecord(secondUnicodeReference, true) > 0);
-        auto unicodeTarget = unicodeReference;
-        unicodeTarget.summary.uuid = QStringLiteral("unicode-target");
-        unicodeTarget.summary.timestamp += 60;
-        unicodeTarget.summary.beanBrand = QStringLiteral("café");
-        unicodeTarget.summary.beanType = QStringLiteral(" åbø ");
-        unicodeTarget.drinkTds = unicodeTarget.drinkEy = 0.0;
-        QVERIFY(storage.importShotRecord(unicodeTarget, true) > 0);
-        storage.requestPortalCalibration(QStringLiteral("unicode-coffee"), -1,
+        auto variantReference = makePortalRecord(QStringLiteral("variant-reference"), 1700001100, 32.0, 8.0, 10.0);
+        variantReference.summary.beanBrand = QStringLiteral(" CAFé ");
+        variantReference.summary.beanType = QStringLiteral("åBø");
+        const qint64 variantId = storage.importShotRecord(variantReference, true);
+        QVERIFY(variantId > 0);
+        auto secondVariantReference = makePortalRecord(QStringLiteral("variant-reference-2"), 1700001120, 32.0, 9.0, 11.25);
+        secondVariantReference.summary.beanBrand = variantReference.summary.beanBrand;
+        secondVariantReference.summary.beanType = variantReference.summary.beanType;
+        QVERIFY(storage.importShotRecord(secondVariantReference, true) > 0);
+        auto variantTarget = variantReference;
+        variantTarget.summary.uuid = QStringLiteral("variant-target");
+        variantTarget.summary.timestamp += 60;
+        variantTarget.summary.beanBrand = QStringLiteral("café");
+        variantTarget.summary.beanType = QStringLiteral(" åbø ");
+        variantTarget.drinkTds = variantTarget.drinkEy = 0.0;
+        const qint64 variantTargetId = storage.importShotRecord(variantTarget, true);
+        QVERIFY(variantTargetId > 0);
+        const auto targetRow = [variantTargetId](const QVariantList& rows) {
+            for (const QVariant& row : rows)
+                if (row.toMap().value("id").toLongLong() == variantTargetId)
+                    return row.toMap();
+            return QVariantMap();
+        };
+        storage.requestPortalCalibration(QStringLiteral("variant-coffee"), -1,
             QStringLiteral("Café"), QStringLiteral("åbø"), PortalTailAnalyzer::MountingMode::OnScale);
         QTRY_COMPARE(calibrationReady.size(), 3);
-        const auto unicodeFit = calibrationReady.last().at(1).toMap();
-        QCOMPARE(unicodeFit.value("shotCount").toInt(), 2);
-        QVERIFY(std::abs(unicodeFit.value("proportionalK").toDouble() - 1.25) < 0.001);
+        const auto variantFit = calibrationReady.last().at(1).toMap();
+        QCOMPARE(variantFit.value("shotCount").toInt(), 2);
+        QVERIFY(std::abs(variantFit.value("proportionalK").toDouble() - 1.25) < 0.001);
         storage.requestShotsFiltered({{QStringLiteral("beanBrand"), QStringLiteral("café")}}, 0, 50);
         QTRY_COMPARE(listed.size(), 2);
-        const auto unicodeRows = listed.last().at(0).toList();
-        QCOMPARE(unicodeRows.size(), 1);
-        QVERIFY(std::abs(unicodeRows.first().toMap().value("portalEstEyPct").toDouble() - 20.0) < 0.02);
-
-        auto retainedHistoryRow = unicodeRows.first().toMap();
-        QVERIFY(retainedHistoryRow.value("portalEstEyPct").toDouble() > 0.0);
-        storage.requestUpdateShotMetadata(unicodeId, {{QStringLiteral("drinkTds"), 0.0}});
+        const auto variantRows = listed.last().at(0).toList();
+        QCOMPARE(variantRows.size(), 3);  // " CAFé " is the same brand as "café"
+        auto retainedHistoryRow = targetRow(variantRows);
+        QVERIFY(std::abs(retainedHistoryRow.value("portalEstEyPct").toDouble() - 20.0) < 0.02);
+        storage.requestUpdateShotMetadata(variantId, {{QStringLiteral("drinkTds"), 0.0}});
         QTRY_COMPARE(metadataSaved.size(), 7);
         QVERIFY(metadataSaved.last().at(1).toBool());
         storage.requestShotsFiltered({{QStringLiteral("beanBrand"), QStringLiteral("café")}}, 0, 50);
         QTRY_COMPARE(listed.size(), 3);
-        const auto clearedRows = listed.last().at(0).toList();
-        QCOMPARE(clearedRows.size(), 1);
-        retainedHistoryRow.insert(clearedRows.first().toMap());
+        retainedHistoryRow.insert(targetRow(listed.last().at(0).toList()));
         QCOMPARE(retainedHistoryRow.value("portalEstEyPct").toDouble(), 0.0);
         QVERIFY(!retainedHistoryRow.value("portalEstimateReliable").toBool());
 
@@ -1885,6 +1894,18 @@ private slots:
             QVERIFY(!analysis.value("measurementReliable").toBool());
             QVERIFY(analysis.value("uncertaintyReasons").toStringList().contains(QStringLiteral("cup_mass_mismatch")));
         });
+        // Another roast date is another bag: with none of its own references it
+        // falls back to the same coffee's.
+        auto otherRoast = makePortalRecord(QStringLiteral("target-other-roast"), 1700001000, 32.0, 7.6, 0.0);
+        otherRoast.roastDate = QStringLiteral("2023-11-15");
+        const qint64 otherRoastId = storage.importShotRecord(otherRoast, true);
+        QVERIFY(otherRoastId > 0);
+        withTempDb(dbPath, "portal_other_roast", [&](QSqlDatabase& db) {
+            const auto analysis = ShotHistoryStorage::convertShotRecord(
+                ShotHistoryStorage::loadShotRecordStatic(db, otherRoastId)).portalAnalysis;
+            QCOMPARE(analysis.value(QStringLiteral("calibrated")).toBool(), true);
+            QCOMPARE(analysis.value(QStringLiteral("calibrationScope")).toString(), QStringLiteral("bean"));
+        });
         storage.close();
         QTRY_VERIFY(storage.isDbWorkIdle());
 
@@ -1894,7 +1915,9 @@ private slots:
         QCOMPARE(proj4.portalAnalysis.value(QStringLiteral("valid")).toBool(), true);
         QCOMPARE(proj4.portalAnalysis.value(QStringLiteral("mountingMode")).toString(), QStringLiteral("onScale"));
         QCOMPARE(proj4.portalAnalysis.value(QStringLiteral("calibrated")).toBool(), true);
-        QCOMPARE(proj4.portalAnalysis.value(QStringLiteral("calibrationScope")).toString(), QStringLiteral("bean"));
+        // Every shot with a bean belongs to a bag (bean-values), so the same coffee's
+        // references are one bag's.
+        QCOMPARE(proj4.portalAnalysis.value(QStringLiteral("calibrationScope")).toString(), QStringLiteral("bag"));
         QCOMPARE(proj4.portalAnalysis.value(QStringLiteral("calibrationShotCount")).toInt(), 3);
         QVERIFY(std::abs(proj4.portalAnalysis.value(QStringLiteral("estimatedTdsPct")).toDouble() - 9.5) < 0.05);
         QVERIFY(std::abs(proj4.portalAnalysis.value(QStringLiteral("estimatedEyPct")).toDouble() - 19.0) < 0.15);

@@ -210,6 +210,29 @@ private:
 
 private slots:
     void init() { QTest::failOnWarning(); }
+
+    // A saved endpoint that is not an http(s) URL failed every request with
+    // "protocol unknown" (#2322). It is cleared at startup and never saved.
+    void invalidCustomEndpointIsCleared() {
+        AppSettings raw;
+        const QVariant saved = raw.value("ai/anthropicEndpoint");
+        raw.setValue("ai/anthropicEndpoint", "sk-ant-api03-pasted-key");
+        raw.sync();
+        QTest::ignoreMessage(QtWarningMsg,
+            QRegularExpression("Cleared an invalid custom AI endpoint: ai/anthropicEndpoint"));
+        SettingsAI ai;
+        QCOMPARE(ai.anthropicEndpoint(), QString());
+
+        ai.setAnthropicEndpoint("api.anthropic.com");
+        QCOMPARE(ai.anthropicEndpoint(), QString());
+        ai.setAnthropicEndpoint("https://api.anthropic.com ");
+        QCOMPARE(ai.anthropicEndpoint(), QString());
+        ai.setAnthropicEndpoint("https://proxy.example/");
+        QCOMPARE(ai.anthropicEndpoint(), QString("https://proxy.example/"));
+
+        if (saved.isValid()) raw.setValue("ai/anthropicEndpoint", saved);
+        else raw.remove("ai/anthropicEndpoint");
+    }
     void conversationSourceSuppressesDuplicatePublications()
     {
         QNetworkAccessManager network;
@@ -951,7 +974,7 @@ private slots:
         auto* provider = fake.get();
         connect(provider, &AIProvider::analysisComplete, &mgr, &AIManager::onAnalysisComplete);
         mgr.m_openaiProvider = std::move(fake);
-        BeanBaseClient beans(&nam, &settings);
+        BeanBaseClient beans(&nam);
         NativeBeanUiServiceSource source(&beans, &mgr, &settings, nullptr, nullptr);
         QSignalSpy results(&source, &BeanUiStateSource::result);
         const QString url = QStringLiteral("https://roaster.example/bag");
@@ -997,6 +1020,48 @@ private slots:
         QVERIFY(results.last().at(3).toString().isEmpty());
         QCOMPARE(provider->extracts, 1);
         QCOMPARE(settings.ai()->aiProvider(), QStringLiteral("openai"));
+    }
+
+    // #2323: a pasted address was refused as "invalidRequest", shown verbatim.
+    void beanPageAddressIsCompletedOrRefusedAsInvalidUrl()
+    {
+        ExtractionPageNetwork nam;
+        Settings settings;
+        AiSettingsGuard guard(&settings);
+        AIManager mgr(&nam, &settings);
+        BeanBaseClient beans(&nam);
+        NativeBeanUiServiceSource source(&beans, &mgr, &settings, nullptr, nullptr);
+        QSignalSpy results(&source, &BeanUiStateSource::result);
+
+        source.invoke("typed", "page", {{"url", " roaster.example/bag?id=7 "}, {"bagId", qint64(5)}});
+        QCOMPARE(nam.pages.size(), 1);
+        QCOMPARE(nam.pages.last()->url().host(), QStringLiteral("roaster.example"));
+        QCOMPARE(nam.pages.last()->url().path(), QStringLiteral("/bag"));
+        nam.pages.last()->complete(QByteArrayLiteral("<html><body>")
+            + QByteArrayLiteral("Coffee from Colombia. ").repeated(8)
+            + QByteArrayLiteral("</body></html>"));
+        QTRY_COMPARE(results.size(), 1);
+        QVERIFY(results.last().at(3).toString().isEmpty());
+
+        source.invoke("port", "page", {{"url", "roaster.example:8080/bag"}, {"bagId", qint64(5)}});
+        QCOMPARE(nam.pages.size(), 2);
+        QCOMPARE(nam.pages.last()->url().port(), 8080);
+        source.invoke("image", "refreshImage", {{"key", "bag-5"}, {"name", "Guji"}, {"url", "roaster.example/bag"}});
+        QCOMPARE(nam.pages.size(), 3);
+        QCOMPARE(nam.pages.last()->url().host(), QStringLiteral("roaster.example"));
+
+        const QRegularExpression rejected("kind=bagExtraction stage=validation .*bagId=5 .*"
+            "url=invalid-or-non-http-url terminal outcome=rejected reason=invalidUrl");
+        QTest::ignoreMessage(QtWarningMsg, rejected);
+        source.invoke("ftp", "page", {{"url", "ftp://roaster.example/bag"}, {"bagId", qint64(5)}});
+        QCOMPARE(results.last().at(3).toString(), QStringLiteral("invalidUrl"));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("kind=bagExtraction stage=validation .*outcome=rejected reason=invalidUrl"));
+        source.invoke("stage2", "extractUrl", {{"url", "file:///etc/passwd"},
+            {"kind", "coffee"}, {"operationId", ""}});
+        QCOMPARE(results.last().at(3).toString(), QStringLiteral("invalidUrl"));
+        source.invoke("shape", "page", {{"url", "roaster.example/bag"}});
+        QCOMPARE(results.last().at(3).toString(), QStringLiteral("invalidRequest"));
+        QCOMPARE(nam.pages.size(), 3);
     }
 
     void reusedDiagnosticIdentityCannotTerminateAnInFlightRequest()
@@ -2963,10 +3028,49 @@ private slots:
 
     // -------------------------------------------------------------
     // shot-metadata-capture: maybePersistBeanCorrectionFromReply gating.
-    // Mirrors the rating-capture short-circuit tests above. The "happy
-    // path writes to DB" case requires a real m_shotHistory and is left
-    // to integration testing — these pin the gates.
     // -------------------------------------------------------------
+
+    void tastingReplyPreservesRecordedRoast()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ShotHistoryStorage storage;
+        QVERIFY(storage.initialize(dir.filePath("roast.db")));
+        ShotRecord record;
+        record.summary.uuid = QStringLiteral("tasting-reply");
+        record.summary.timestamp = 1765200000;
+        record.summary.profileName = QStringLiteral("P");
+        record.summary.beverageType = QStringLiteral("espresso");
+        record.summary.beanBrand = QStringLiteral("Test Roaster");
+        record.summary.beanType = QStringLiteral("House blend");
+        record.roastLevel = QStringLiteral("Medium");
+        record.pressure.append(QPointF(0.0, 6.0));
+        const qint64 id = storage.importShotRecord(record, false);
+        QVERIFY(id > 0);
+
+        QNetworkAccessManager nam;
+        Settings appSettings;
+        AIManager mgr(&nam, &appSettings);
+        mgr.setShotHistoryStorage(&storage);
+        QSignalSpy reads(&storage, &ShotHistoryStorage::shotReady);
+        // Reads and metadata updates share the same serial database worker.
+        const auto recordedRoast = [&]() -> QString {
+            storage.requestShot(id);
+            if (!reads.wait(5000)) return {};
+            return reads.takeFirst().at(1).value<ShotProjection>().roastLevel;
+        };
+        QCOMPARE(recordedRoast(), QStringLiteral("Medium"));
+        const QString prior = QStringLiteral("How did it taste?");
+        mgr.maybePersistBeanCorrectionFromReply("The coffee was light and sour", prior, id);
+        QCOMPARE(recordedRoast(), QStringLiteral("Medium"));
+        mgr.maybePersistBeanCorrectionFromReply("The coffee is dark chocolate and cherry",
+                                               "What roast level is this?", id);
+        QCOMPARE(recordedRoast(), QStringLiteral("Medium"));
+        mgr.maybePersistBeanCorrectionFromReply("The coffee was a light roast and sour", prior, id);
+        QCOMPARE(recordedRoast(), QStringLiteral("Light"));
+        // shotReady can arrive before the worker finishes the read or follow-up work.
+        QTRY_VERIFY(storage.isDbWorkIdle());
+    }
 
     void maybePersistBeanCorrectionFromReply_noopWhenShotIdZero()
     {

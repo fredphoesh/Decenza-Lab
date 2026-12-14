@@ -90,9 +90,6 @@ private:
     // none), resolved from the active package (add-puckprep-equipment). The Edit
     // Equipment form prefills its checkboxes from this when adding new gear.
     Q_PROPERTY(QString dyePuckPrepCanonical READ dyePuckPrepCanonical NOTIFY dyePuckPrepChanged FINAL)
-    // One-line registry summary of the active basket (wall/flow/precision/dose),
-    // empty for none or a custom off-registry basket.
-    Q_PROPERTY(QString dyeBasketSummary READ dyeBasketSummary NOTIFY dyeBasketChanged FINAL)
     Q_PROPERTY(QString dyeGrinderSetting READ dyeGrinderSetting WRITE setDyeGrinderSetting NOTIFY dyeGrinderSettingChanged FINAL)
     // Grinder rpm dial-in (add-equipment-packages); shown only when the active
     // package's grinder is rpmCapable. 0 = unset.
@@ -106,7 +103,6 @@ private:
     Q_PROPERTY(double dyeDrinkEy READ dyeDrinkEy WRITE setDyeDrinkEy NOTIFY dyeDrinkEyChanged FINAL)
     Q_PROPERTY(QString dyeShotNotes READ dyeShotNotes WRITE setDyeShotNotes NOTIFY dyeShotNotesChanged FINAL)
     Q_PROPERTY(QString dyeBarista READ dyeBarista WRITE setDyeBarista NOTIFY dyeBaristaChanged FINAL)
-    Q_PROPERTY(QString dyeShotDateTime READ dyeShotDateTime WRITE setDyeShotDateTime NOTIFY dyeShotDateTimeChanged FINAL)
 
     // Bean Base (Loffee Labs) link state — sticky like the bean fields.
     // dyeBeanBaseId empty = unlinked (the free-text-only path most beans use).
@@ -198,7 +194,6 @@ public:
 
     QString dyeBasketBrand() const { return m_dyeBasketBrand; }
     QString dyeBasketModel() const { return m_dyeBasketModel; }
-    QString dyeBasketSummary() const { return m_dyeBasketSummary; }
     QString dyePuckPrepCanonical() const { return m_dyePuckPrepCanonical; }
 
     QString dyeGrinderSetting() const;
@@ -226,31 +221,19 @@ public:
     Q_INVOKABLE QStringList knownGrinderBrands() const;
     Q_INVOKABLE QStringList knownGrinderModels(const QString& brand) const;
 
-    // Step a registry grinder's dial `deltaUnits` linear units from `current`,
-    // via the catalog's notation-aware PARSE (findEntry → parseGrinderSetting →
-    // arithmetic). Handles BOTH plain-numeric AND Compound "a+b" rotation
-    // grinders (Eureka Mignon/Atom/Helios, 1Zpresso) — the same parse math the
-    // AI dialing block uses (dialing_blocks.cpp). Output notation follows the
-    // CURRENT value's form: a compound "a+b" input renders via formatGrinderSetting
-    // (carry-borrow), while a plain-numeric input keeps `decimals` places so a
-    // sub-0.5 quick-select step (e.g. 0.25) isn't truncated to the AI-dialing
-    // convention's single decimal. Returns "" for a grinder not in the registry,
-    // a value the catalog can't parse, or — click-indexed (Compound) grinders
-    // only — a candidate below the dial floor (< 0), so the caller keeps its own
-    // letter / plain-numeric / history fallback. Plain-numeric grinders step
-    // below zero freely: a stepless collar's zero is a user-set calibration
-    // reference (Niche Zero) and finer-than-zero is a real dial position.
-    Q_INVOKABLE QString stepGrinderSetting(const QString& brand, const QString& model,
-                                           const QString& current, double deltaUnits,
-                                           int decimals = 1) const;
-
-    // Batch form: one call for a whole wheel of candidates, n running fromN..toN
-    // with a delta of n * stepUnits. Entry i is what stepGrinderSetting would
-    // return for n = fromN + i, empty strings included — the caller falls back
-    // per row on an empty, so they carry meaning and are not collapsed.
+    // Step a registry grinder's dial from `current`, for a whole wheel: entry i
+    // is the value n * stepUnits linear units away, n running fromN..toN. Uses
+    // the catalog's notation-aware parse (findEntry → parseGrinderSetting), the
+    // same math as the AI dialing block, for plain-numeric AND Compound "a+b"
+    // grinders (Eureka Mignon/Atom/Helios, 1Zpresso). A compound "a+b" input
+    // renders in its own notation (carry-borrow); a plain-numeric one keeps
+    // `decimals` places so a 0.25 step isn't truncated.
     //
-    // Exists because the grind picker made 801 of these calls per open and the
-    // crossings, not the work behind them, were the cost. See the definition.
+    // An entry is "" for a grinder not in the registry, a value the catalog
+    // can't parse, or — click-indexed (Compound) grinders only — a candidate
+    // below the dial floor (< 0). The caller falls back per row on an empty, so
+    // they are kept. Plain-numeric grinders step below zero freely: a stepless
+    // collar's zero is a user-set calibration reference (Niche Zero).
     Q_INVOKABLE QStringList stepGrinderSettingRange(const QString& brand, const QString& model,
                                                     const QString& current, double stepUnits,
                                                     int fromN, int toN,
@@ -258,7 +241,7 @@ public:
 
     // True when the grinder's registry notation is click-indexed (Compound,
     // e.g. Eureka Mignon "a+b", 1Zpresso). Callers whose own numeric stepping
-    // runs after stepGrinderSetting's "" fall-through use this to keep skipping
+    // runs after stepGrinderSettingRange's "" fall-through use this to keep skipping
     // negative candidates for such grinders — a negative linear position is
     // meaningless on click-indexed hardware however the value is written —
     // without also blocking stepless collars (replace-grind-inputs-with-picker).
@@ -289,29 +272,21 @@ public:
     QString dyeBarista() const;
     void setDyeBarista(const QString& value);
 
-    QString dyeShotDateTime() const;
-    void setDyeShotDateTime(const QString& value);
-
     QString dyeBeanBaseId() const;
     void setDyeBeanBaseId(const QString& value);
 
     QString dyeBeanBaseData() const;
     void setDyeBeanBaseData(const QString& value);
 
-    // Convenience: clear all Bean Base link fields (Unlink action). Writes
-    // through to the active bag like any other bean-field edit.
-    Q_INVOKABLE void clearBeanBaseLink();
-
     // Active bag
     int activeBagId() const;
     void setActiveBagId(int bagId);
-    // Select a bag WITHOUT copying its stored fields into the dye cache —
-    // for callers about to apply field values of their own (loading a
-    // historical shot's setup, where the shot's dose should win over the
-    // bag's; the subsequent setters write through, so the bag adopts it).
-    // Lifecycle display fields still refresh.
+    // Select a bag taking only its bean from the row (applied when it lands,
+    // never written back) and keeping the session fields — dose, yield — for
+    // callers that set their own (loading a historical shot's setup).
     Q_INVOKABLE void setActiveBagKeepFields(int bagId);
-    // Publish an already-approved review patch without bag/package write-through.
+    // Publish an already-approved review patch without bag/package write-through;
+    // with a bag, the bean is `committedBag`'s, which the commit carried it to.
     // The owner must suppress recipe and brew-reset observers around this call.
     bool applyShotReviewPatch(const QVariantMap& patch, const QVariantMap& committedBag);
     QString activeBagFrozenDate() const { return m_activeBagFrozenDate; }
@@ -364,11 +339,6 @@ public:
     // applyActiveBag + the MainController guard).
     double activeBagYieldValue() const { return m_activeBagYieldValue; }
     QString activeBagYieldMode() const { return m_activeBagYieldMode; }
-    // Persist a yield spec to the active bag — the "Update Bag" button's
-    // write, and the ONLY path a yield reaches the bag (the old Brew
-    // Settings OK write-through and the per-shot stamp are gone: the yield
-    // anchor is intent, button-protected; dial-in stays automatic).
-    Q_INVOKABLE void persistYieldSpecToBag(double value, const QString& mode);
 
     // Invalidate cached DYE values so the next getter re-reads from QSettings.
     // Called by Settings::factoryReset() after wiping the store. Also zeros
@@ -399,7 +369,6 @@ signals:
     void dyeDrinkEyChanged();
     void dyeShotNotesChanged();
     void dyeBaristaChanged();
-    void dyeShotDateTimeChanged();
     void dyeBeanBaseIdChanged();
     void dyeBeanBaseDataChanged();
     void activeBagIdChanged();
@@ -421,8 +390,13 @@ signals:
     void activeBagYieldSpecChanged();
 
 private:
-    // Shared core of stepGrinderSetting and stepGrinderSettingRange — the
-    // per-delta rules, once the grinder and current value are resolved.
+#ifdef DECENZA_TESTING
+    // Both stage a bag yield spec through refreshBagCaches with no bag storage.
+    friend class tst_ProfileManager;
+    friend class tst_McpToolsWrite;
+#endif
+    // stepGrinderSettingRange's per-row rules, once the grinder and current
+    // value are resolved.
     static QString stepFromParsed(const GrinderAliases::GrinderEntry& entry,
                                   double linear, const QString& current,
                                   double deltaUnits, int decimals);
@@ -434,26 +408,39 @@ private:
     void applyActiveBag(const QVariantMap& bag);
     void applyBagRow(qint64 bagId, const QVariantMap& bag);
     void refreshBagCaches(const QVariantMap& bag);
-    // Queue an async write of one field to the active bag (no-op while
-    // applyActiveBag is running or when no bag/storage is attached).
+    // Show the bag's own bean without writing it back. The only bean write that
+    // is not a bag edit: the bean setters always write through.
+    void applyBagBean(const QVariantMap& bag);
+    // Add one field to the active bag's pending write (no-op when no
+    // bag/storage is attached). The fields written in one event-loop turn reach
+    // the bag as one edit (bean-values "One action's bean edits land together").
+    void queueBagWrite(const QString& field, const QVariant& value);
+    // queueBagWrite, except while m_applyingBag (dose and yield applied from a row).
     void writeThroughToBag(const QString& field, const QVariant& value);
+    // Send the pending fields now. A bag read the storage serves after this
+    // sees them, since its worker runs requests in order.
+    void flushBagWrites();
     // Queue an async write of one field to the active equipment package (no-op
     // while applyActiveBag is running or when no package/storage is attached).
     void writeThroughToActivePackage(const QString& field, const QVariant& value);
     // Refresh the grinder-identity display cache from a resolved package map.
     void applyEquipmentIdentity(const QVariantMap& pkg);
+    void applyBasketAndPuckPrep(const QVariantMap& pkg);
 
     mutable AppSettings m_settings;
     CoffeeBagStorage* m_bagStorage = nullptr;    // Non-owning; attached post-init.
     EquipmentStorage* m_equipmentStorage = nullptr; // Non-owning; attached post-init.
 
-    bool m_applyingBag = false;  // Suppress write-through echo during applyActiveBag
-    bool m_keepFieldsOnNextApply = false;  // setActiveBagKeepFields: next bagReady only refreshes lifecycle
+    bool m_applyingBag = false;  // Suppress dose/yield write-through while applying a row; never the bean
+    bool m_keepFieldsOnNextApply = false;  // setActiveBagKeepFields: next bagReady applies only the bean and lifecycle
     int m_reviewProtectedBagId = -1; // Ignore pre-publication bag reads for a review selection.
     QVariantMap m_reviewProtectedBag;
     void refreshReviewProtectedBag(qint64 bagId);
     void applyReviewProtectedBagUpdate(qint64 bagId, const QVariantMap& bag);
     int m_pendingSelfWrites = 0; // Outstanding write-throughs whose bagUpdated echo to skip
+    int m_pendingBagId = -1;          // The bag m_pendingBagFields go to
+    QVariantMap m_pendingBagFields;   // Write-throughs not yet sent
+    bool m_bagFlushPosted = false;    // A queued flushBagWrites() is waiting
     QHash<qint64, int> m_committedBagUpdateRows; // Matches committed-row events to bagUpdateFinished
     // The bag whose row was last applied; -1 once a switch is requested. A row
     // for another id applies as a switch. A reload of the SAME bag — the
@@ -490,7 +477,6 @@ private:
     QString m_dyeEquipmentName;  // active package display name (resolved, not persisted)
     QString m_dyeBasketBrand;    // active package basket identity (resolved, not persisted)
     QString m_dyeBasketModel;
-    QString m_dyeBasketSummary;  // registry summary of the active basket (resolved)
     QString m_dyePuckPrepCanonical;  // active package puck-prep canonical string (resolved)
     mutable QString m_dyeGrinderSettingCache;
     mutable int m_dyeGrinderRpmCache = 0;

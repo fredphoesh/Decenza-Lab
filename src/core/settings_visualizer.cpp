@@ -50,17 +50,6 @@ void SettingsVisualizer::setVisualizerEnabled(bool enabled) {
     }
 }
 
-bool SettingsVisualizer::visualizerExtendedMetadata() const {
-    return m_settings.value("visualizer/extendedMetadata", false).toBool();
-}
-
-void SettingsVisualizer::setVisualizerExtendedMetadata(bool enabled) {
-    if (visualizerExtendedMetadata() != enabled) {
-        m_settings.setValue("visualizer/extendedMetadata", enabled);
-        emit visualizerExtendedMetadataChanged();
-    }
-}
-
 bool SettingsVisualizer::visualizerShowAfterShot() const {
     return m_settings.value("visualizer/showAfterShot", true).toBool();
 }
@@ -91,17 +80,6 @@ void SettingsVisualizer::setCommunitySearchEnabled(bool enabled) {
     if (communitySearchEnabled() != enabled) {
         m_settings.setValue("visualizer/communitySearchEnabled", enabled);
         emit communitySearchEnabledChanged();
-    }
-}
-
-bool SettingsVisualizer::communityRelativeGrind() const {
-    return m_settings.value("visualizer/communityRelativeGrind", false).toBool();
-}
-
-void SettingsVisualizer::setCommunityRelativeGrind(bool enabled) {
-    if (communityRelativeGrind() != enabled) {
-        m_settings.setValue("visualizer/communityRelativeGrind", enabled);
-        emit communityRelativeGrindChanged();
     }
 }
 

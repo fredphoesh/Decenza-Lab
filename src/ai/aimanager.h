@@ -43,7 +43,6 @@ class AIManager : public QObject {
     Q_PROPERTY(QStringList availableProviders READ availableProviders CONSTANT)
     Q_PROPERTY(bool isConfigured READ isConfigured NOTIFY configurationChanged)
     Q_PROPERTY(bool isAnalyzing READ isAnalyzing NOTIFY analyzingChanged)
-    Q_PROPERTY(QString lastRecommendation READ lastRecommendation NOTIFY recommendationReceived)
     Q_PROPERTY(QString lastError READ lastError NOTIFY errorOccurred)
     Q_PROPERTY(QString lastTestResult READ lastTestResult NOTIFY testResultChanged)
     Q_PROPERTY(bool lastTestSuccess READ lastTestSuccess NOTIFY testResultChanged)
@@ -91,7 +90,6 @@ public:
     bool isConfigured() const;
     bool currentProviderSupportsWebSearch() const;
     bool isAnalyzing() const { return m_analyzing; }
-    QString lastRecommendation() const { return m_lastRecommendation; }
     QString lastError() const { return m_lastError; }
     QString lastTestResult() const { return m_lastTestResult; }
     bool lastTestSuccess() const { return m_lastTestSuccess; }
@@ -138,7 +136,6 @@ public:
     Q_INVOKABLE QString switchConversation(const QVariant& shotData);
     QString switchConversationFor(AIConversation* conversation, const QVariant& shotData);
     Q_INVOKABLE void loadMostRecentConversation();
-    Q_INVOKABLE void clearCurrentConversation();
     void clearConversationFor(AIConversation* conversation);
     // Accepts QVariant (not const ShotProjection&) so QML can pass either a
     // real ShotProjection or the plain-JS edit clone from
@@ -168,28 +165,12 @@ public:
     // overlay's QML to seed change-detection prose for the AI Advice
     // button (qml/components/ConversationOverlay.qml). The prose is
     // identical to the `shotAnalysis` field inside
-    // `buildUserPromptObjectForShot(shot)` when that envelope is built
-    // in `Standalone` mode — both paths call
-    // `ShotSummarizer::renderShotAnalysisProse` with `RenderMode::Standalone`.
+    // `buildUserPromptObjectForShot(shot)`: both call
+    // `ShotSummarizer::buildShotAnalysisProse`.
     // QVariant param (not const ShotProjection&) — same reason as
     // isMistakeShot above: QML may pass the plain-JS edit clone. C++ callers
     // (e.g. mcptools_dialing) wrap with QVariant::fromValue(shot).
     Q_INVOKABLE QString buildShotAnalysisProseForShot(const QVariant& shotData);
-
-    // The whole user turn, as one JSON object: the shot's own payload
-    // (`shot` / `shotAnalysis` / `currentBean` / `profile` / `tastingFeedback` /
-    // `sawPrediction`), the context blocks the last `requestRecentShotContext`
-    // resolved, and the user's `question` and `shotLabel` as their own fields.
-    //
-    // One assembler for both surfaces: `ai_advisor_invoke` builds the same object
-    // from the same helpers. The question is a FIELD rather than text
-    // concatenated around the object, so reading it back is a field read — the
-    // wrapped shape is what forced `getConversationText`'s recovery heuristic and
-    // `extractShotFields`' hand-written brace scanner, both of which now serve
-    // stored history only.
-    Q_INVOKABLE QString buildConversationUserPrompt(const QVariant& shotData,
-                                                    const QString& question,
-                                                    const QString& shotLabel);
 
     // Merge the DB-derived context blocks into a user-prompt envelope, and add
     // the one block that cannot come from the database pass: `sawPrediction`
@@ -238,33 +219,13 @@ public:
     // time). Wired from MainController::setAiManager. Optional — falls
     // back to omitting the SAW block when null.
     void setProfileManager(ProfileManager* profileManager) { m_profileManager = profileManager; }
-    // `contextShotId` is the shot to BUILD the context for — the worker loads it
-    // whole. It was called `excludeShotId` while it meant only "leave this one
-    // out of the history", which stopped being true when the worker started
-    // reading the shot from it; qint64 because that is what a shot id is
-    // everywhere else.
-    Q_INVOKABLE void requestRecentShotContext(const QVariant& shotData, qint64 contextShotId);
-    void requestRecentShotContextFor(AIConversation* conversation, const QVariant& shotData,
-                                     qint64 contextShotId);
+    // `contextShotId` is the shot to BUILD the context for — the worker loads it whole.
+    void requestRecentShotContext(AIConversation* conversation, const QVariant& shotData,
+                                  qint64 contextShotId);
     QString buildConversationUserPromptFor(AIConversation* conversation,
                                             const QVariant& shotData,
                                             const QString& question,
                                             const QString& shotLabel);
-
-    // Grind calibration of an equipment package (add-grinder-ugs-calibration),
-    // for the equipment card and the post-shot review page. All three run on a
-    // worker thread and always answer with their own signal (the web routes wait
-    // on it). A mark's refusal arrives as grindAnchorMarked's `error` code; any
-    // change re-announces through grindCalibrationChanged.
-    Q_INVOKABLE void requestGrindCalibration(qint64 packageId);
-    // expectedPackageId > 0 refuses a shot that now belongs to another package.
-    Q_INVOKABLE void requestMarkGrindAnchor(qint64 shotId, const QString& side,
-                                            qint64 expectedPackageId = 0);
-    Q_INVOKABLE void requestClearGrindAnchor(qint64 packageId, const QString& side);
-    // The recipe wizard's calibrated starting grind; the reply echoes the query.
-    Q_INVOKABLE void requestGrindSuggestion(qint64 packageId, const QString& beanBrand,
-                                            const QString& beanType, const QString& roastDate,
-                                            const QString& profileTitle);
 
     // Provider testing
     Q_INVOKABLE void testConnection();
@@ -427,7 +388,10 @@ public:
     static std::optional<BeanCorrection> parseBeanCorrectionsFromReply(const QString& reply);
 
     // Persist a parsed BeanCorrection back to the anchored shot via
-    // ShotHistoryStorage. No-op when ANY of:
+    // ShotHistoryStorage, which re-points that shot to the row "Finding a bag
+    // for a bean" returns (bean-values), which may add a finished bag or a
+    // values row but changes no existing bag's current values and no other
+    // shot. No-op when ANY of:
     //   - shotId is 0,
     //   - m_shotHistory is unset,
     //   - parser returns std::nullopt,
@@ -474,17 +438,7 @@ signals:
     void testResultChanged();
     void ollamaModelsChanged();
     void conversationIndexChanged();
-    // Bare notification: the context blocks for the pending shot have resolved
-    // and are cached. Carries no payload — see emitRecentShotContext.
-    void recentShotContextReady();
-    void grindCalibrationReady(qint64 packageId, const QVariantMap& calibration);
-    void grindAnchorMarked(qint64 shotId, const QString& side, const QString& error);
-    void grindAnchorCleared(qint64 packageId, const QString& side, bool ok);
-    void grindSuggestionReady(const QVariantMap& suggestion);
-    void grindCalibrationChanged(qint64 packageId);
     void conversationContextReady(AIConversation* conversation);
-    void conversationResponseReceived(const QString& response);
-    void conversationErrorOccurred(const QString& error);
 
 private slots:
     void onAnalysisComplete(const QString& response);
@@ -533,7 +487,6 @@ private:
 
     // State
     bool m_analyzing = false;
-    QString m_lastRecommendation;
     QString m_lastError;
     QString m_lastTestResult;
     bool m_lastTestSuccess = false;
@@ -554,10 +507,10 @@ private:
     void touchConversationEntry(const QString& key);
     void evictOldestConversation();
 
-    // Cache the resolved context blocks and emit `recentShotContextReady`
+    // Cache the resolved context blocks and emit `conversationContextReady`
     // (empty when stale). `requestRecentShotContext`'s main-thread lambda calls
     // this after the background DB work resolves; the cached blocks are what
-    // `buildConversationUserPrompt` folds into the turn's payload.
+    // `buildConversationUserPromptFor` folds into the turn's payload.
     void emitRecentShotContext(AIConversation* conversation,
                                const DialingBlocks::AdvisorContextBlocks& blocks,
                                qint64 contextShotId, int serial);

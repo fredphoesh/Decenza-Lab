@@ -11,7 +11,7 @@
 #include "visualizeruploader.h"
 #include "relayclient.h"
 #include "localnetworkaccess.h"
-#include "webdebuglogger.h"
+#include "../history/bagjoin.h"
 #include "../history/shothistorystorage.h"
 #include "../history/equipmentstorage.h"
 #include "../ble/de1device.h"
@@ -28,7 +28,6 @@
 #include "../core/dbutils.h"
 #include "../ai/aimanager.h"
 #include "../core/batterymanager.h"
-#include "../core/memorymonitor.h"
 #include "../mcp/mcpserver.h"
 #include "../mcp/mcptoolregistry.h"
 #include "../controllers/maincontroller.h"
@@ -42,8 +41,6 @@
 #include <QUdpSocket>
 #include <QSet>
 #include <QFile>
-#include <QBuffer>
-#include "core/ziparchive.h"
 #include <algorithm>
 #include <utility>
 #include <QJsonDocument>
@@ -112,16 +109,18 @@ static bool queryShotList(QSqlDatabase& db, QVariantList& result) {
     // two tables collide on ten names — deliberately not enumerated here: an
     // enumerated copy of that list went stale, omitted `profile_json`, and that
     // omission is what silently emptied the MCP shots_list query.
-    if (!query.prepare(R"(
+    const QString shotsAlias = QStringLiteral("shots");
+    if (!query.prepare(QString(R"(
         SELECT shots.id, shots.uuid, shots.timestamp, shots.profile_name, shots.duration_seconds,
-               shots.final_weight, shots.dose_weight, shots.bean_brand, shots.bean_type,
+               shots.final_weight, shots.dose_weight, %1, %2,
                shots.enjoyment, shots.visualizer_id, shots.grinder_setting,
                shots.temperature_override, shots.yield_override, shots.beverage_type,
                shots.drink_tds, shots.drink_ey, shots.rpm,
                shots.recipe_id, r.name, r.drink_type, r.archived
-        FROM shots LEFT JOIN recipes r ON r.id = shots.recipe_id
+        FROM shots %3 LEFT JOIN recipes r ON r.id = shots.recipe_id
         ORDER BY shots.timestamp DESC LIMIT 1000
-    )") || !query.exec()) {
+    )").arg(BagJoin::col(BagJoin::Field::Roaster, shotsAlias), BagJoin::col(BagJoin::Field::Coffee, shotsAlias),
+            BagJoin::joins(shotsAlias))) || !query.exec()) {
         DIAG_WARN(NETWORK, "ShotServer") << "Shot list query failed:" << query.lastError().text();
         return false;
     }
@@ -1567,31 +1566,6 @@ btn.textContent='Copied!';setTimeout(function(){btn.textContent='Copy'},2000);
         });
         connect(thread, &QThread::finished, thread, &QObject::deleteLater);
         thread->start();
-    }
-    else if (path == "/api/debug/file/zip") {
-        // Return persisted log as a ZIP file for smaller downloads
-        QString log = WebDebugLogger::instance() ? WebDebugLogger::instance()->getPersistedLog() : QString();
-        if (m_memoryMonitor)
-            log += m_memoryMonitor->toSummaryString();
-
-        QBuffer zipBuffer;
-        zipBuffer.open(QIODevice::WriteOnly);
-        bool zipOk = false;
-        {
-            QuaZip writer(&zipBuffer);
-            zipOk = writer.open(QuaZip::mdCreate)
-                && ZipArchive::addFile(writer, QStringLiteral("debug.log"), log.toUtf8());
-            writer.close();
-            zipOk = zipOk && writer.getZipError() == UNZ_OK;
-        }
-
-        if (zipOk) {
-            sendResponse(socket, 200, "application/zip", zipBuffer.data(),
-                         "Content-Disposition: attachment; filename=\"debug.zip\"\r\n");
-        } else {
-            DIAG_WARN(NETWORK, "ShotServer") << "Failed to create debug ZIP";
-            sendResponse(socket, 500, "text/plain", "Failed to create ZIP file");
-        }
     }
     else if (path == "/api/power" || path == "/api/power/status") {
         // Return current power state

@@ -6,8 +6,8 @@ set_property(CACHE DECENZA_WEB_BUNDLE_MODE PROPERTY STRINGS LOCAL PREBUILT OFF)
 option(DECENZA_REQUIRE_WEB_BUNDLE "Fail configuration without a matching Wasm deployment (release CI)" OFF)
 option(DECENZA_EMBED_WEB_BUNDLE "Embed the verified bundle (OFF retains local macOS resource-directory packaging)" ON)
 set(DECENZA_WASM_BUILD_DIR "" CACHE PATH "Optional existing Wasm kit build directory")
-set(DECENZA_WASM_QT_DIR "" CACHE PATH "Qt 6.12.0 wasm_singlethread prefix (auto-detected from an existing kit or beside native Qt)")
-set(DECENZA_WASM_HOST_QT_DIR "" CACHE PATH "Native Qt 6.12.0 tools prefix for the child Wasm build")
+set(DECENZA_WASM_QT_DIR "" CACHE PATH "Qt ${DECENZA_QT_VERSION} wasm_singlethread prefix (auto-detected from an existing kit or beside native Qt)")
+set(DECENZA_WASM_HOST_QT_DIR "" CACHE PATH "Native Qt ${DECENZA_QT_VERSION} tools prefix for the child Wasm build")
 set(DECENZA_WASM_EMSDK_DIR "" CACHE PATH "Activated Emscripten 5.0.5 SDK (auto-detected from existing Wasm kit or EMSDK)")
 set(_webclient_fast_link_default OFF)
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
@@ -121,7 +121,7 @@ if(NOT DECENZA_EMBED_WEB_BUNDLE)
     return()
 endif()
 # Qt6CoreMacros.cmake:616-623 expands TARGET_OBJECTS inside rcc pass 2,
-# which Xcode cannot represent for universal builds. Use regular C++
+# which Xcode cannot represent for universal builds (QTBUG-103497). Use regular C++
 # resources for Xcode (including iOS); retain direct objects elsewhere.
 set(_webclient_big_resources)
 if(NOT CMAKE_GENERATOR STREQUAL "Xcode")

@@ -3,7 +3,8 @@ cmake_minimum_required(VERSION 3.21)
 include("${CMAKE_SOURCE_DIR}/cmake/shared_remote_inputs.cmake")
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
-# Stock Qt Remote Objects built for the same Wasm kit. The SDK is left untouched.
+# Stock Qt Remote Objects built for the same Wasm kit (QTBUG-145598, closed as out of
+# scope). The SDK is left untouched.
 set(DECENZA_QTRO_PREFIX "${CMAKE_SOURCE_DIR}/build/qtro-wasm-install" CACHE PATH
     "Qt Remote Objects install prefix for the WebAssembly kit")
 if(DECENZA_QTRO_PREFIX)
@@ -13,6 +14,7 @@ if(DECENZA_QTRO_PREFIX)
     list(PREPEND CMAKE_PREFIX_PATH "${DECENZA_QTRO_PREFIX}/lib/cmake")
     list(PREPEND CMAKE_FIND_ROOT_PATH "${DECENZA_QTRO_PREFIX}")
 endif()
+# Stock Qt Multimedia built for the same Wasm kit (QTBUG-137351).
 set(DECENZA_QTMULTIMEDIA_PREFIX "${CMAKE_SOURCE_DIR}/build/qtmultimedia-wasm-install" CACHE PATH
     "Stock Qt Multimedia install prefix for the WebAssembly kit")
 if(DECENZA_QTMULTIMEDIA_PREFIX)
@@ -20,10 +22,10 @@ if(DECENZA_QTMULTIMEDIA_PREFIX)
     list(PREPEND CMAKE_PREFIX_PATH "${DECENZA_QTMULTIMEDIA_PREFIX}/lib/cmake")
     list(PREPEND CMAKE_FIND_ROOT_PATH "${DECENZA_QTMULTIMEDIA_PREFIX}")
 endif()
-find_package(Qt6 6.12.0 EXACT REQUIRED COMPONENTS Quick Qml Network QuickControls2 Graphs WebSockets QuickEffects RemoteObjects ShaderTools Multimedia Quick3D CanvasPainter)
+find_package(Qt6 ${DECENZA_QT_VERSION} EXACT REQUIRED COMPONENTS Quick Qml Network QuickControls2 Graphs WebSockets QuickEffects RemoteObjects ShaderTools Multimedia Quick3D CanvasPainter)
 # This stock module is installed beside the SDK. Qt6Qml was already loaded by
 # the kit, so explicitly discover its additional static QML plugin.
-find_package(Qt6quickmultimediaplugin 6.12.0 EXACT CONFIG REQUIRED
+find_package(Qt6quickmultimediaplugin ${DECENZA_QT_VERSION} EXACT CONFIG REQUIRED
     PATHS "${DECENZA_QTMULTIMEDIA_PREFIX}/lib/cmake/Qt6Qml/QmlPlugins" NO_DEFAULT_PATH)
 
 
@@ -34,7 +36,7 @@ endif()
 get_target_property(_qt_platform_link_options Qt6::Platform INTERFACE_LINK_OPTIONS)
 string(JOIN " " _qt_platform_link_options_text ${_qt_platform_link_options})
 if(_qt_platform_link_options_text MATCHES "-pthread|PTHREADS|SHARED_MEMORY")
-    message(FATAL_ERROR "This web client requires the Qt 6.12.0 wasm_singlethread kit; the selected Qt platform enables pthreads or shared memory.")
+    message(FATAL_ERROR "This web client requires the Qt ${DECENZA_QT_VERSION} wasm_singlethread kit; the selected Qt platform enables pthreads or shared memory.")
 endif()
 
 qt_standard_project_setup(REQUIRES 6.8)
@@ -86,12 +88,12 @@ set(shared_qml_files
     ShotGraphView.qml ShotGraphData.qml ShotGraphOptions.qml ShotGraphStyle.qml
     GraphRightAxisLabelsView.qml GraphEndMarkerArea.qml GraphUtils.js
     SharedTextField.qml FormControlStyle.qml SharedSuggestionField.qml RecipeNameEditor.qml
-    RecipeDrinkCardView.qml RecipeDrinkCardStyle.qml RecipeCardText.js DrinkTypeCatalog.js ColoredIcon.qml
+    RecipeDrinkCardView.qml RecipeDrinkCardStyle.qml RecipeCardText.js BagName.js DrinkTypeCatalog.js ColoredIcon.qml BatteryLevelIndicator.qml FirmwareReleaseNotes.qml
     SharedShotPlanView.qml SharedShotPlanStyle.qml SharedShotPlanFormat.js
-    SharedBeanThumbnail.qml RecipeSearch.js DateUtils.js DrinkType.qml SharedBackgroundSurface.qml
+    SharedBeanThumbnail.qml RecipeSearch.js DateUtils.js GrindSuggestionText.js DrinkType.qml LiveAnnouncer.qml LiveOperation.qml SharedBackgroundSurface.qml
     KeyboardAwareContainer.qml SuggestionField.qml SelectionDialog.qml CardTapArea.qml BeanThumbnail.qml FavoritesRowAction.qml
     AddLabel.qml BeanBaseDetailsPopup.qml BeanBaseSearchBar.qml ChangeBeansDialog.qml DatePickerDialog.qml
-    EquipmentInfoDialog.qml EquipmentSummary.qml FavoritesListView.qml GeniusGrindDialog.qml GrindField.qml GrindPickerDialog.qml
+    EquipmentInfoDialog.qml EquipmentSummary.qml FavoritesListView.qml GeniusGrindDialog.qml GrindField.qml GrindPickerDialog.qml GrindSuggestionRequest.qml
     GrindRowSource.qml GrindCalibrationSection.qml HideKeyboardButton.qml KbDerivedFromLabel.qml ProfileCard.qml ProfileDialInDiffBlock.qml
     ProfileFavoritesOrderDialog.qml ProfileGraph.qml ProfileInfoButton.qml ProfileKnowledgeDialog.qml ProfilePicker.qml
     ProfilePreviewPopup.qml RatioPresetDialog.qml RatioChoiceDialog.qml WaterRatioDialog.qml WaterVesselDialog.qml WaterAmountModeSelector.qml RecipeDrinkCard.qml SearchField.qml ShotPlanText.qml
@@ -109,7 +111,7 @@ set(shared_qml_files
     LocalFileTransfer.qml LocalFileDownload.qml HostFileDownload.qml MemoryUsageDialog.qml LocalTextFileReader.qml SystemLogDownload.qml LanguageStringEditor.qml LanguageFileActions.qml
     SettingsTabs.qml SettingsSearchEntries.js SettingsSearchMatcher.mjs
     BackgroundPickerDialog.qml ThemeAdvancedDialog.qml StyledTabBar.qml StyledTabButton.qml
-    FocusIndicator.qml PortalDevicePanel.qml QrCode.qml qrcode.js
+    FocusIndicator.qml PortalDevicePanel.qml QrCode.qml qrcode.js DonateOption.qml
     CrtOverlay.qml CrtShaderEffect.qml
     CommunitySuggestionsCard.qml BeanSuggestionsDialog.qml
     ConversationOverlay.qml
@@ -208,7 +210,7 @@ foreach(file IN LISTS shared_qml_files)
     list(APPEND shared_qml_sources "${source}")
 endforeach()
 
-foreach(singleton IN ITEMS SettingsTabs SettingsSearchRegistry HomePresetActions PuckPrepLabels LastShotChartSource GraphSeries DrinkType BagLifecycleLabels ComparisonText)
+foreach(singleton IN ITEMS SettingsTabs SettingsSearchRegistry HomePresetActions PuckPrepLabels LastShotChartSource GraphSeries DrinkType LiveAnnouncer BagLifecycleLabels ComparisonText)
     set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../../qml/components/${singleton}.qml"
         PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 endforeach()
@@ -438,7 +440,7 @@ qt_add_resources(decenza-web shared_ghc_image
     FILES ../../resources/GHC_Small.png)
 qt_add_resources(decenza-web shared_qr_image
     PREFIX "/" BASE ../../Logo
-    FILES ../../Logo/qrcode.png)
+    FILES ../../Logo/qrcode.png ../../Logo/qrcode-jeff.png)
 # Shared QML resolves icons by their canonical qrc:/icons/<filename> URLs. Keep
 # the Wasm bundle in sync with the native icon catalogue instead of maintaining
 # a page-by-page whitelist that silently misses icons as shared pages are added.

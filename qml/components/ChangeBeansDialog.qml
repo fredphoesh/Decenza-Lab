@@ -9,6 +9,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Decenza
+import "BagName.js" as BagName
 import "DateUtils.js" as DateUtils
 
 // Unified "Change Beans" dialog (bean-bag-inventory): one ranked search across
@@ -47,6 +48,9 @@ DecenzaDialog {
     property string mode: "search"
     // "create" -> requestCreateBag on confirm; "edit" -> requestUpdateBag
     property string formMode: "create"
+    // A history pick places the bean in a finished bag, so the bag's own dose,
+    // yield and notes would be discarded: the form does not offer them.
+    readonly property bool formHasBagOnlyFields: !(context === "historicalShot" && formMode !== "edit")
     // Bag kind (add-recipe-wizard-tea): stamped by the entry point ("Bag of
     // Coffee" / "Bag of Tea" / edit's bag row) and immutable after creation.
     // Tea mode is SUBTRACTION over the coffee form: the Visualizer canonical
@@ -56,6 +60,8 @@ DecenzaDialog {
     property string bagKind: "coffee"
     readonly property bool isTea: bagKind === "tea"
     property int editBagId: -1
+    // The saved bag's id, or 0 for a bag not yet saved: services refuse -1 (#2323).
+    readonly property int savedBagId: formMode === "edit" && editBagId > 0 ? editBagId : 0
     property bool _awaitingCreate: false
     // Bean Search in the new-bag form: a snapshot of the identity when Suggestions
     // was tapped (never bound to the fields — typing must not search Visualizer).
@@ -195,6 +201,8 @@ DecenzaDialog {
     property string _fetchUrl: ""
     property string _infoOperationId: ""
     property string _extractionRequestId: ""
+    // The local read's failure code when the provider was asked to fetch instead.
+    property string _pageFailure: ""
     // Set while a search the USER asked for is in flight. It decides two things
     // that always coincide: read the found page on accept rather than asking for
     // a second press, and say so when the search comes back empty.
@@ -233,6 +241,11 @@ DecenzaDialog {
             return TranslationManager.translate("changebeans.form.getInfo.notAWebPage", "That address is not a web page")
         case "emptyPage":
             return TranslationManager.translate("changebeans.form.getInfo.emptyPage", "The page returned no readable text")
+        case "blocked":
+            return TranslationManager.translate("changebeans.form.getInfo.blocked", "The shop's website refused the request. Try again later")
+        case "archiveUnavailable":
+            return TranslationManager.translate("changebeans.form.getInfo.archiveUnavailable",
+                "The page is gone from the shop's website, and its saved copy couldn't be reached. Try again later")
         case "busy":
             return TranslationManager.translate("changebeans.form.getInfo.busy", "The AI is busy — try again in a moment")
         case "notConfigured":
@@ -392,8 +405,11 @@ DecenzaDialog {
                 root._shotUpdateRequest = ""
                 if (!success) {
                     root._selectionPending = false
-                    root.errorMessage = TranslationManager.translate(
-                        "changebeans.selection.shotUpdateFailed", "Could not update the shot's bean details. Please try again.")
+                    root.errorMessage = result.refused
+                        ? TranslationManager.translate("changebeans.selection.shotUpdateRefusedDates",
+                              "These bean details can't be saved: the roast, frozen, defrost and opened dates must be in order and not in the future.")
+                        : TranslationManager.translate("changebeans.selection.shotUpdateFailed",
+                              "Could not update the shot's bean details. Please try again.")
                     return
                 }
                 root.finishSelection()
@@ -538,7 +554,7 @@ DecenzaDialog {
         // from is discarded even when the next bag is the same coffee.
         root._pageSearchToken = "findpage:" + root.editBagId + ":" + root._pageSearchSeq
         root._pageSearchOperationId = BeanUiService.findProductPage(
-            root._pageSearchToken, root.fRoaster.trim(), root.fCoffee.trim(), root.bagKind, root.editBagId)
+            root._pageSearchToken, root.fRoaster.trim(), root.fCoffee.trim(), root.bagKind, root.savedBagId)
     }
 
     // Read the page at `url`: the second half of Get info, entered either
@@ -547,10 +563,21 @@ DecenzaDialog {
         abandonInfoExtraction()
         root.fetchingInfo = true
         root._fetchUrl = url
+        root._pageFailure = ""
         root.infoStatus = TranslationManager.translate(
             "changebeans.form.getInfo.fetching", "Reading page…")
-        root._infoOperationId = BeanUiService.fetchPageText(root._fetchUrl, root.editBagId)
+        root._infoOperationId = BeanUiService.fetchPageText(root._fetchUrl, root.savedBagId)
     }
+
+    // The shop refused this device and the AI then came back empty or failed.
+    // Errors raised before any fetch (busy, not configured) still show alone.
+    function blockedEverywhere(error) {
+        return root._pageFailure === "blocked"
+            && ["busy", "notConfigured", "urlFetchUnsupported"].indexOf(error) < 0
+    }
+    readonly property string blockedEverywhereText: TranslationManager.translate(
+        "changebeans.form.getInfo.blockedEverywhere",
+        "The shop's website blocks automated requests, from this device and from the AI. Enter the details by hand")
 
     function abandonInfoExtraction() {
         const operationId = root._infoOperationId
@@ -894,9 +921,9 @@ DecenzaDialog {
                 "changebeans.selection.shotUpdateFailed", "Could not update the shot's bean details. Please try again.")
             return
         }
-        // An inventory bag: the server writes the snapshot from the bag
-        // (CoffeeBag::shotSnapshot), as for the web page's picker. A row that is
-        // not a bag (a bean seen in history, bagId -1) has only its own fields.
+        // A picked bag: the shot links its current values. A bean confirmed in
+        // the form for a past shot (bagId -1) names values, which the host places
+        // in a bag (bean-values "Finding a bag for a bean").
         var metadata = bagId > 0 ? { "bagId": bagId } : {
             "beanBrand": bag.roasterName || "",
             "beanType": bag.coffeeName || "",
@@ -904,7 +931,6 @@ DecenzaDialog {
             "roastLevel": bag.roastLevel || "",
             "beanBaseJson": bag.beanBaseData || "",
             "beanBaseId": bag.beanBaseId ? String(bag.beanBaseId) : "",
-            "bagId": bagId,
             "frozenDate": bag.frozenDate || "",
             "defrostDate": bag.defrostDate || "",
             "storageHint": bag.storageHint || "",
@@ -948,9 +974,9 @@ DecenzaDialog {
                 // "another bag of the same coffee" (e.g. a fresh purchase):
                 // open the creation form pre-filled from it with the bean
                 // identity prefilled (and editable) — same as picking a History
-                // result — and the roast date blank. A separate bag is created;
-                // two bags of one coffee, with their own dates/freeze, is
-                // expected and fine.
+                // result — and the roast date blank. Another roast date makes a
+                // separate bag; a roast date that already has a bag reuses it
+                // (bag-inventory-view).
                 openFormFromResult(row)
             } else {
                 // Switching contexts (brew / idle / post-shot / historical):
@@ -969,6 +995,8 @@ DecenzaDialog {
 
     function confirmForm() {
         Keyboard.commit()
+        for (const field of [roastDateField, frozenDateField, defrostDateField, openedDateField])
+            field.commit()
         errorMessage = ""
         if (fRoaster.trim().length === 0 && fCoffee.trim().length === 0) {
             errorMessage = TranslationManager.translate(
@@ -976,10 +1004,10 @@ DecenzaDialog {
             return
         }
         // A URL changed to a non-empty value re-resolves the bag image — the
-        // cached og:image pixels describe the old page. Create mode handles a
-        // manual bag in onBagCreated, once its row id exists.
-        var imageKey = BeanUiService.bagImageKey(formMode === "edit" ? editBagId : 0, fBeanBaseId)
-        if (imageKey.length > 0 && fLink.trim() !== _openedLink && fLink.trim().length > 0)
+        // cached og:image pixels describe the old page. Create mode does it in
+        // onBagCreated, once the save shows the bag is new rather than reused.
+        var imageKey = BeanUiService.bagImageKey(savedBagId, fBeanBaseId)
+        if (formMode === "edit" && imageKey.length > 0 && fLink.trim() !== _openedLink && fLink.trim().length > 0)
             BeanUiService.refreshBagImage(imageKey, fCoffee.trim(), fLink.trim())
         var fields = formFields()
         if (formMode === "edit") {
@@ -987,16 +1015,18 @@ DecenzaDialog {
             // Visualizer (or another screen) changed meanwhile is not written back
             // over by the form's older copy. A link change replaces the blob whole.
             let changed = BagService.editChanges(_openedFields, fields, fLinkDirty)
-            // A link change fixes the whole bag: propagate the (new or
-            // cleared) canonical link onto every shot referencing it.
             if (Object.keys(changed).length > 0) {
                 _pendingUpdateBagId = editBagId
                 _pendingUpdateReason = ""
                 _awaitingUpdate = true
-                BagService.requestUpdateBag(editBagId, changed, fLinkDirty)
+                BagService.requestUpdateBag(editBagId, changed)
             } else {
                 root.close()
             }
+        } else if (root.context === "historicalShot") {
+            // Placed, not created: a bag this makes is finished and stays out
+            // of the inventory (change-beans-dialog).
+            applySelection(-1, fields)
         } else {
             _awaitingCreate = true
             BagService.requestCreateBag(fields)
@@ -1135,20 +1165,39 @@ DecenzaDialog {
             // only while fBeanBaseId is empty, but an entry can be picked
             // afterwards — extract-then-pick — and the card reads the canonical
             // id, so "bag-<rowid>" would cache it where nothing looks.
-            if (root._extractedImageUrl.length > 0)
+            // A reused bag keeps its own photo, like its other details.
+            const reused = bag.reused === true
+            if (!reused && root._extractedImageUrl.length > 0)
                 BeanUiService.replaceBagImageFromUrl(
                     BeanUiService.bagImageKey(bagId, root.fBeanBaseId),
                     root._extractedImageUrl)
-            else if (root.fBeanBaseId.length === 0 && root.fLink.trim().length > 0)
+            else if (!reused && root.fBeanBaseId.length === 0 && root.fLink.trim().length > 0)
                 BeanUiService.ensureBagImage(
                     BeanUiService.bagImageKey(bagId, ""), root.fCoffee.trim(), root.fLink.trim())
-            // A new bag going straight into the freezer doesn't take over from
-            // the bag in use.
-            root.applySelection(bagId, bag, root.fFreeze && BagService.activeBagId > 0)
+            else if (!reused && root.fLink.trim().length > 0 && root.fLink.trim() !== root._openedLink)
+                BeanUiService.refreshBagImage(
+                    BeanUiService.bagImageKey(bagId, root.fBeanBaseId), root.fCoffee.trim(), root.fLink.trim())
+            if (reused) {
+                const reusedMessage = TranslationManager.translate("changebeans.form.reusedBag",
+                    "You already have this roast, so its bag was reopened. Use Edit to change its details.")
+                // A Popup places its declared items in its content item, which
+                // hides on close (qquickpopup.cpp:2421 contentData -> qquickitem.cpp:3414
+                // setParentItem); root.parent is Overlay.overlay (set at the top).
+                reusedBagToast.parent = root.parent
+                reusedBagToast.show(reusedMessage)
+                AccessibilityManager.announce(reusedMessage)
+            }
+            // A bag all in the freezer doesn't take over from the bag in use: a new
+            // one the form froze, or a reused one frozen with no portion thawed.
+            const inFreezer = reused ? (bag.frozenDate ?? "") !== "" && (bag.defrostDate ?? "") === ""
+                                     : root.fFreeze
+            const keepActive = inFreezer && BagService.activeBagId > 0
+            root.applySelection(bagId, bag, keepActive)
             // The Apply or Create recipe chosen in the form, now that the bag exists.
             if (root.context !== "postShot" && root.context !== "historicalShot"
                 && root._suggestionsShown && newBagSuggestions.pendingAction !== "")
-                newBagSuggestions.runPending(bagId, root.fRoaster.trim(), root.fCoffee.trim(), root.fBeanBaseId)
+                newBagSuggestions.runPending(bagId, bag.roasterName ?? "", bag.coffeeName ?? "", bag.beanBaseId ?? "",
+                                             !keepActive)
         }
     }
 
@@ -1159,6 +1208,8 @@ DecenzaDialog {
     BeanBaseDetailsPopup {
         id: canonicalPreviewPopup
     }
+
+    StatusToast { id: reusedBagToast }
 
     onAboutToShow: {
         // Scope the unified search to this entry's bag kind: tea mode drops
@@ -1288,12 +1339,14 @@ DecenzaDialog {
                         leftPadding: Theme.scaled(14)
                         rightPadding: Theme.scaled(14)
                         primary: true
-                        enabled: !root._awaitingCreate && !root._awaitingUpdate
-                        text: root.formMode === "edit"
+                        enabled: !root._awaitingCreate && !root._awaitingUpdate && !root._selectionPending
+                        text: root.formMode === "edit" || root.context === "historicalShot"
                             ? TranslationManager.translate("common.save", "Save")
                             : TranslationManager.translate("changebeans.form.create", "Add Bag")
                         accessibleName: root.formMode === "edit"
                             ? TranslationManager.translate("changebeans.form.accessible.save", "Save bag changes")
+                            : root.context === "historicalShot"
+                            ? TranslationManager.translate("changebeans.form.accessible.saveShotBean", "Save these beans to the shot")
                             : TranslationManager.translate("changebeans.form.accessible.create", "Create bag")
                         onClicked: root.confirmForm()
                     }
@@ -1406,12 +1459,7 @@ DecenzaDialog {
                             (resultRow.modelData.sources === "beanbase" || resultRow.modelData.sources === "beanbase+history")
                             && ((resultRow.rowData && resultRow.rowData.beanBaseData) || "").length > 0
 
-                        readonly property string primaryText: {
-                            var coffee = resultRow.modelData.coffeeName || ""
-                            var roaster = resultRow.modelData.roasterName || ""
-                            if (coffee.length > 0 && roaster.length > 0) return roaster + " " + coffee
-                            return coffee.length > 0 ? coffee : roaster
-                        }
+                        readonly property string primaryText: BagName.fullName(resultRow.modelData)
 
                         RowLayout {
                             anchors.fill: parent
@@ -1696,13 +1744,15 @@ DecenzaDialog {
                         function onPageTextFailed(url, error, operationId) {
                             if (!root.fetchingInfo || operationId !== root._infoOperationId
                                     || url !== root._fetchUrl) return
-                            // Stage 2 (add-recipe-wizard-tea): an empty page is
-                            // the JS-rendered-shop signature — let the provider
-                            // fetch the URL itself via its web-fetch tool. Other
-                            // failures (bad URL, site down) would fail there too.
-                            if (error === "emptyPage" && BeanUiService.supportsUrlExtraction()) {
-                                root.infoStatus = TranslationManager.translate(
-                                    "changebeans.form.getInfo.stage2", "Page is script-rendered — asking the AI to fetch it…")
+                            // Stage 2 (add-recipe-wizard-tea): an empty or blocked
+                            // page goes to the provider's own web fetch.
+                            if (BeanUiService.providerFetchMayRead(error) && BeanUiService.supportsUrlExtraction()) {
+                                root.infoStatus = error === "blocked"
+                                    ? TranslationManager.translate("changebeans.form.getInfo.stage2Blocked",
+                                        "The shop's website refused the request — asking the AI to fetch it…")
+                                    : TranslationManager.translate("changebeans.form.getInfo.stage2",
+                                        "Page is script-rendered — asking the AI to fetch it…")
+                                root._pageFailure = error
                                 root._extractionRequestId = BeanUiService.extractCoffeeBagDetailsFromUrl(
                                     url, url, root.bagKind, operationId)
                                 return
@@ -1833,13 +1883,18 @@ DecenzaDialog {
                             // editing, so a cached photo of the OLD page must
                             // not win. cacheBagImageFromUrl's cache-hit-wins is
                             // for warming a bag that has no photo yet.
+                            let imgKey = BeanUiService.bagImageKey(root.savedBagId, root.fBeanBaseId)
                             if (fields["imageUrl"]) {
-                                let imgKey = BeanUiService.bagImageKey(
-                                    root.formMode === "edit" ? root.editBagId : 0, root.fBeanBaseId)
                                 if (imgKey.length > 0)
                                     BeanUiService.replaceBagImageFromUrl(imgKey, String(fields["imageUrl"]))
                                 else
                                     root._extractedImageUrl = String(fields["imageUrl"])
+                            } else if (imgKey.length > 0 && root._pageFailure !== "blocked") {
+                                // Re-read the page for its photo, so Get info also
+                                // retries one an earlier attempt missed. Not for a
+                                // page that refused this device; a failed refresh
+                                // keeps the current photo.
+                                BeanUiService.refreshBagImage(imgKey, root.fCoffee.trim(), root._fetchUrl)
                             }
                             root.detailsExpanded = true
                             // A correction is reported as a correction, naming
@@ -1870,6 +1925,8 @@ DecenzaDialog {
                                 root.infoStatus = applied > 0
                                     ? TranslationManager.translate("changebeans.form.getInfo.applied",
                                           "%1 field(s) filled from the page").arg(applied)
+                                    : root.blockedEverywhere("") && Object.keys(fields).length === 0
+                                    ? root.blockedEverywhereText
                                     : TranslationManager.translate("changebeans.form.getInfo.nothing",
                                           "Nothing new found on the page")
                             }
@@ -1881,7 +1938,14 @@ DecenzaDialog {
                                     || requestToken !== root._fetchUrl) return
                             root._extractionRequestId = ""
                             root.fetchingInfo = false
-                            root.infoStatus = root.infoErrorText(error)
+                            // Name the AI's own error: an overloaded or out-of-quota
+                            // provider is not the shop refusing it, and only the
+                            // error says which (#2322).
+                            root.infoStatus = root.blockedEverywhere(error)
+                                ? TranslationManager.translate("changebeans.form.getInfo.blockedThenAiFailed",
+                                      "The shop's website refused this device, and the AI failed: %1")
+                                      .arg(root.infoErrorText(error))
+                                : root.infoErrorText(error)
                             if (typeof AccessibilityManager !== "undefined" && AccessibilityManager !== null && AccessibilityManager.enabled)
                                 AccessibilityManager.announce(root.infoStatus)
                         }
@@ -2239,16 +2303,74 @@ DecenzaDialog {
                         // the press would spend a page fetch to render "No AI
                         // provider configured".
                         RowLayout {
+                            id: infoRow
                             Layout.leftMargin: Theme.scaled(20)
                             Layout.rightMargin: Theme.scaled(20)
                             spacing: Theme.scaled(10)
                             // canFindProductPage carries the configured-provider
                             // test, so the link arm is the only one that needs it.
-                            visible: root.canFindProductPage
+                            readonly property bool canGetInfo: root.canFindProductPage
                                      || (root.linkIsUsable && BeanUiService
                                          && BeanUiService.isConfigured)
+                            // A saved bag only. A bag being created from a Bean Base result
+                            // already has a key (the canonical id), so the key alone is not enough.
+                            readonly property string photoKey: root.savedBagId > 0
+                                ? BeanUiService.bagImageKey(root.savedBagId, root.fBeanBaseId) : ""
+                            // The bag the photo is for, fixed when the upload starts: the
+                            // dialog is reused, so photoKey may be another bag by the end.
+                            property string photoImportKey: ""
+                            readonly property bool photoBusy: bagPhotoUpload.busy || photoImportKey.length > 0
+                            visible: canGetInfo || photoKey.length > 0
+
+                            // The screensaver's photo path: pick a file, upload it
+                            // through ImportService, then the bean service keeps it.
+                            function startPhotoUpload(fileUrl: url): void {
+                                if (photoBusy || photoKey.length === 0 || !ImportService.ready || !BeanUiService.ready) return
+                                photoImportKey = photoKey
+                                root.infoStatus = TranslationManager.translate(
+                                    "changebeans.form.addPhoto.adding", "Adding photo…")
+                                if (!bagPhotoUpload.start([fileUrl], "bagPhoto", ({})))
+                                    finishPhoto(false, "uploadUnavailable")
+                            }
+                            function finishPhoto(success: bool, reason: string): void {
+                                photoImportKey = ""
+                                root.infoStatus = success
+                                    ? TranslationManager.translate("changebeans.form.addPhoto.added", "Photo added")
+                                    : reason === "cancelled" ? ""
+                                    : reason === "invalidImage"
+                                    ? TranslationManager.translate("changebeans.form.addPhoto.invalid",
+                                        "That file isn't a photo the app can read")
+                                    : TranslationManager.translate("changebeans.form.addPhoto.failed",
+                                        "Couldn't add the photo (%1)").arg(reason)
+                                if (root.infoStatus.length > 0 && AccessibilityManager.enabled)
+                                    AccessibilityManager.announce(root.infoStatus)
+                            }
+
+                            DecenzaFileDialog {
+                                id: bagPhotoPicker
+                                title: TranslationManager.translate("changebeans.form.addPhoto.pick", "Choose a bag photo")
+                                nameFilters: ["Photos (*.jpg *.jpeg *.png *.webp)"]
+                                onAccepted: infoRow.startPhotoUpload(selectedFile)
+                            }
+                            LocalFileTransfer {
+                                id: bagPhotoUpload
+                                onFinished: function(success, result, reason) {
+                                    if (!success) { infoRow.finishPhoto(false, reason); return }
+                                    BeanUiService.importBagImage(infoRow.photoImportKey, result.transferId)
+                                }
+                            }
+                            Connections {
+                                target: BeanUiService
+                                function onBagImageImported(key) {
+                                    if (key === infoRow.photoImportKey) infoRow.finishPhoto(true, "")
+                                }
+                                function onBagImageImportFailed(key, reason) {
+                                    if (key === infoRow.photoImportKey) infoRow.finishPhoto(false, reason)
+                                }
+                            }
 
                             AccessibleButton {
+                                visible: infoRow.canGetInfo
                                 enabled: !root.fetchingInfo && !root._searchingForPage
                                 // Two modes, one intent. With a URL the action
                                 // reads that page; without one it finds the page
@@ -2273,6 +2395,15 @@ DecenzaDialog {
                                     // by the once-per-bag automatic marker.
                                     root.startProductPageSearch(true)
                                 }
+                            }
+
+                            AccessibleButton {
+                                visible: infoRow.photoKey.length > 0
+                                enabled: !infoRow.photoBusy && ImportService.ready && BeanUiService.ready
+                                text: TranslationManager.translate("changebeans.form.addPhoto", "Add photo")
+                                accessibleName: TranslationManager.translate("changebeans.form.addPhoto.accessible",
+                                    "Choose a photo file to use as this bag's photo")
+                                onClicked: bagPhotoPicker.open()
                             }
 
                             Text {
@@ -2535,6 +2666,7 @@ DecenzaDialog {
                     }
 
                     FieldRow {
+                        visible: root.formHasBagOnlyFields
                         labelKey: "changebeans.form.dose"
                         labelFallback: "Dose"
 
@@ -2608,8 +2740,8 @@ DecenzaDialog {
                         }
                     }
 
-                    // Notes — always visible.
                     ColumnLayout {
+                        visible: root.formHasBagOnlyFields
                         Layout.fillWidth: true
                         spacing: Theme.scaled(10)
 
@@ -2697,7 +2829,35 @@ DecenzaDialog {
         // Exposes the text input so the dialog's KeyboardAwareContainer can track
         // it and onOpened can focus it — same convention as roasterInput.textField.
         property alias textField: dateInput
+        property bool _typed: false                // set by typing, cleared by commit()
         signal valueEdited(string dateString)      // emits ISO yyyy-mm-dd (or "")
+
+        // Parse localized -> ISO, store it, and reconcile the display so shown and
+        // stored can't diverge. Empty stores ""; a complete valid date stores its ISO;
+        // an incomplete/invalid entry is reverted to the stored value. Runs on
+        // editingFinished and from confirmForm(): tapping Save does not take focus,
+        // so a date typed just before it would otherwise never reach the form.
+        // Only typed text commits: an untouched field showing a stored value it
+        // cannot display (a legacy "12.15.2025") must not save it as blank.
+        function commit() {
+            if (!dateField._typed)
+                return
+            dateField._typed = false
+            if (dateInput.text.replace(/\D/g, "").length === 0) {
+                dateField.valueEdited("")
+                dateInput.text = ""
+                return
+            }
+            var iso = DateUtils.localizedToIso(dateInput.text, dateField._order)
+            // A future date, or one before minimumIso, is refused like an invalid one.
+            if (iso.length > 0 && iso <= DateUtils.toIso()
+                    && (!DateUtils.isIsoDate(dateField.minimumIso) || iso >= dateField.minimumIso)) {
+                dateField.valueEdited(iso)
+                dateInput.text = DateUtils.isoToLocalized(iso, dateField._order, dateField._sep)
+            } else {
+                dateInput.text = DateUtils.isoToLocalized(dateField.value, dateField._order, dateField._sep)
+            }
+        }
 
         // Locale-derived entry order/separator (pure helpers in DateUtils).
         readonly property string _dateFormat: Qt.locale().dateFormat(Locale.ShortFormat)
@@ -2748,6 +2908,7 @@ DecenzaDialog {
             // digits before the caret (stable across separator insertion) and restore
             // it after reformatting — lets the user edit an earlier segment in place.
             onTextEdited: {
+                dateField._typed = true
                 var digitsBeforeCaret = text.substring(0, cursorPosition).replace(/\D/g, "").length
                 var formatted = DateUtils.formatAsTyped(text, dateField._order, dateField._sep)
                 if (formatted !== text)
@@ -2755,28 +2916,7 @@ DecenzaDialog {
                 cursorPosition = DateUtils.caretForDigits(text, digitsBeforeCaret)
             }
 
-            // Commit: parse localized -> ISO, store it, and reconcile the display so
-            // shown and stored can't diverge. Empty stores ""; a complete valid date
-            // stores its ISO; an incomplete/invalid entry is reverted to the stored
-            // value (never left diverging from what a subsequent Save would persist).
-            onEditingFinished: {
-                if (text.replace(/\D/g, "").length === 0) {
-                    dateField.valueEdited("")
-                    text = ""
-                    return
-                }
-                var iso = DateUtils.localizedToIso(text, dateField._order)
-                // A future date, or one before minimumIso, is refused like an invalid one.
-                if (iso.length > 0 && iso <= DateUtils.toIso()
-                        && (!DateUtils.isIsoDate(dateField.minimumIso) || iso >= dateField.minimumIso)) {
-                    dateField.valueEdited(iso)
-                    text = DateUtils.isoToLocalized(iso, dateField._order, dateField._sep)
-                } else {
-                    // Incomplete/invalid/future: revert to the stored value so the shown text
-                    // matches what Save would persist (no silent divergence).
-                    text = DateUtils.isoToLocalized(dateField.value, dateField._order, dateField._sep)
-                }
-            }
+            onEditingFinished: dateField.commit()
         }
 
         AccessibleButton {
@@ -2789,14 +2929,23 @@ DecenzaDialog {
             icon.width: Theme.scaled(20)
             icon.height: Theme.scaled(20)
             text: ""
-            onClicked: datePicker.openWithDate(dateField.value)
+            onClicked: (datePickerLoader.ensure() as DatePickerDialog)?.openWithDate(dateField.value)
         }
 
-        DatePickerDialog {
-            id: datePicker
-            allowFuture: false
-            minimumIso: dateField.minimumIso
-            onDateSelected: function(dateString) { dateField.valueEdited(dateString) }
+        // Built on first open: every ChangeBeansDialog has four of these fields,
+        // and four 42-day calendars cost ~30 ms each time a host page is built.
+        // Invisible so the row lays out without it; the dialog parents itself
+        // to the overlay.
+        OnDemandLoader {
+            id: datePickerLoader
+            visible: false
+            sourceComponent: Component {
+                DatePickerDialog {
+                    allowFuture: false
+                    minimumIso: dateField.minimumIso
+                    onDateSelected: function(dateString) { dateField.valueEdited(dateString) }
+                }
+            }
         }
     }
 }

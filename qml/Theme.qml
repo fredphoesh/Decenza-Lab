@@ -103,8 +103,8 @@ QtObject {
             // EmojiAssets is a QML_SINGLETON reached through this file's own `import Decenza`,
             // so an engine that loaded Theme.qml must have it. The generated qmldir disproves
             // that: it lists QML files only (`singleton Theme 1.0 qml/Theme.qml`) and NO C++
-            // types. Types declared with QML_ELEMENT arrive by a second, independent path —
-            // qml_register_types_Decenza(), called explicitly from main.cpp — and that path has
+            // types. Types declared with QML_ELEMENT arrive by a second, independent path — the
+            // module's generated registration, run on first import — and that path has
             // failed in this codebase before, producing 1,081 ReferenceErrors with a green
             // build. `import Decenza` succeeding says nothing about whether it ran. See the
             // header of tests/tst_qmlregistration.cpp.
@@ -117,13 +117,13 @@ QtObject {
             // Do NOT "fix" this by adding setContextProperty("EmojiAssets", ...). A context
             // property of the same name SHADOWS the singleton and is invisible to qmllint,
             // qmlcachegen and the language server — that is the defect PR Kulitorum/Decenza#1661 fixed, in this exact file. If this
-            // warning ever fires, the thing to check is qml_register_types_Decenza().
+            // warning ever fires, look for a runtime qmlRegister* call into "Decenza".
             if (!_warnedNoEmojiAssets) {
                 _warnedNoEmojiAssets = true
                 WebDebugLogger.warn("Font", "Theme", ["EmojiAssets unresolvable — every emoji in this QML engine "
                            + "will be stripped. The type is registered by "
-                           + "qml_register_types_Decenza() in main.cpp, NOT by the qmldir, so "
-                           + "check that call rather than the import."].map(String).join(" "))
+                           + "the module's generated registration, NOT by the qmldir; a runtime "
+                           + "qmlRegister* call into Decenza skips it."].map(String).join(" "))
             }
             return ""
         }
@@ -152,6 +152,10 @@ QtObject {
         if (cp >= 0x2702 && cp <= 0x27B0) return true
         // Misc Symbols (☀☁☂☃☄★☎☮☯ etc.)
         if (cp >= 0x2600 && cp <= 0x26FF) return true
+        // Outside those blocks but shown as emoji even with no U+FE0F: ⌚⌛ ⏩-⏬ ⏰ ⏳ ◽◾ ➿ ⬛⬜ ⭐ ⭕
+        if (cp === 0x231A || cp === 0x231B || (cp >= 0x23E9 && cp <= 0x23EC) || cp === 0x23F0
+            || cp === 0x23F3 || cp === 0x25FD || cp === 0x25FE || cp === 0x27BF
+            || cp === 0x2B1B || cp === 0x2B1C || cp === 0x2B50 || cp === 0x2B55) return true
         // CJK/enclosed ideographic supplement (🈁🈚🉐 etc.)
         if (cp >= 0x1F200 && cp <= 0x1F2FF) return true
         // Enclosed alphanumeric supplement (Ⓜ🅰🅱 etc.)
@@ -212,7 +216,21 @@ QtObject {
         var size = pixelSize || 16
         var result = ""
         var i = 0
+        // Text between candidates is copied whole; walking it a code point at a time cost
+        // ~6 ms per call on a release note. A candidate is a surrogate (every astral range),
+        // U+FE0F or the character before one, or U+2000-2BFF: every BMP character Unicode
+        // shows as emoji without U+FE0F lies there, so _isEmoji stays the only list.
+        const candidate = /[\u2000-\u2BFF\uD800-\uDFFF\uFE0F]|[^](?=\uFE0F)/g
         while (i < text.length) {
+            candidate.lastIndex = i
+            const found = candidate.exec(text)
+            const stop = found ? found.index : text.length
+            if (stop > i) {
+                const run = text.substring(i, stop)
+                result += allowMarkup ? run : escapeHtml(run)
+                i = stop
+                continue
+            }
             let cp = text.codePointAt(i)
             let charLen = cp > 0xFFFF ? 2 : 1
             if (_isEmoji(cp) || _isEmojiPresentation(text, i, cp)) {
@@ -359,15 +377,11 @@ QtObject {
         return out.join(sep)
     }
 
+    readonly property int accessibleTextCap: 2000
+
     // Truncate a UTF-16 string at `cap` code units and append an ellipsis,
     // backing off one unit if cap would split a surrogate pair so we
     // don't emit an orphaned high surrogate to the accessibility tree.
-    //
-    // `cap: int` is only safe because BOTH callers resolve `maxLen ?? 2000` into a real
-    // number before calling. Forward an optional maxLen straight through and int coerces
-    // undefined to 0: `s.length <= 0` is false, charCodeAt(-1) is NaN, cut is 0, and every
-    // string becomes a bare ellipsis. That exact bug was hit and reverted on the `maxLen`
-    // parameters below, which is why they are `var`. Keep the `??` at the call site.
     function _truncateWithEllipsis(s: string, cap: int): string {
         if (s.length <= cap) return s
         var c = s.charCodeAt(cap - 1)
@@ -379,15 +393,14 @@ QtObject {
     // characters (e.g. "star star bold star star" for **bold**). Also
     // caps length so large transcripts don't flood the accessibility tree.
     // Pass to Accessible.description on read-only TextAreas that render
-    // Text.MarkdownText. Default cap: 2000 characters.
+    // Text.MarkdownText. Capped at accessibleTextCap characters.
     // Note: the regex chain is a best-effort cleanup and does NOT handle
     // nested or malformed spans (e.g. ***bold-italic***, unclosed **bold) —
     // those pass through partially un-stripped, which is acceptable for an
     // accessibility hint.
-    function stripMarkdown(text: var, maxLen: var): string {
+    function stripMarkdown(text: var): string {
         if (!text) return ""
-        var cap = maxLen ?? 2000
-        var s = text
+        var s = String(text)
             .replace(/```[\s\S]*?```/g, " ")
             .replace(/`([^`]+)`/g, "$1")
             .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
@@ -404,17 +417,16 @@ QtObject {
             .replace(/^\s*-{3,}\s*$/gm, "")
             .replace(/\n{3,}/g, "\n\n")
             .trim()
-        return _truncateWithEllipsis(s, cap)
+        return _truncateWithEllipsis(s, accessibleTextCap)
     }
 
     // Cap plain text length for Accessible.description so very large
     // strings (log output, crash dumps) don't flood the accessibility
-    // tree. Default cap: 2000 characters. For Markdown-formatted content,
+    // tree; capped at accessibleTextCap characters. For Markdown-formatted content,
     // use stripMarkdown instead so formatting chars aren't read literally.
-    function capAccessibleText(text: var, maxLen: var): string {
+    function capAccessibleText(text: var): string {
         if (!text) return ""
-        var cap = maxLen ?? 2000
-        return _truncateWithEllipsis(text, cap)
+        return _truncateWithEllipsis(String(text), accessibleTextCap)
     }
 
     // --- Temperature unit (display/entry only; storage stays Celsius) ---
@@ -461,6 +473,22 @@ QtObject {
 
     // Helper function to scale values
     function scaled(value: real): int { return Math.round(value * scale) }
+
+    // Battery display for any accessory or the host: one set of thresholds everywhere.
+    readonly property int batteryLowPercent: 20
+    function batteryIcon(level: int, charging: bool): string {
+        if (charging) return "qrc:/icons/battery-charging.svg"
+        if (level <= 10) return "qrc:/icons/battery-0.svg"
+        if (level <= 37) return "qrc:/icons/battery-25.svg"
+        if (level <= 62) return "qrc:/icons/battery-50.svg"
+        if (level <= 87) return "qrc:/icons/battery-75.svg"
+        return "qrc:/icons/battery-100.svg"
+    }
+    function batteryColor(level: int, charging: bool): color {
+        if (charging || level > 50) return successColor
+        if (level > batteryLowPercent) return warningColor
+        return errorColor
+    }
 
     // Scale without page multiplier (for UI that should stay constant size across pages)
     function scaledBase(value: real): int {
@@ -1038,7 +1066,6 @@ QtObject {
     readonly property int buttonRadius: scaled(12)
     readonly property int cardRadius: scaled(16)
     readonly property int standardMargin: scaled(16)
-    readonly property int smallMargin: scaled(8)
     readonly property int graphLineWidth: Math.max(1, scaled(1))
 
     // Layout constants
@@ -1048,6 +1075,8 @@ QtObject {
 
     // Touch targets (44dp minimum per Apple/Google guidelines)
     readonly property int touchTargetMin: scaled(44)
+    // The bordered chips in the post-shot review header (quality badges, header pills).
+    readonly property int chipHeight: scaled(28)
     readonly property int touchTargetMedium: scaled(48)
     readonly property int touchTargetLarge: scaled(56)
 
@@ -1060,17 +1089,9 @@ QtObject {
     readonly property int dialogWidth: Math.max(scaled(280), windowWidth * 0.4)
     readonly property int dialogPadding: scaled(24)
 
-    // Settings columns
-    readonly property int settingsColumnMin: scaled(280)
-    readonly property int settingsColumnMax: scaled(400)
-
-    // Gauges
-    readonly property int gaugeSize: scaled(120)
-
     // Charts
     readonly property int chartMarginSmall: scaled(10)
     readonly property int chartMarginLarge: scaled(40)
-    readonly property int chartFontSize: scaled(14)
 
     // Shadows
     readonly property color shadowColor: "#40000000"
@@ -1078,8 +1099,6 @@ QtObject {
     readonly property color imageCaptionBackgroundColor: "#99000000"
 
     // Button states
-    readonly property color buttonDefault: primaryColor
-    readonly property color buttonHover: Qt.lighter(primaryColor, 1.1)
     readonly property color buttonPressed: Qt.darker(primaryColor, 1.1)
     property color buttonDisabled: _c("buttonDisabled", Settings.theme.customThemeColors.buttonDisabled || "#555555")
 

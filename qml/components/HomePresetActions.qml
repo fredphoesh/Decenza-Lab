@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Decenza
+import "BagName.js" as BagName
 
 // One select/second-tap policy for Home rows and compact layout pickers.
 QtObject {
@@ -18,6 +19,12 @@ QtObject {
             if (favorites[i].filename === filename) return i
         }
         return -1
+    }
+
+    // With an active GHC the group head starts operations, so a second tap on the
+    // selected entry is ignored rather than sent to be refused (#2256).
+    function secondTapMayStart(): bool {
+        return MachineControlService.appCanStart
     }
 
     function trackControl(requestId: string): void {
@@ -86,14 +93,36 @@ QtObject {
     }
 
     function tapProfile(filename: string): void {
-        if (filename === ProfileService.currentProfileSummary.filename)
-            startEspresso()
-        else
+        if (filename === ProfileService.currentProfileSummary.filename) {
+            if (secondTapMayStart()) startEspresso()
+        } else
             loadProfile(filename)
+    }
+
+    // One pill per recipe or bag, for the Home rows and the compact pickers.
+    // A stale recipe (linked bag finished) dims but still activates.
+    function recipePill(recipe: var): var {
+        const stale = recipe.stale === true
+        return { name: recipe.name || "",
+                 icon: DrinkType.icon(DrinkType.fromRecipeMap(recipe)),
+                 photo: bagPhoto(recipe.bagId || 0,
+                                 recipe.bag && recipe.bag.beanBaseId ? String(recipe.bag.beanBaseId) : ""),
+                 dimmed: stale,
+                 stateHint: stale ? TranslationManager.translate("recipes.pill.bagFinished", "bag finished") : "" }
+    }
+    function bagPill(bag: var): var {
+        return { name: BagName.shortName(bag),
+                 photo: bagPhoto(bag.id || 0, bag.beanBaseId ? String(bag.beanBaseId) : "") }
+    }
+    // Only a photo already in the cache, never a download. Reading imageRevision
+    // makes the calling binding re-run when a cache lookup answers.
+    function bagPhoto(bagId: double, canonicalId: string): string {
+        return BeanUiService.imageRevision >= 0 ? BeanUiService.storedBagPhoto(bagId, canonicalId) : ""
     }
 
     function tapRecipe(recipeId: double): void {
         if (recipeId === MachineControlService.selectedRecipeId) {
+            if (!secondTapMayStart()) return
             trackControl(MachineControlService.startRecipe(SteamService.state.controlContextId, recipeId))
         } else {
             pendingRecipes = pendingRecipes.concat([recipeId])
@@ -118,11 +147,11 @@ QtObject {
     }
 
     // A tap anywhere in the steam row: a pitcher, or the purge entry after them.
-    // True when the tap started steam or a purge rather than selecting a pitcher.
-    function tapSteamRowEntry(index: int): bool {
+    // Returns "started" (steam or a purge), "selected" (a pitcher), or "ignored".
+    function tapSteamRowEntry(index: int): string {
         if (index >= (SteamService.state.steamPitcherPresets || []).length) {
             startSteamPurge()
-            return true
+            return "started"
         }
         return tapSteamPitcher(index)
     }
@@ -133,27 +162,28 @@ QtObject {
         trackControl(MachineControlService.startSteamPurge(SteamService.state.controlContextId))
     }
 
-    function tapSteamPitcher(index: int): bool {
+    function tapSteamPitcher(index: int): string {
         const preset = SteamService.getSteamPitcherPreset(index)
         if (!preset.disabled && index === SteamService.state.selectedSteamPitcherDisplayIndex) {
+            if (!secondTapMayStart()) return "ignored"
             startSteam()
-            return true
+            return "started"
         }
         selectSteamPitcher(index)
-        return false
+        return "selected"
     }
 
     function tapWaterVessel(index: int): void {
-        if (index === RecipeContext.preferences.selectedWaterVessel)
-            startHotWater()
-        else
+        if (index === RecipeContext.preferences.selectedWaterVessel) {
+            if (secondTapMayStart()) startHotWater()
+        } else
             trackControl(MachineControlService.selectWaterVessel(index, (RecipeContext.preferences.waterVesselPresets || [])[index] || {}))
     }
 
     function tapFlushPreset(index: int): void {
-        if (index === RecipeContext.preferences.selectedFlushPreset)
-            startFlush()
-        else
+        if (index === RecipeContext.preferences.selectedFlushPreset) {
+            if (secondTapMayStart()) startFlush()
+        } else
             trackControl(MachineControlService.selectFlushPreset(index, (RecipeContext.preferences.flushPresets || [])[index] || {}))
     }
 

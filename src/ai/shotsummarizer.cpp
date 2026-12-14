@@ -138,7 +138,8 @@ void ShotSummarizer::runShotAnalysisAndPopulate(ShotSummary& summary,
     const QStringList& kbIds,
     double firstFrameSeconds,
     double targetWeightG,
-    int frameCount) const
+    int frameCount,
+    const QVector<double>& framePressureLimitsBar) const
 {
     // profileKbResolved gates grind Arm 1: "do we have any profile context at
     // all". Read off the caller's resolved set, NOT off summary.profileKbId —
@@ -155,7 +156,7 @@ void ShotSummarizer::runShotAnalysisAndPopulate(ShotSummary& summary,
         pressureGoal, flowGoal, analysisFlags,
         firstFrameSeconds, targetWeightG, summary.finalWeight,
         frameCount, expertBandForKbIds(kbIds),
-        profileKbResolved);
+        profileKbResolved, framePressureLimitsBar);
     summary.summaryLines = analysis.lines;
     summary.pourTruncatedDetected = analysis.detectors.pourTruncated;
 }
@@ -335,9 +336,11 @@ ShotSummary ShotSummarizer::summarizeFromHistory(const ShotProjection& shotData)
     double firstFrameSeconds = -1.0;
     int frameCount = -1;
     QStringList kbIds;
+    QVector<double> framePressureLimitsBar;
     if (profileDoc.isObject()) {
         const Profile p = Profile::fromJson(profileDoc);
         frameCount = static_cast<int>(p.steps().size());
+        framePressureLimitsBar = p.flowStepPressureLimitsBar();
         // Both of these need frames, and for the same reason the guard is
         // load-bearing rather than defensive: a default-constructed Profile is
         // titled "Default", which is a REAL shipped profile carrying
@@ -368,7 +371,7 @@ ShotSummary ShotSummarizer::summarizeFromHistory(const ShotProjection& shotData)
         summary.pressureCurve, summary.flowCurve, summary.weightCurve,
         derivCurve, historyMarkers,
         summary.pressureGoalCurve, summary.flowGoalCurve, analysisFlags,
-        kbIds, firstFrameSeconds, targetWeightG, frameCount);
+        kbIds, firstFrameSeconds, targetWeightG, frameCount, framePressureLimitsBar);
 
     return summary;
 }
@@ -519,7 +522,7 @@ static QJsonArray buildPhasesBlock(const ShotSummary& summary)
 // withholding the verdict preserves the LLM's value-add of synthesizing
 // across signals (bean / prior shots / tasting feedback) instead of
 // parroting the verdict line. See the long rationale in
-// renderShotAnalysisProse.
+// buildShotAnalysisProse.
 //
 // `kind` is omitted only for legacy lines that predate #1037 — every
 // production line emitted by ShotAnalysis::analyzeShot today carries
@@ -676,20 +679,9 @@ static QJsonObject buildShotBlock(const ShotSummary& summary)
     return shot;
 }
 
-QJsonObject ShotSummarizer::buildUserPromptObject(const ShotSummary& summary, RenderMode mode) const
+QJsonObject ShotSummarizer::buildUserPromptObject(const ShotSummary& summary) const
 {
-    // HistoryBlock mode has no JSON envelope — its callers concatenate
-    // prose-per-shot under `### Shot (date)` wrappers and never see this
-    // object. The assert catches misuse in dev; the early-return preserves
-    // safe (if useless) behavior in release.
-    Q_ASSERT_X(mode != RenderMode::HistoryBlock,
-               "ShotSummarizer::buildUserPromptObject",
-               "HistoryBlock mode has no JSON envelope; use buildUserPrompt() instead");
-    if (mode == RenderMode::HistoryBlock) {
-        return QJsonObject();
-    }
-
-    // Standalone mode: JSON envelope so the system prompt's references to
+    // JSON envelope so the system prompt's references to
     // `currentBean.*`, `profile.*`, `tastingFeedback.*`, etc., land on
     // actual fields. The existing prose body lives verbatim under
     // `shotAnalysis` — preserves the deterministic detector lines,
@@ -708,25 +700,13 @@ QJsonObject ShotSummarizer::buildUserPromptObject(const ShotSummary& summary, Re
     // when the shot has no quantitative data populated yet.
     const QJsonObject shot = buildShotBlock(summary);
     if (!shot.isEmpty()) payload["shot"] = shot;
-    payload["shotAnalysis"] = renderShotAnalysisProse(summary, mode);
+    payload["shotAnalysis"] = buildShotAnalysisProse(summary);
     return payload;
 }
 
-QString ShotSummarizer::buildShotAnalysisProse(const ShotSummary& summary) const
+QString ShotSummarizer::buildUserPrompt(const ShotSummary& summary) const
 {
-    return renderShotAnalysisProse(summary, RenderMode::Standalone);
-}
-
-QString ShotSummarizer::buildUserPrompt(const ShotSummary& summary, RenderMode mode) const
-{
-    // HistoryBlock mode: per-shot prose embedded under a `### Shot (date)`
-    // header by the caller. Stays prose so the multi-shot history block
-    // reads naturally; JSON-per-shot would be unreadable when concatenated.
-    if (mode == RenderMode::HistoryBlock) {
-        return renderShotAnalysisProse(summary, mode);
-    }
-
-    return serializePayload(buildUserPromptObject(summary, mode));
+    return serializePayload(buildUserPromptObject(summary));
 }
 
 QString ShotSummarizer::serializePayload(const QJsonObject& payload)
@@ -734,11 +714,10 @@ QString ShotSummarizer::serializePayload(const QJsonObject& payload)
     return QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact));
 }
 
-QString ShotSummarizer::renderShotAnalysisProse(const ShotSummary& summary, RenderMode mode) const
+QString ShotSummarizer::buildShotAnalysisProse(const ShotSummary& summary) const
 {
     QString prompt;
     QTextStream out(&prompt);
-    const bool isHistoryBlock = (mode == RenderMode::HistoryBlock);
 
     // Shot summary — shot-VARIABLE fields only. Per openspec
     // optimize-dialing-context-payload (tasks 8 + 9): profile identity
@@ -747,15 +726,8 @@ QString ShotSummarizer::renderShotAnalysisProse(const ShotSummary& summary, Rend
     // `currentBean.grinder*` and `dialInSessions[].context`. The prose
     // body carries only what changes per-shot (dose, yield, ratio,
     // duration, grinder setting, extraction, peaks, phase data, detector
-    // observations). Removing these constants saves ~5,400 chars across a
-    // 4-shot history block (the Northbound 80's Espresso baseline).
-    //
-    // `HistoryBlock` mode skips this top-level header line — the caller
-    // (`AIManager::requestRecentShotContext`) wraps each block in its
-    // own `### Shot (date)` header, so the per-shot `## Shot Summary`
-    // header would be redundant under that wrapper.
-    if (!isHistoryBlock)
-        out << "## Shot Summary\n\n";
+    // observations).
+    out << "## Shot Summary\n\n";
     out << "- **Dose**: " << QString::number(summary.doseWeight, 'f', 1) << "g → ";
     out << "**Yield**: " << QString::number(summary.finalWeight, 'f', 1) << "g";
     if (summary.targetWeight > 0) {
@@ -938,16 +910,8 @@ QString ShotSummarizer::renderShotAnalysisProse(const ShotSummary& summary, Rend
         // legend explaining `[warning] / [caution] / [good] / [observation]`
         // tags lives in the system prompt, not in every per-call prose
         // body. Per-line tags survive here; the AI reads the legend once
-        // per conversation from `shotAnalysisSystemPrompt`. Saves
-        // ~430 chars per per-shot block on the in-app history path that
-        // calls buildUserPrompt N times.
-        //
-        // Per task 10: `HistoryBlock` mode skips this top-level header
-        // line so it doesn't render redundantly under each `### Shot
-        // (date)` wrapper. The per-line tagged observations themselves
-        // still emit (they are shot-variable detector signals).
-        if (!isHistoryBlock)
-            out << "## Detector Observations\n\n";
+        // per conversation from `shotAnalysisSystemPrompt`.
+        out << "## Detector Observations\n\n";
         for (const QVariant& v : nonVerdictLines) {
             const QVariantMap line = v.toMap();
             out << "- [" << line.value(QStringLiteral("type")).toString() << "] "
@@ -957,112 +921,6 @@ QString ShotSummarizer::renderShotAnalysisProse(const ShotSummary& summary, Rend
     }
 
     return prompt;
-}
-
-QString ShotSummarizer::buildHistoryContext(const QVariantList& recentShots)
-{
-    if (recentShots.isEmpty()) return QString();
-
-    QString result;
-    QTextStream out(&result);
-
-    out << "## Recent Shot History (same profile family, newest first)\n\n";
-    out << "Use this to identify dial-in trends — what changed between shots and how it affected the result.\n\n";
-
-    // Convert each map entry to ShotProjection so the rest of this block reads
-    // fields with compile-time-checked names. The input is a QVariantList from
-    // ShotHistoryStorage::loadRecentShotsByKbIdStatic — that producer emits a
-    // map with the same keys as ShotProjection's Q_PROPERTYs, so the round-trip
-    // through fromVariantMap() is lossless for the fields read here.
-
-    // Per openspec optimize-dialing-context-payload (task 10.4): the
-    // input list is already filtered by profile_kb_id (loadRecentShotsByKbIdStatic),
-    // so every shot shares the same profile name and steps. Emit them
-    // once at the top instead of N× per shot. The first shot with a
-    // populated profileJson seeds the steps (all shots on the same KB
-    // family render to the same frame description).
-    QString profileName, profileSteps;
-    for (const QVariant& v : recentShots) {
-        const ShotProjection s = ShotProjection::fromVariantMap(v.toMap());
-        if (profileName.isEmpty() && !s.profileName.isEmpty())
-            profileName = s.profileName;
-        if (profileSteps.isEmpty() && !s.profileJson.isEmpty())
-            profileSteps = Profile::describeFramesFromJson(s.profileJson);
-        if (!profileName.isEmpty() && !profileSteps.isEmpty()) break;
-    }
-    if (!profileName.isEmpty()) {
-        out << "### Profile: " << profileName << "\n";
-        if (!profileSteps.isEmpty())
-            out << profileSteps << "\n";
-        else
-            out << "\n";
-    }
-
-    for (qsizetype i = 0; i < recentShots.size(); ++i) {
-        const ShotProjection shot = ShotProjection::fromVariantMap(recentShots[i].toMap());
-
-        // Skip entries with no meaningful data (corrupt or incomplete records)
-        if (shot.doseWeightG <= 0 && shot.finalWeightG <= 0 && shot.durationSec <= 0) continue;
-
-        const double ratio = shot.doseWeightG > 0 ? shot.finalWeightG / shot.doseWeightG : 0;
-
-        out << "### Shot " << (i + 1) << " (" << shot.timestampIso << ")\n";
-        // `Profile:` and the steps are hoisted to the single header above
-        // (task 10.4) — per-shot repetition was redundant, the input is
-        // already KB-filtered.
-        out << "- Dose: " << QString::number(shot.doseWeightG, 'f', 1) << "g → Yield: "
-            << QString::number(shot.finalWeightG, 'f', 1) << "g (1:" << QString::number(ratio, 'f', 1) << ")\n";
-        out << "- Duration: " << QString::number(shot.durationSec, 'f', 0) << "s\n";
-
-        // Grinder info
-        if (!shot.grinderBrand.isEmpty() || !shot.grinderModel.isEmpty() || !shot.grinderSetting.isEmpty()) {
-            out << "- Grinder: ";
-            if (!shot.grinderBrand.isEmpty()) out << shot.grinderBrand;
-            if (!shot.grinderModel.isEmpty()) {
-                if (!shot.grinderBrand.isEmpty()) out << " ";
-                out << shot.grinderModel;
-            }
-            if (!shot.grinderBurrs.isEmpty()) out << " with " << shot.grinderBurrs;
-            if (!shot.grinderSetting.isEmpty()) out << " @ " << shot.grinderSetting;
-            if (shot.rpm > 0) out << " " << shot.rpm << " RPM";  // pair RPM half
-            out << "\n";
-        }
-
-        // Temperature override
-        if (shot.temperatureOverrideC > 0) {
-            out << "- Temperature override: " << QString::number(shot.temperatureOverrideC, 'f', 1) << "°C\n";
-        }
-
-        // Bean info
-        if (!shot.beanBrand.isEmpty() || !shot.beanType.isEmpty()) {
-            out << "- Beans: " << shot.beanBrand;
-            if (!shot.beanBrand.isEmpty() && !shot.beanType.isEmpty()) out << " - ";
-            out << shot.beanType;
-            if (!shot.roastLevel.isEmpty()) out << " (" << shot.roastLevel << ")";
-            out << "\n";
-        }
-
-        // Extraction measurements
-        if (shot.drinkTdsPct > 0 || shot.drinkEyPct > 0) {
-            out << "- Extraction: ";
-            if (shot.drinkTdsPct > 0) out << "TDS " << QString::number(shot.drinkTdsPct, 'f', 2) << "%";
-            if (shot.drinkTdsPct > 0 && shot.drinkEyPct > 0) out << ", ";
-            if (shot.drinkEyPct > 0) out << "EY " << QString::number(shot.drinkEyPct, 'f', 1) << "%";
-            out << "\n";
-        }
-
-        // Score and tasting notes
-        if (shot.enjoyment0to100 > 0) {
-            out << "- Score: " << shot.enjoyment0to100 << "/100\n";
-        }
-        if (!shot.espressoNotes.isEmpty()) {
-            out << "- Notes: \"" << shot.espressoNotes << "\"\n";
-        }
-
-        out << "\n";
-    }
-
-    return result;
 }
 
 QString ShotSummarizer::systemPrompt(const QString& beverageType)

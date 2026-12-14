@@ -1,12 +1,22 @@
 #pragma once
 
+#include "bagjoin.h"
 #include "coffeebagstorage.h"
 #include "recipestorage.h"
 #include "equipmentstorage.h"
 #include "core/dbutils.h"
+#include "core/shotreviewbaseline.h"
 
 #include <QSqlQuery>
 #include <cmath>
+
+// The bag keys of the plan's beanKeys: what a carried bean copies to the bag.
+inline QStringList shotReviewCarriedBagKeys(const QVariantMap& plan)
+{
+    QVariantMap shotKeys;
+    for (const QString& key : plan.value(QStringLiteral("beanKeys")).toStringList()) shotKeys.insert(key, QVariant());
+    return CoffeeBagStorage::bagFieldsFromShotFields(shotKeys).keys();
+}
 
 inline bool restoreShotReviewWrites(QSqlDatabase& db, const QVariantMap& plan,
                                     const QVariantMap& originalBag, const QVariantMap& originalRecipe,
@@ -16,7 +26,8 @@ inline bool restoreShotReviewWrites(QSqlDatabase& db, const QVariantMap& plan,
     if (!transaction.ok()) return false;
     const qint64 bagId = plan.value(QStringLiteral("bagId")).toLongLong();
     const qint64 recipeId = plan.value(QStringLiteral("recipeId")).toLongLong();
-    const QVariantMap bagFields = plan.value(QStringLiteral("bagPatch")).toMap();
+    QVariantMap bagFields = plan.value(QStringLiteral("bagPatch")).toMap();
+    for (const QString& key : shotReviewCarriedBagKeys(plan)) bagFields.insert(key, QVariant());
     const QVariantMap recipeFields = plan.value(QStringLiteral("recipePatch")).toMap();
     const qint64 equipmentId = plan.value(QStringLiteral("equipmentId")).toLongLong();
     const QVariantMap equipmentFields = plan.value(QStringLiteral("equipmentPatch")).toMap();
@@ -29,13 +40,15 @@ inline bool restoreShotReviewWrites(QSqlDatabase& db, const QVariantMap& plan,
     // Restore only our writes. A later edit to another field, or to one of
     // these fields, belongs to that editor and must survive cancellation.
     for (auto it = bagFields.cbegin(); it != bagFields.cend(); ++it)
-        if (currentBag.value(it.key()) == writtenBag.value(it.key())) bagUndo.insert(it.key(), originalBag.value(it.key()));
+        if (currentBag.value(it.key()) == writtenBag.value(it.key())
+            && writtenBag.value(it.key()) != originalBag.value(it.key()))
+            bagUndo.insert(it.key(), originalBag.value(it.key()));
     for (auto it = recipeFields.cbegin(); it != recipeFields.cend(); ++it)
         if (currentRecipe.value(it.key()) == writtenRecipe.value(it.key())) recipeUndo.insert(it.key(), originalRecipe.value(it.key()));
     for (auto it = equipmentFields.cbegin(); it != equipmentFields.cend(); ++it)
         if (currentEquipment.value(it.key()) == it.value()) equipmentUndo.insert(it.key(), originalEquipment.value(it.key()));
     if (!equipmentUndo.isEmpty() && !EquipmentStorage::updatePackageFieldsStatic(db, equipmentId, equipmentUndo)) return false;
-    if (!bagUndo.isEmpty() && !CoffeeBagStorage::updateBagFieldsStatic(db, bagId, bagUndo)) return false;
+    if (!bagUndo.isEmpty() && !CoffeeBagStorage::updateBagFieldsInTransaction(db, bagId, bagUndo)) return false;
     if (!recipeUndo.isEmpty() && !RecipeStorage::updateRecipeFieldsStatic(db, recipeId, recipeUndo)) return false;
     return transaction.commit();
 }
@@ -60,19 +73,19 @@ inline QString stageShotReviewWrites(QSqlDatabase& db, const DbWriteTxn& transac
 
     // The confirmation is for a saved correction, so verify the approved
     // fields against the row under the same write lock as the record updates.
-    static const QMap<QString, QString> columns{
-        {QStringLiteral("bagId"), QStringLiteral("bag_id")},
-        {QStringLiteral("beanBrand"), QStringLiteral("bean_brand")},
-        {QStringLiteral("beanType"), QStringLiteral("bean_type")},
-        {QStringLiteral("roastDate"), QStringLiteral("roast_date")},
-        {QStringLiteral("roastLevel"), QStringLiteral("roast_level")},
-        {QStringLiteral("beanBaseId"), QStringLiteral("beanbase_id")},
-        {QStringLiteral("beanBaseJson"), QStringLiteral("beanbase_json")},
-        {QStringLiteral("doseWeight"), QStringLiteral("dose_weight")},
-        {QStringLiteral("grinderSetting"), QStringLiteral("grinder_setting")},
-        {QStringLiteral("rpm"), QStringLiteral("rpm")},
-        {QStringLiteral("equipmentId"), QStringLiteral("equipment_id")},
-        {QStringLiteral("barista"), QStringLiteral("barista")}};
+    using BagJoin::Field;
+    static const QMap<QString, QString> columns = [] {
+        QMap<QString, QString> map;
+        for (Field f : {Field::BagId, Field::Roaster, Field::Coffee, Field::RoastDate, Field::RoastLevel,
+                        Field::BeanBaseId, Field::BeanBaseJson})
+            map.insert(QLatin1String(BagJoin::column(f).key), BagJoin::col(f));
+        map.insert(QStringLiteral("doseWeight"), QStringLiteral("s.dose_weight"));
+        map.insert(QStringLiteral("grinderSetting"), QStringLiteral("s.grinder_setting"));
+        map.insert(QStringLiteral("rpm"), QStringLiteral("s.rpm"));
+        map.insert(QStringLiteral("equipmentId"), QStringLiteral("s.equipment_id"));
+        map.insert(QStringLiteral("barista"), QStringLiteral("s.barista"));
+        return map;
+    }();
     if (approvedPatch.isEmpty()) return QStringLiteral("invalid");
     QStringList selectedColumns;
     for (auto it = approvedPatch.cbegin(); it != approvedPatch.cend(); ++it) {
@@ -80,7 +93,8 @@ inline QString stageShotReviewWrites(QSqlDatabase& db, const DbWriteTxn& transac
         selectedColumns.append(columns.value(it.key()));
     }
     QSqlQuery shot(db);
-    if (!shot.prepare(QStringLiteral("SELECT %1 FROM shots WHERE id = ?").arg(selectedColumns.join(QLatin1Char(',')))))
+    if (!shot.prepare(QStringLiteral("SELECT %1 FROM shots s %2 WHERE s.id = ?")
+                          .arg(selectedColumns.join(QLatin1Char(',')), BagJoin::joins())))
         return QStringLiteral("unavailable");
     shot.addBindValue(shotId);
     if (!shot.exec() || !shot.next()) return QStringLiteral("staleShot");
@@ -128,6 +142,11 @@ inline QString stageShotReviewWrites(QSqlDatabase& db, const DbWriteTxn& transac
     if (!followsApproval(bagPatch, bagSource) || !followsApproval(recipePatch, recipeSource)
         || !followsApproval(equipmentPatch, equipmentSource))
         return QStringLiteral("invalid");
+    const QStringList carriedKeys = bagId > 0 ? shotReviewCarriedBeanKeys(approvedPatch) : QStringList();
+    const bool beanFromShot = plan.value(QStringLiteral("beanFromShot")).toBool();
+    if (beanFromShot != !carriedKeys.isEmpty()
+        || plan.value(QStringLiteral("beanKeys")).toStringList() != carriedKeys)
+        return QStringLiteral("invalid");
     if ((!bagPatch.isEmpty() && bagId <= 0) || (!recipePatch.isEmpty() && recipeId <= 0)
         || (!equipmentPatch.isEmpty() && equipmentId <= 0)
         || (approvedPatch.contains(QStringLiteral("equipmentId")) && equipmentId > 0
@@ -155,8 +174,20 @@ inline QString stageShotReviewWrites(QSqlDatabase& db, const DbWriteTxn& transac
     }
     if (!equipmentPatch.isEmpty() && !EquipmentStorage::updatePackageFieldsStatic(db, equipmentId, equipmentPatch))
         return QStringLiteral("equipmentWriteFailed");
-    if (!bagPatch.isEmpty() && !CoffeeBagStorage::updateBagFieldsStatic(db, bagId, bagPatch))
+    if (!bagPatch.isEmpty() && !CoffeeBagStorage::updateBagFieldsInTransaction(db, bagId, bagPatch))
         return QStringLiteral("bagWriteFailed");
+    if (beanFromShot) {
+        QSqlQuery row(db);
+        if (!row.prepare(QStringLiteral("SELECT bean_values_id FROM shots WHERE id = ?")))
+            return QStringLiteral("unavailable");
+        row.addBindValue(shotId);
+        if (!row.exec() || !row.next()) return QStringLiteral("staleShot");
+        const qint64 valuesId = row.value(0).toLongLong();
+        row.finish();
+        if (valuesId <= 0 || !CoffeeBagStorage::carryValuesInTransaction(db, bagId, valuesId,
+                                                                         shotReviewCarriedBagKeys(plan)))
+            return QStringLiteral("bagWriteFailed");
+    }
     if (!recipePatch.isEmpty() && !RecipeStorage::updateRecipeFieldsStatic(db, recipeId, recipePatch))
         return QStringLiteral("recipeWriteFailed");
     return {};

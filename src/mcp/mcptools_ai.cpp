@@ -8,6 +8,7 @@
 #include "../controllers/maincontroller.h"
 #include "../network/beanbaseclient.h"
 #include "../network/beanbase_blob.h"
+#include "../core/pagefetchfailure.h"
 #include "../core/dbutils.h"
 #include "../history/shothistorystorage.h"
 #include "../history/coffeebagstorage.h"
@@ -52,9 +53,8 @@ void registerAITools(McpToolRegistry* registry, MainController* mainController)
     // ai_advisor_invoke — registered at "control" tier (matches the
     // McpToolRegistry::categoryMinLevel taxonomy: read/control/settings;
     // anything else is rejected as deny-all). Makes a paid outbound
-    // call to the configured AI provider and emits AIManager signals
-    // the in-app advisor's QML overlay listens to (lastRecommendation,
-    // recommendationReceived). The call is rejected when isAnalyzing
+    // call to the configured AI provider and appends the reply to the
+    // stored conversation the in-app advisor shows. The call is rejected when isAnalyzing
     // is already true, both up-front and after the background DB load
     // hops back to the main thread (race window).
     registry->registerAsyncTool(
@@ -484,22 +484,21 @@ void registerAITools(McpToolRegistry* registry, MainController* mainController)
                     aiManager->extractCoffeeBagDetails(st->url, text, st->kind, operationId);
                 });
 
-            // Step 2b: local fetch failed -> provider-side web fetch, but ONLY
-            // for an empty/blocked page (the in-app dialog's rule): a bad URL
-            // or a down site would just burn provider tokens on a guaranteed
-            // stage-2 failure. Otherwise surface the stage-1 error.
+            // Step 2b: local fetch failed -> provider-side web fetch, but only
+            // where PageFetchFailure says the provider may still read it (the
+            // in-app dialog's rule). Otherwise surface the stage-1 error.
             st->conns << QObject::connect(beanbase, &BeanBaseClient::pageTextFailed, qApp,
                 [st, aiManager, finish, respond](const QString& url, const QString& error, const QString& operationId) {
                     if (st->done || st->fetchArmed || url != st->url) return;
                     st->fetchArmed = true;
                     st->stage1Error = error;
-                    if (error == QLatin1String("emptyPage") && aiManager->supportsUrlExtraction()) {
+                    if (PageFetchFailure::providerFetchMayRead(error) && aiManager->supportsUrlExtraction()) {
                         st->stage = 2;
                         aiManager->extractCoffeeBagDetailsFromUrl(st->url, st->url, st->kind, operationId);
-                    } else if (error == QLatin1String("emptyPage")) {
+                    } else if (PageFetchFailure::providerFetchMayRead(error)) {
                         finish([respond, error]() { respond(QJsonObject{{"error",
-                            QString("Page fetch returned nothing (%1) and the configured provider has "
-                                    "no web-fetch tool for the stage-2 fallback").arg(error)}}); });
+                            QString("Page fetch failed (%1: empty, or the site refused the request) and "
+                                    "the configured provider has no web-fetch tool for the stage-2 fallback").arg(error)}}); });
                     } else {
                         finish([respond, error]() { respond(QJsonObject{{"error",
                             QString("Page fetch failed: %1").arg(error)}}); });

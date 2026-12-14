@@ -10,6 +10,7 @@ import QtQuick.Controls
 import QtQuick.Templates as T
 import QtQuick.Layouts
 import Decenza
+import "../components/BagName.js" as BagName
 import "../components/RecipeSearch.js" as RecipeSearch
 
 // Recipes management (add-recipes): mirrors BeanInfoPage — cards in a Flow
@@ -186,7 +187,12 @@ T.Page {
             recipesPage._restockRecipe = null
             recipesPage.showToast(trRestockFailed.text, true)
         }
-        function onBagsChanged() { BagService.requestInventory() }
+        // Recipe cards show their bag's name, so a bag edit refreshes them too.
+        function onBagsChanged() {
+            BagService.requestInventory()
+            RecipeService.requestInventory()
+            RecipeService.requestArchived()
+        }
     }
 
     Connections {
@@ -409,7 +415,7 @@ T.Page {
                         spacing: 0
                         Label {
                             Layout.fillWidth: true
-                            text: ((bagRow.modelData.roasterName || "") + " " + (bagRow.modelData.coffeeName || "")).trim()
+                            text: BagName.fullName(bagRow.modelData)
                             font: Theme.bodyFont
                             color: Theme.textColor
                             elide: Text.ElideRight
@@ -422,7 +428,7 @@ T.Page {
                         }
                     }
                     Accessible.role: Accessible.Button
-                    Accessible.name: ((modelData.roasterName || "") + " " + (modelData.coffeeName || "")).trim()
+                    Accessible.name: BagName.fullName(modelData)
                     enabled: recipesPage.recipeCommandsEnabled
                     onClicked: {
                         if (recipesPage.recipeCommandsEnabled && recipesPage._repointRecipe) {
@@ -464,7 +470,7 @@ T.Page {
 
         // Bean photo cache key (BeanBaseClient::imageKeyFor).
         imageKey: recipe ? BeanUiService.bagImageKey(recipe.bagId || 0,
-                                                               recipe.beanBaseId ? String(recipe.beanBaseId) : "")
+                                                               recipe.bag && recipe.bag.beanBaseId ? String(recipe.bag.beanBaseId) : "")
                          : ""
         // Product-page link from the linked bag's blob (lets the cache
         // backfill a manual bag's photo, same as BagCard).

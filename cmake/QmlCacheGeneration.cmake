@@ -6,7 +6,7 @@
 #
 # QT_QMLCACHEGEN_EXECUTABLE is Qt's documented override
 # (qt_add_qml_module.qdoc:270-278). A value other than qmlcachegen/qmlsc goes
-# through find_program (Qt6QmlMacros.cmake:3677-3690 in 6.12.0), which needs an
+# through find_program (Qt6QmlMacros.cmake:3713-3726 in 6.12.1), which needs an
 # executable file, hence the generated launcher.
 function(decenza_use_stable_qmlcachegen target)
     if(NOT CMAKE_GENERATOR MATCHES "Ninja")
@@ -46,7 +46,7 @@ endfunction()
 
 # Make every compiled unit of a QML module depend on every QML/JS source of that
 # module. qmlcachegen reads other files to resolve QML-declared types (Theme, every
-# component used by name) but declares none of them as inputs and has no depfile, so
+# component used by name) but declares none of them as inputs and has no depfile (QTBUG-110961), so
 # Qt's own commands list only the unit's own source. Without this, editing Theme.qml
 # leaves every caller's unit stale. With the stable wrapper the cost is re-running
 # cachegen, not recompiling. Call after qt_add_qml_module(<target>), in the same

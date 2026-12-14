@@ -1,7 +1,6 @@
 #include "beansearchservicesource.h"
 
 #include "core/dbutils.h"
-#include "core/settings.h"
 #include "history/coffeebagstorage.h"
 #include "history/unifiedbeansearchmodel.h"
 #include "network/beanbaseclient.h"
@@ -33,11 +32,11 @@ class BeanSearchQuery final : public QObject
 {
 public:
     BeanSearchQuery(QString requestToken, QString searchText, QString bagKind,
-                    Settings* settings, QString dbPath, QObject* parent)
+                    QString dbPath, QObject* parent)
         : QObject(parent), requestId(std::move(requestToken)), query(std::move(searchText)),
           kind(std::move(bagKind)), databasePath(std::move(dbPath)),
           network(new QNetworkAccessManager(this)),
-          beanBase(new BeanBaseClient(network, settings, this))
+          beanBase(new BeanBaseClient(network, this))
     {
     }
 
@@ -59,11 +58,11 @@ public:
 };
 
 NativeBeanSearchServiceSource::NativeBeanSearchServiceSource(CoffeeBagStorage* bagStorage,
-                                                             Settings* settings,
                                                              QString databasePath,
                                                              QObject* parent)
-    : BeanSearchStateSimpleSource(parent), m_bagStorage(bagStorage), m_settings(settings),
-      m_databasePath(std::move(databasePath))
+    : BeanSearchStateSimpleSource(parent), m_bagStorage(bagStorage),
+      m_databasePath(std::move(databasePath)),
+      m_links(new BeanBaseClient(new QNetworkAccessManager(this), this))
 {
 }
 
@@ -108,7 +107,7 @@ void NativeBeanSearchServiceSource::search(QString requestId, QString cancelRequ
     }
 
     query = query.trimmed();
-    auto* job = new BeanSearchQuery(requestId, query, bagKind, m_settings, m_databasePath, this);
+    auto* job = new BeanSearchQuery(requestId, query, bagKind, m_databasePath, this);
     m_queries.insert(requestId, job);
     connect(job->beanBase, &BeanBaseClient::searchResults, job,
         [this, job](const QString& returnedQuery, const QVariantList& rows) {
@@ -130,7 +129,7 @@ void NativeBeanSearchServiceSource::search(QString requestId, QString cancelRequ
                     : QStringLiteral("canonicalSearchFailed");
             publish(job, job->laneError);
         });
-    connect(job->beanBase, &BeanBaseClient::linkStateResolved, job,
+    connect(m_links, &BeanBaseClient::linkStateResolved, job,
         [this, job](const QString& url, const QString&) {
             if (!job->pendingLinks.remove(url))
                 return;
@@ -226,7 +225,7 @@ void NativeBeanSearchServiceSource::publish(BeanSearchQuery* job, const QString&
         const QString link = UnifiedBeanSearchModel::rowLink(value.toMap());
         if (link.isEmpty())
             continue;
-        const QString state = job->beanBase->linkState(link);
+        const QString state = m_links->linkState(link);
         linkStates.insert(link, state);
         const QUrl parsed(link);
         if (state == QLatin1String("unknown") && parsed.isValid()
@@ -255,7 +254,7 @@ void NativeBeanSearchServiceSource::publish(BeanSearchQuery* job, const QString&
         // A result observer may cancel this query or destroy its source.
         if (!owner || !guardedJob || owner->m_queries.value(requestId) != guardedJob)
             return;
-        guardedJob->beanBase->probeLinkState(url);
+        owner->m_links->probeLinkState(url);
     }
 }
 
@@ -273,6 +272,8 @@ void NativeBeanSearchServiceSource::cancel(const QString& requestId)
     m_queries.erase(it);
     m_requests.finish(requestId);
     job->deleteLater();
+    // Its queued checks would hold up the next search's rows.
+    m_links->cancelQueuedLinkProbes();
 }
 
 bool NativeBeanSearchServiceSource::finish(BeanSearchQuery* job)

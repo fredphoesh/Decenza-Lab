@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
-project(Decenza VERSION 2.2.0 LANGUAGES C CXX)
+project(Decenza VERSION 2.2.1 LANGUAGES C CXX)
 
+include("${CMAKE_SOURCE_DIR}/cmake/DecenzaQtVersion.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/wasm_package_identity.cmake")
 decenza_generate_package_identity("${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
 include_directories("${DECENZA_PACKAGE_ID_INCLUDE_DIR}")
@@ -144,7 +145,7 @@ endif()
 option(ENABLE_TSNET "Embed Tailscale (tsnet) for the remote MCP connector" ${_tsnet_default})
 
 # Qt 6 modules - core required components
-find_package(Qt6 6.12.0 REQUIRED COMPONENTS
+find_package(Qt6 ${DECENZA_QT_VERSION} REQUIRED COMPONENTS
     Core
     CorePrivate
     Gui
@@ -201,11 +202,8 @@ if(ENABLE_QUICK3D)
     endif()
 endif()
 
-# Silence Qt policy warnings (qt_policy introduced in Qt 6.5)
-if(Qt6_VERSION VERSION_GREATER_EQUAL "6.5.0")
-    qt_policy(SET QTP0001 NEW)
-    qt_policy(SET QTP0004 NEW)
-endif()
+qt_policy(SET QTP0001 NEW)
+qt_policy(SET QTP0004 NEW)
 
 # Enable QML debugging in debug builds, or in an optimised build with DECENZA_QML_DEBUG
 # (release.yml's qml_profiling input): the QML profiler needs the debug services,
@@ -731,8 +729,9 @@ set(SOURCES
     src/core/githubreleaseclient.cpp
     src/core/hdsfirmwarecatalog.cpp
     src/core/hdsfirmwareupdatecontroller.cpp
+    src/core/difluidcloudclient.cpp
+    src/core/difluidfirmwareupdatecontroller.cpp
     src/core/firmwareassetcache.cpp
-    src/core/fileshare.cpp
     src/core/permissionrequests.cpp
     src/ble/protocol/binarycodec.cpp
     src/ble/blecapability.cpp
@@ -759,6 +758,9 @@ set(SOURCES
     src/ble/refractometers/refractometerproxy.cpp
     src/ble/refractometers/difluidr2.cpp
     src/ble/refractometers/difluidr1.cpp
+    src/ble/refractometers/difluidrs.cpp
+    src/ble/refractometers/difluidframe.cpp
+    src/ble/refractometers/difluidupdatelink.cpp
     src/ble/refractometers/aes128.cpp
     src/ble/scales/eurekaprecisascale.cpp
     src/ble/scales/solobaristascale.cpp
@@ -769,7 +771,6 @@ set(SOURCES
     src/ble/transport/scalebletransport.cpp
     src/ble/transport/qtscalebletransport.cpp
     src/core/asynclogger.cpp
-    src/core/btlogfilter.cpp
     src/machine/machinestate.cpp
     src/machine/weightprocessor.cpp
     src/machine/stepexitarbiter.cpp
@@ -875,8 +876,6 @@ set(SOURCES
     src/network/steamuistate.h
     src/network/steameditrequest.cpp
     src/network/steameditrequest.h
-    src/network/remotesteamgraphsnapshot.cpp
-    src/network/remotesteamgraphsnapshot.h
     src/core/steamgraphvalidation.h
     src/network/steampitchersnapshot.cpp
     src/network/steampitchersnapshot.h
@@ -965,6 +964,7 @@ set(SOURCES
     src/remote/settingsconnectionsservicesource.h
     src/remote/settingsconnectionsservicesource.cpp
     src/remote/servicevalue.h
+    src/remote/qmlvariant.h
     src/remote/historyservicesource.h
     src/remote/historyservicesource.cpp
     src/remote/shotreviewactionssource.h
@@ -1003,6 +1003,8 @@ set(SOURCES
     src/mcp/mcptools_settings.cpp
     src/mcp/mcptools_presets.cpp
     src/mcp/mcptools_recipes.cpp
+    src/mcp/mcprecipejson.cpp
+    src/mcp/mcpbagjson.cpp
     src/mcp/mcptools_beansearch.cpp
     src/mcp/mcptools_dialing.cpp
     src/ai/dialing_blocks.cpp
@@ -1192,7 +1194,6 @@ set(HEADERS
     src/ble/transport/scalebletransport.h
     src/ble/transport/qtscalebletransport.h
     src/core/asynclogger.h
-    src/core/btlogfilter.h
     src/machine/machinestate.h
     src/machine/frameexitreason.h
     src/machine/weightprocessor.h
@@ -1258,6 +1259,7 @@ set(HEADERS
     src/history/recipepromotion.h
     src/history/unifiedbeansearchmodel.h
     src/history/equipmentjoin.h
+    src/history/bagjoin.h
     src/history/shotprojection.h
     src/history/shotcomparison.h
     src/history/shotcomparisontext.h
@@ -1286,6 +1288,8 @@ set(HEADERS
     src/mcp/mcpsession.h
     src/mcp/mcptoolregistry.h
     src/mcp/mcpresourceregistry.h
+    src/mcp/mcprecipejson.h
+    src/mcp/mcpbagjson.h
     src/network/remoteaccess.h
     src/network/remotewebhost.h
     src/network/remotewebroute.h
@@ -1569,7 +1573,7 @@ target_include_directories(Decenza PRIVATE
     # qmltyperegistrar generates decenza_qmltyperegistrations.cpp from moc's JSON and emits
     # `#if __has_include(<translationmanager.h>)` around the include — moc records `inputFile`
     # as the basename alone, and no path prefix changes that (AUTOMOC_PATH_PREFIX does prefix
-    # the include moc writes into moc_*.cpp, but not the JSON field this is generated from).
+    # the include moc writes into moc_*.cpp, but not the JSON field this is generated from; QTBUG-93443).
     # When the basename does not resolve, the guarded include expands to nothing and the build
     # fails on `use of undeclared identifier` in generated code — three tools away from the
     # cause. Qt's own modules do not hit this because their headers sit flat in one include dir.
@@ -1618,6 +1622,7 @@ set_source_files_properties(qml/components/SettingsSearchRegistry.qml PROPERTIES
 set_source_files_properties(qml/components/layout/WidgetColor.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/layout/LayoutActions.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/DrinkType.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/components/LiveAnnouncer.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/HomePresetActions.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/SteamLabels.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/BagLifecycleLabels.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -1726,6 +1731,7 @@ set(QML_FILES
     qml/components/TempPickerDialog.qml
     qml/components/GrindField.qml
     qml/components/GeniusGrindDialog.qml
+    qml/components/GrindSuggestionRequest.qml
     qml/components/GrindPickerDialog.qml
     qml/components/GrindRowSource.qml
     qml/components/MilkCapture.qml
@@ -1853,6 +1859,8 @@ set(QML_FILES
     qml/components/RecipeField.qml
     qml/components/RecipeResolver.qml
     qml/components/DrinkType.qml
+    qml/components/LiveAnnouncer.qml
+    qml/components/LiveOperation.qml
     qml/components/HomePresetActions.qml
     qml/components/SharedPresetDraft.qml
     qml/components/SteamLabels.qml
@@ -1919,11 +1927,16 @@ set(QML_FILES
     qml/components/De1CommunicationErrorDialog.qml
     qml/components/ProfileRefusedDialog.qml
     qml/components/ColoredIcon.qml
+    qml/components/BatteryLevelIndicator.qml
+    qml/components/FirmwareReleaseNotes.qml
     qml/components/SearchKeywordChip.qml
     qml/components/CrtOverlay.qml
     qml/components/CrtShaderEffect.qml
     qml/components/QrCode.qml
+    qml/components/DonateOption.qml
+    qml/components/BagName.js
     qml/components/DateUtils.js
+    qml/components/GrindSuggestionText.js
     qml/components/GraphUtils.js
     qml/components/qrcode.js
     qml/components/RecipeSearch.js
@@ -2721,21 +2734,21 @@ if(NOT ANDROID AND NOT IOS)
         tools/shot_eval/main.cpp
         src/ai/shotanalysis.cpp
         src/ai/conductance.cpp
-        # Lean KB-resolution cluster (split out of the monolith). shot_eval
-        # resolves analysisFlags + expertBand via the SAME ShotSummarizer
-        # functions prepareAnalysisInputs calls — identical inputs FOR THE
-        # CURRENT CORPUS (title-matches a KB key directly, no profile JSON)
-        # WITHOUT dragging Profile (→ Qt Bluetooth via profileframe) into a
-        # curve-eval CLI. NOT a general app-parity guarantee: editorType is
-        # empty here vs the app's real value, so the editor-type fallback
-        # path is not exercised — see the scoped note in main.cpp's
-        # "App parity (scoped)" block.
         src/ai/shotsummarizer_kb.cpp
+        # The app's analysis inputs (prepareAnalysisInputs): the shot's own
+        # profile resolved by title, then by frame shape, then the stored id.
+        # Profile's sources need the same links as profile_sync's.
+        src/history/shothistorystorage_internal.cpp
+        src/ai/profileshapeindex.cpp
+        src/profile/profile.cpp
+        src/profile/de1apptclfields.cpp
+        src/profile/profileframe.cpp
+        src/profile/profilegenerator.cpp
+        src/profile/profileanalyzer.cpp
+        src/profile/profileparams.cpp
+        src/ble/protocol/binarycodec.cpp
     )
-    # Qt6::Sql is linked for the QSqlDatabase include pulled in via
-    # history/shothistorystorage.h (where HistoryPhaseMarker lives). The
-    # tool itself doesn't open any databases.
-    target_link_libraries(shot_eval PRIVATE Qt6::Core Qt6::Sql)
+    target_link_libraries(shot_eval PRIVATE Qt6::Core Qt6::Sql Qt6::Network Qt6::Gui Qt6::Bluetooth)
     target_include_directories(shot_eval PRIVATE ${CMAKE_SOURCE_DIR}/src)
     # Target-scoped resource: BASE=resources keeps the files at :/ai/<name>
     # (identical to resources/ai.qrc's prefix="/" mapping), and the unique
@@ -2752,6 +2765,7 @@ if(NOT ANDROID AND NOT IOS)
             "${CMAKE_SOURCE_DIR}/resources/ai/profile_knowledge.json"
             "${CMAKE_SOURCE_DIR}/resources/ai/espresso_dial_in_reference.md"
             "${CMAKE_SOURCE_DIR}/resources/ai/claude_agent.md"
+            ${DECENZA_PROFILE_FILES}  # :/profiles/*, the shape index's catalog
     )
 
     # saw_replay: Phase 0 simulator for SAW prediction model proposals.

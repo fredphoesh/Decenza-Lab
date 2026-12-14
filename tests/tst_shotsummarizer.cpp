@@ -1016,108 +1016,6 @@ private slots:
                  "an unresolvable custom title must not fabricate a KB name label");
     }
 
-    // Openspec optimize-dialing-context-payload, task 10.5: Standalone vs
-    // HistoryBlock render modes differ ONLY in the two top-level header
-    // lines (`## Shot Summary` and `## Detector Observations`). Body
-    // content (dose, yield, duration, grind setting, peaks, phase data,
-    // per-line detector tags, tasting feedback) is identical so the AI
-    // sees the same shot facts under either wrapper.
-    void buildUserPrompt_historyBlockMode_omitsOnlyTopLevelHeaders()
-    {
-        QVariantMap shot;
-        shot["beverageType"] = QStringLiteral("espresso");
-        shot["durationSec"] = 30.0;
-        shot["doseWeightG"] = 18.0;
-        shot["finalWeightG"] = 36.0;
-        shot["grinderSetting"] = QStringLiteral("4.0");
-
-        QVariantList pressure, flow, temperature, temperatureGoal, derivative, weight;
-        appendFlat(pressure, 0.0, 8.0, 2.0);
-        appendFlat(pressure, 8.0, 30.0, 9.0);
-        appendFlat(flow, 0.0, 30.0, 1.8);
-        appendFlat(temperature, 0.0, 30.0, 92.0);
-        appendFlat(temperatureGoal, 0.0, 30.0, 92.0);
-        appendFlat(derivative, 0.0, 30.0, 0.0);
-        appendFlat(weight, 0.0, 30.0, 36.0);
-        QVariantList phases;
-        appendPhase(phases, 0.0, QStringLiteral("Preinfusion"), 0);
-        appendPhase(phases, 8.0, QStringLiteral("Pour"), 1);
-
-        shot["pressure"] = pressure;
-        shot["flow"] = flow;
-        shot["temperature"] = temperature;
-        shot["temperatureGoal"] = temperatureGoal;
-        shot["conductanceDerivative"] = derivative;
-        shot["weight"] = weight;
-        shot["phases"] = phases;
-        shot["pressureGoal"] = QVariantList();
-        shot["flowGoal"] = QVariantList();
-
-        ShotSummarizer summarizer;
-        const ShotSummary summary = summarizer.summarizeFromHistory(ShotProjection::fromVariantMap(shot));
-        const QString standalone = summarizer.buildUserPrompt(summary, ShotSummarizer::RenderMode::Standalone);
-        const QString historyBlock = summarizer.buildUserPrompt(summary, ShotSummarizer::RenderMode::HistoryBlock);
-
-        // Standalone carries the two top-level header lines.
-        QVERIFY2(standalone.contains(QStringLiteral("## Shot Summary")),
-                 "Standalone mode must emit ## Shot Summary header");
-
-        // HistoryBlock omits ONLY those two header lines.
-        QVERIFY2(!historyBlock.contains(QStringLiteral("## Shot Summary")),
-                 "HistoryBlock must NOT emit ## Shot Summary (caller wraps in ### Shot (date))");
-        QVERIFY2(!historyBlock.contains(QStringLiteral("## Detector Observations")),
-                 "HistoryBlock must NOT emit ## Detector Observations header");
-
-        // Body content is identical between modes.
-        QVERIFY2(historyBlock.contains(QStringLiteral("**Dose**")),
-                 "HistoryBlock must still carry shot-variable Dose");
-        QVERIFY2(historyBlock.contains(QStringLiteral("**Grind setting**: 4.0")),
-                 "HistoryBlock must still carry the per-shot grinder setting");
-        QVERIFY2(historyBlock.contains(QStringLiteral("## Phase Data")),
-                 "HistoryBlock must still emit Phase Data section (shot-variable diagnostic)");
-        QVERIFY2(historyBlock.contains(QStringLiteral("## Tasting Feedback")),
-                 "HistoryBlock must still emit Tasting Feedback section");
-    }
-
-    // Openspec optimize-dialing-context-payload, task 10.4: buildHistoryContext
-    // hoists Profile + steps to a single header at the top of its
-    // output rather than emitting them per shot.
-    void buildHistoryContext_hoistsProfileAndStepsToSingleHeader()
-    {
-        QVariantList shots;
-        for (int i = 0; i < 3; ++i) {
-            QVariantMap m;
-            m["id"] = i + 1;
-            m["timestampIso"] = QStringLiteral("2026-04-30T10:0%1:00").arg(i);
-            m["profileName"] = QStringLiteral("80's Espresso");
-            m["doseWeightG"] = 18.0;
-            m["finalWeightG"] = 36.0 + i;  // small variation
-            m["durationSec"] = 30.0;
-            // Minimal valid profile JSON so describeFramesFromJson returns something.
-            m["profileJson"] = QStringLiteral(
-                R"({"version":2,"title":"80's Espresso","steps":[)"
-                R"({"name":"preinfusion","seconds":8,"flow":4.0,"temperature":92,"transition":"fast"},)"
-                R"({"name":"pour","seconds":22,"pressure":9.0,"temperature":92,"transition":"smooth"}]})");
-            shots.append(m);
-        }
-
-        const QString out = ShotSummarizer::buildHistoryContext(shots);
-
-        // Single Profile header at top.
-        QVERIFY2(out.contains(QStringLiteral("### Profile: 80's Espresso")),
-                 "history context must emit the Profile header once at the top");
-        QCOMPARE(out.count(QStringLiteral("### Profile:")), 1);
-        // The steps (## Profile Steps ...) are hoisted to the same top
-        // section, so it appears at most once in the whole output.
-        QVERIFY2(out.count(QStringLiteral("## Profile Steps")) <= 1,
-                 "Profile Steps must appear at most once in history context");
-        // Per-shot blocks must NOT carry the per-shot Profile/Steps lines.
-        QVERIFY2(!out.contains(QStringLiteral("- Profile: ")),
-                 "per-shot blocks must not carry `- Profile:` lines");
-        QVERIFY2(!out.contains(QStringLiteral("- Steps: ")),
-                 "per-shot blocks must not carry `- Steps:` lines");
-    }
-
     // openspec migrate-advisor-user-prompt-to-json: byte-stability is the
     // load-bearing precondition for prompt caching. Anthropic's cache_control
     // hits when the cached prefix is byte-equivalent to the new request, so
@@ -1253,26 +1151,6 @@ private slots:
                  "block must NOT include a recommendation field (matches dialing_get_context)");
     }
 
-    // openspec migrate-advisor-user-prompt-to-json: HistoryBlock mode
-    // stays prose. JSON-per-shot under a `### Shot (date)` header would
-    // be unreadable when concatenated, and the multi-shot history caller
-    // hoists profile/setup identity to a single header above the blocks.
-    void buildUserPrompt_historyBlockModeReturnsProseNotJson()
-    {
-        QVariantMap shot = makeHealthyShotMap();
-        ShotSummarizer summarizer;
-        const ShotSummary summary =
-            summarizer.summarizeFromHistory(ShotProjection::fromVariantMap(shot));
-
-        const QString prompt = summarizer.buildUserPrompt(summary, ShotSummarizer::RenderMode::HistoryBlock);
-        QVERIFY2(!prompt.trimmed().startsWith(QLatin1Char('{')),
-                 "HistoryBlock output must be prose, not a JSON object");
-        QJsonParseError err{};
-        QJsonDocument::fromJson(prompt.toUtf8(), &err);
-        QVERIFY2(err.error != QJsonParseError::NoError,
-                 "HistoryBlock prose must not coincidentally parse as JSON");
-    }
-
     // helper for the openspec tests — minimal shot with all fields populated
     // enough for summarizeFromHistory to return a non-empty summary.
     static QVariantMap makeHealthyShotMap()
@@ -1360,7 +1238,7 @@ private slots:
 
     // detectorObservations[] omits the `verdict` line so the LLM still
     // reasons independently from raw detector signals (see the long
-    // rationale in renderShotAnalysisProse). The deterministic verdict
+    // rationale in buildShotAnalysisProse). The deterministic verdict
     // would anchor the LLM on a pre-cooked answer.
     void buildUserPrompt_shotBlock_detectorObservationsOmitsVerdict()
     {
@@ -3012,6 +2890,89 @@ private slots:
         QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
         if (!retitleTo.isEmpty()) o[QStringLiteral("title")] = retitleTo;
         return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
+    }
+
+    // flag-grind-limiter-pinned: the analysis paths read each flow step's limiter
+    // from the shot's own saved profile. D-Flow / Q pours at 1.8 ml/s with a 10 bar
+    // limiter; this shot held 1.5 ml/s at 9.8 bar, inside the 0.4 ml/s flow tolerance,
+    // so only the limiter-pinned arm can flag it. Save and load share
+    // prepareAnalysisInputs with convertShotRecord.
+    void limiterPinned_reachesTheStorageAndHistorySummaryPaths()
+    {
+        const QString profileJson = shippedProfileJson(QStringLiteral("d_flow_q.json"));
+        QVERIFY(!profileJson.isEmpty());
+        const auto inputs = decenza::storage::detail::prepareAnalysisInputs(QString(), profileJson);
+        QCOMPARE(inputs.framePressureLimitsBar, (QVector<double>{0.0, 0.0, 10.0}));
+
+        QVariantList pressure, flow, flowGoal, weight, derivative, phases;
+        appendFlat(pressure, 0.0, 7.9, 3.0);
+        appendFlat(pressure, 8.0, 36.0, 9.8);
+        appendFlat(flow, 0.0, 7.9, 4.0);
+        appendFlat(flow, 8.0, 36.0, 1.5);
+        appendFlat(flowGoal, 0.0, 7.9, 0.0);
+        appendFlat(flowGoal, 8.0, 36.0, 1.8);
+        appendFlat(weight, 0.0, 36.0, 36.0);
+        appendFlat(derivative, 0.0, 36.0, 0.0);
+        appendPhase(phases, 0.0, QStringLiteral("Filling"), 0);
+        appendPhase(phases, 6.0, QStringLiteral("Infusing"), 1);
+        appendPhase(phases, 8.0, QStringLiteral("Pouring"), 2, /*isFlowMode=*/true);
+
+        const auto hasPinnedLine = [](const QVariantList& lines) {
+            for (const QVariant& v : lines)
+                if (v.toMap().value(QStringLiteral("kind")).toString() == QLatin1String("grind_limiter_pinned"))
+                    return true;
+            return false;
+        };
+
+        QVariantMap shot;
+        shot["beverageType"] = QStringLiteral("espresso");
+        shot["durationSec"] = 36.0;
+        shot["finalWeightG"] = 36.0;
+        shot["targetWeightG"] = 36.0;
+        shot["profileName"] = QStringLiteral("D-Flow / Q");
+        shot["profileJson"] = profileJson;
+        shot["pressure"] = pressure;
+        shot["flow"] = flow;
+        shot["flowGoal"] = flowGoal;
+        shot["pressureGoal"] = QVariantList();
+        shot["weight"] = weight;
+        shot["conductanceDerivative"] = derivative;
+        shot["phases"] = phases;
+        ShotSummarizer summarizer;
+        QVERIFY2(hasPinnedLine(summarizer.summarizeFromHistory(ShotProjection::fromVariantMap(shot)).summaryLines),
+                 "history summary path");
+
+        const auto points = [](const QVariantList& in) {
+            QVector<QPointF> out;
+            for (const QVariant& v : in)
+                out.append(QPointF(v.toMap().value("x").toDouble(), v.toMap().value("y").toDouble()));
+            return out;
+        };
+        ShotRecord r;
+        r.summary.id = 1;  // convertShotRecord returns an empty projection for id 0
+        r.summary.beverageType = QStringLiteral("espresso");
+        r.summary.duration = 36.0;
+        r.summary.finalWeight = 36.0;
+        r.targetWeight = 36.0;
+        r.profileJson = profileJson;
+        r.pressure = points(pressure);
+        r.flow = points(flow);
+        r.flowGoal = points(flowGoal);
+        r.weight = points(weight);
+        r.conductanceDerivative = points(derivative);
+        for (const QVariant& v : phases) {
+            const QVariantMap m = v.toMap();
+            HistoryPhaseMarker marker;
+            marker.time = m.value("time").toDouble();
+            marker.label = m.value("label").toString();
+            marker.frameNumber = m.value("frameNumber").toInt();
+            marker.isFlowMode = m.value("isFlowMode").toBool();
+            r.phases.append(marker);
+        }
+        const ShotProjection projection = ShotHistoryStorage::convertShotRecord(r);
+        QVERIFY2(hasPinnedLine(projection.summaryLines), "storage path");
+        // MCP reads the cause from the grind block, beside chokedPuck and yieldOvershoot.
+        QVERIFY(projection.detectorResults.value("grind").toMap().value("limiterPinned").toBool());
     }
 
     // The whole change, end to end at the analysis layer: a renamed copy of a

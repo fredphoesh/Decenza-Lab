@@ -2284,6 +2284,15 @@ QString Profile::describeFrames() const
     return result;
 }
 
+QVector<double> Profile::flowStepPressureLimitsBar() const
+{
+    QVector<double> out;
+    out.reserve(m_steps.size());
+    for (const ProfileFrame& f : m_steps)
+        out.append(f.isFlowControl() ? f.maxFlowOrPressure : 0.0);
+    return out;
+}
+
 QString Profile::describeFramesFromJson(const QString& json)
 {
     if (json.isEmpty()) return QString();
@@ -2343,25 +2352,6 @@ int Profile::applyDefaultPressureFlowLimit() {
     }
 
     return changed;
-}
-
-QByteArray Profile::toDirectControlFrame(int frameIndex, const ProfileFrame& frame) const {
-    // Generate a single frame for direct control mode
-    // Same format as toFrameBytes but for live updates
-
-    QByteArray frameData(8, 0);
-    frameData[0] = static_cast<char>(frameIndex);  // FrameToWrite
-    frameData[1] = static_cast<char>(frame.computeFlags());  // Flag
-    frameData[2] = BinaryCodec::encodeU8P4(frame.getSetVal());  // SetVal
-    frameData[3] = BinaryCodec::encodeU8P1(frame.temperature);  // Temp
-    frameData[4] = BinaryCodec::encodeF8_1_7(frame.seconds);  // FrameLen
-    frameData[5] = BinaryCodec::encodeU8P4(frame.getTriggerVal());  // TriggerVal
-
-    uint16_t maxVol = BinaryCodec::encodeU10P0(frame.volume);
-    frameData[6] = static_cast<char>((maxVol >> 8) & 0xFF);
-    frameData[7] = static_cast<char>(maxVol & 0xFF);
-
-    return frameData;
 }
 
 QByteArray Profile::toHeaderBytes() const {

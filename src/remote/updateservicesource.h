@@ -11,7 +11,6 @@ class DE1Device;
 class SettingsApp;
 class UpdateChecker;
 class NativeImportServiceSource;
-class QThread;
 
 class NativeUpdateServiceSource final : public UpdateStateSimpleSource
 {
@@ -38,7 +37,6 @@ private:
     QPointer<DE1Device> m_device;
     QPointer<NativeImportServiceSource> m_imports;
     std::function<bool()> m_installAllowed;
-    QPointer<QThread> m_apkWorker;
     QString m_apkRequest;
     std::function<void()> m_checkAllUpdates;
     ServiceRequestIds m_requests;

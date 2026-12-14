@@ -21,12 +21,6 @@ LayoutWidgetItem {
     // once also removes three duplicate lookups.
     readonly property var appWindow: Window.window
 
-    // True when the app is allowed to start machine operations on-screen.
-    // The hardware Group Head Controller (GHC), when present and active, takes
-    // exclusive control of starting shots/steam/etc., so on-screen start calls
-    // are only valid in headless (no/inactive GHC) or simulation mode.
-    readonly property bool canStartOperations: DE1Device.isHeadless || DE1Device.simulationMode
-
     // Access the IdlePage's activePresetFunction via the page
     property var idlePage: {
         var p = root.parent
@@ -47,9 +41,8 @@ LayoutWidgetItem {
     // mirrors RecipesItem/BeansItem): pack the favorites into pages of AT MOST
     // TWO ROWS at the pill row's real available width instead of wrapping
     // unbounded. The selected pill may carry a modified marker ("*"/" (modified)")
-    // that widens it, so its measurement includes that marker. Widths MIRROR
-    // PresetPillRow's pill metrics (font 16 bold, padding 40, spacing 12);
-    // profile pills carry no icon. Keep in sync with PresetPillRow.qml/PillFit.js.
+    // that widens it, so its measurement includes that marker. Widths come
+    // from PillFit.pillWidth, the formula PresetPillRow uses.
     property int profilePageIndex: 0
     readonly property real _pillFitAvail: profilesPillRow ? profilesPillRow.effectiveMaxWidth - 2 * profilesPillRow.ringOutset : Theme.scaled(600)
     // FontMetrics.advanceWidth() (not a mutated TextMetrics.text/.width) so
@@ -66,7 +59,7 @@ LayoutWidgetItem {
                 name = ProfileService.isCurrentProfileReadOnly
                     ? name + " " + TranslationManager.translate("presets.modified", "(modified)")
                     : "*" + name
-            out.push(profilePillMetrics.advanceWidth(name) + Theme.scaled(40))
+            out.push(PillFit.pillWidth(profilePillMetrics.advanceWidth(name), null, Theme.scale))
         }
         return out
     }
@@ -281,7 +274,7 @@ LayoutWidgetItem {
             // Non-favorite profile pill
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
-                visible: HomePresetActions.selectedFavoriteIndex === -1 && root.canStartOperations
+                visible: HomePresetActions.selectedFavoriteIndex === -1 && MachineControlService.appCanStart
                 spacing: Theme.scaled(8)
 
                 Rectangle {

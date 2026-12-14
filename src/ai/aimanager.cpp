@@ -16,6 +16,7 @@
 #include "../models/shotdatamodel.h"
 #include "../profile/profile.h"
 #include "../network/visualizeruploader.h"
+#include "../history/bagjoin.h"
 #include "../history/shothistorystorage.h"
 #include "../core/translationmanager.h"
 
@@ -37,8 +38,6 @@
 #include <QSqlError>
 #include "../core/dbutils.h"
 #include <QPointer>
-#include "../history/equipmentstorage.h"
-#include "../history/equipmentlogging.h"
 #include <QCoreApplication>
 #include <QRegularExpression>
 #include <cmath>
@@ -577,43 +576,27 @@ AIManager::parseBeanCorrectionsFromReply(const QString& reply)
 
     BeanCorrection out;
 
-    // --- roastLevel ---------------------------------------------------------
-    // Require a context word that binds the adjective to roast level so
-    // tasting phrases ("dark chocolate notes", "light citrus", "this is a
-    // dark crema") don't fire the parser. Two regexes; the loosest branch
-    // ("(this|it|that) is a X") is split out and requires a mandatory
-    // "roast" suffix so "this is a dark crema" is rejected while "this is
-    // a dark roast" matches.
-    //
-    // Patterns covered:
-    //   - "the (coffee|bean|roast|roast level) is X (roast)?"
-    //   - "actually it's/this is/the X is X (roast)?"
-    //   - "roast level is X"
-    //   - "(this|it|that) is/was a X roast"  ← roast suffix MANDATORY
+    // A general coffee description can be about taste ("light and sour").
+    // Accept a level there only at a clause boundary or before "roast".
+    static const QString level = QStringLiteral(
+        "(light|medium[\\s\\-]?light|light[\\s\\-]?medium|medium[\\s\\-]?dark|dark[\\s\\-]?medium|medium|dark)");
+    static const QString modifiers = QStringLiteral("(?:a\\s+|really\\s+|very\\s+|pretty\\s+|quite\\s+)");
     static const QRegularExpression rxRoastStrong(
-        QStringLiteral(
-            // Group 1 = the level adjective (incl. medium-light / medium-dark)
-            "(?:"
-              "the\\s+(?:coffee|bean|beans|roast|roastlevel|roast\\s+level)\\s+(?:is|was|are|were)\\s+"
-              "(?:a\\s+|really\\s+|very\\s+|pretty\\s+|quite\\s+){0,2}"
-            "|"
-              "actually[,\\s]+(?:it'?s|this\\s+is|the\\s+coffee\\s+is|the\\s+bean\\s+is|the\\s+roast\\s+is)\\s+"
-              "(?:a\\s+|really\\s+|very\\s+|pretty\\s+|quite\\s+){0,2}"
-            "|"
-              "roast\\s+level\\s+is\\s+"
-            ")"
-            "(light|medium[\\s\\-]?light|light[\\s\\-]?medium|medium[\\s\\-]?dark|dark[\\s\\-]?medium|medium|dark)"
-            "(?:\\s+roast)?\\b"),
+        QStringLiteral("(?:the\\s+(?:beans?|roast(?:\\s*level)?)|roast\\s+level)\\s+(?:is|was|are|were)\\s+")
+            + modifiers + QStringLiteral("{0,2}") + level + QStringLiteral("\\b"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression rxCoffee(
+        QStringLiteral("(?:the\\s+coffee\\s+(?:is|was)|actually[,\\s]+(?:it'?s|this\\s+is))\\s+")
+            + modifiers + QStringLiteral("{0,2}") + level
+            + QStringLiteral("(?:\\s+roast\\b|(?=\\s*(?:[.,;:!?]|$)))"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression rxRoastLooseRequiresRoastSuffix(
-        QStringLiteral(
-            "(?:this|it|it's|its|that)\\s+(?:is|was)\\s+"
-            "(?:a\\s+|really\\s+|very\\s+|pretty\\s+|quite\\s+){1,3}"
-            "(light|medium[\\s\\-]?light|light[\\s\\-]?medium|medium[\\s\\-]?dark|dark[\\s\\-]?medium|medium|dark)"
-            "\\s+roast\\b"),
+        QStringLiteral("(?:this|it|it's|its|that)\\s+(?:is|was)\\s+")
+            + modifiers + QStringLiteral("{1,3}") + level + QStringLiteral("\\s+roast\\b"),
         QRegularExpression::CaseInsensitiveOption);
     {
         QRegularExpressionMatch m = rxRoastStrong.match(reply);
+        if (!m.hasMatch()) m = rxCoffee.match(reply);
         if (!m.hasMatch()) m = rxRoastLooseRequiresRoastSuffix.match(reply);
         if (m.hasMatch()) {
             const QString canon = canonicalRoastLevel(m.captured(1));
@@ -902,22 +885,9 @@ void AIManager::setShotHistoryStorage(ShotHistoryStorage* storage)
     }
 }
 
-
-// File-scope helper: render one `recentAdvice` entry (see
-// DialingBlocks::buildRecentAdviceBlock) as a markdown block. Every other
-// section of the in-app historicalContext is hand-rendered prose, not a
-// JSON blob, so this keeps the format consistent — the underlying data is
-// identical to what the MCP `recentAdvice` JSON array carries for the same
-// inputs (turnsAgo/recommendation/structuredNext/userResponse).
-
-void AIManager::requestRecentShotContext(const QVariant& shotData, qint64 contextShotId)
-{
-    requestRecentShotContextFor(m_conversation, shotData, contextShotId);
-}
-
-void AIManager::requestRecentShotContextFor(AIConversation* conversation,
-                                            const QVariant& shotData,
-                                            qint64 contextShotId)
+void AIManager::requestRecentShotContext(AIConversation* conversation,
+                                         const QVariant& shotData,
+                                         qint64 contextShotId)
 {
     if (!conversation)
         return;
@@ -933,8 +903,6 @@ void AIManager::requestRecentShotContextFor(AIConversation* conversation,
         context.shotId = 0;
         context.serial = ++m_contextSerial;
         emit conversationContextReady(conversation);
-        if (conversation == m_conversation)
-            emit recentShotContextReady();
         return;
     }
 
@@ -994,108 +962,6 @@ void AIManager::requestRecentShotContextFor(AIConversation* conversation,
     thread->start();
 }
 
-void AIManager::requestGrindCalibration(qint64 packageId)
-{
-    if (!m_shotHistory || packageId <= 0) {
-        emit grindCalibrationReady(packageId, {});
-        return;
-    }
-    const QString dbPath = m_shotHistory->databasePath();
-    QPointer<AIManager> self(this);
-    QThread* thread = QThread::create([self, dbPath, packageId]() {
-        QVariantMap calibration;
-        withTempDb(dbPath, "ai_grind_calib", [&](QSqlDatabase& db) {
-            calibration = DialingBlocks::grindCalibrationForPackage(db, packageId);
-        });
-        QMetaObject::invokeMethod(qApp, [self, packageId, calibration]() {
-            if (self) emit self->grindCalibrationReady(packageId, calibration);
-        }, Qt::QueuedConnection);
-    });
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    thread->start();
-}
-
-void AIManager::requestMarkGrindAnchor(qint64 shotId, const QString& side, qint64 expectedPackageId)
-{
-    if (!m_shotHistory || shotId <= 0) {
-        emit grindAnchorMarked(shotId, side, QStringLiteral("notFound"));
-        return;
-    }
-    const QString dbPath = m_shotHistory->databasePath();
-    QPointer<AIManager> self(this);
-    QThread* thread = QThread::create([self, dbPath, shotId, side, expectedPackageId]() {
-        QString error = QStringLiteral("dbUnavailable");
-        qint64 packageId = 0;
-        withTempDb(dbPath, "ai_grind_mark", [&](QSqlDatabase& db) {
-            error = DialingBlocks::markGrindCalibrationAnchor(db, shotId, side, &packageId,
-                                                              expectedPackageId);
-        });
-        QMetaObject::invokeMethod(qApp, [self, shotId, side, error, packageId]() {
-            if (!self) return;
-            emit self->grindAnchorMarked(shotId, side, error);
-            if (error.isEmpty())
-                emit self->grindCalibrationChanged(packageId);
-        }, Qt::QueuedConnection);
-    });
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    thread->start();
-}
-
-void AIManager::requestClearGrindAnchor(qint64 packageId, const QString& side)
-{
-    if (!m_shotHistory || packageId <= 0) {
-        emit grindAnchorCleared(packageId, side, false);
-        return;
-    }
-    const QString dbPath = m_shotHistory->databasePath();
-    QPointer<AIManager> self(this);
-    QThread* thread = QThread::create([self, dbPath, packageId, side]() {
-        bool cleared = false;
-        withTempDb(dbPath, "ai_grind_clear", [&](QSqlDatabase& db) {
-            cleared = EquipmentStorage::setCalibrationAnchorStatic(db, packageId, side, 0);
-        });
-        if (cleared)
-            EQUIP_INFO_STDERR("GrindCalibration", QString("package %1 %2 anchor cleared").arg(packageId).arg(side));
-        QMetaObject::invokeMethod(qApp, [self, packageId, side, cleared]() {
-            if (!self) return;
-            emit self->grindAnchorCleared(packageId, side, cleared);
-            if (cleared) emit self->grindCalibrationChanged(packageId);
-        }, Qt::QueuedConnection);
-    });
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    thread->start();
-}
-
-void AIManager::requestGrindSuggestion(qint64 packageId, const QString& beanBrand,
-                                       const QString& beanType, const QString& roastDate,
-                                       const QString& profileTitle)
-{
-    const QVariantMap query{{QStringLiteral("packageId"), packageId},
-                            {QStringLiteral("beanBrand"), beanBrand},
-                            {QStringLiteral("beanType"), beanType},
-                            {QStringLiteral("roastDate"), roastDate},
-                            {QStringLiteral("profileTitle"), profileTitle}};
-    if (!m_shotHistory) {
-        emit grindSuggestionReady(query);
-        return;
-    }
-    const QString dbPath = m_shotHistory->databasePath();
-    QPointer<AIManager> self(this);
-    QThread* thread = QThread::create([self, dbPath, packageId, beanBrand, beanType, roastDate, profileTitle, query]() {
-        QVariantMap suggestion;
-        withTempDb(dbPath, "ai_grind_suggest", [&](QSqlDatabase& db) {
-            suggestion = DialingBlocks::grindSuggestionFor(db, packageId, beanBrand, beanType,
-                                                           roastDate, profileTitle);
-        });
-        suggestion.insert(query);
-        QMetaObject::invokeMethod(qApp, [self, suggestion]() {
-            if (self) emit self->grindSuggestionReady(suggestion);
-        }, Qt::QueuedConnection);
-    });
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    thread->start();
-}
-
 void AIManager::emitRecentShotContext(AIConversation* conversation,
                                       const DialingBlocks::AdvisorContextBlocks& blocks,
                                       qint64 contextShotId, int serial)
@@ -1105,8 +971,6 @@ void AIManager::emitRecentShotContext(AIConversation* conversation,
         return;
     if (serial != it->serial) {
         emit conversationContextReady(conversation);
-        if (conversation == m_conversation)
-            emit recentShotContextReady();
         return;
     }
     it->blocks = blocks;
@@ -1120,15 +984,6 @@ void AIManager::emitRecentShotContext(AIConversation* conversation,
     // enrichUserPromptObject included it. The payload QML sends is assembled
     // once, by buildConversationUserPromptFor, from this conversation's cache.
     emit conversationContextReady(conversation);
-    if (conversation == m_conversation)
-        emit recentShotContextReady();
-}
-
-QString AIManager::buildConversationUserPrompt(const QVariant& shotData,
-                                               const QString& question,
-                                               const QString& shotLabel)
-{
-    return buildConversationUserPromptFor(m_conversation, shotData, question, shotLabel);
 }
 
 QString AIManager::buildConversationUserPromptFor(AIConversation* conversation,
@@ -1707,7 +1562,6 @@ void AIManager::onAnalysisComplete(const QString& response)
         }
     }
     m_analyzing = false;
-    m_lastRecommendation = response;
     m_lastError.clear();
 
     // File receipt records provider delivery; the main-log verdict above records interpretation.
@@ -1745,7 +1599,6 @@ void AIManager::onAnalysisComplete(const QString& response)
         const QPointer<AIConversation> owner = std::exchange(m_conversationRequestOwner, {});
         if (owner)
             owner->onAnalysisComplete(response);
-        emit conversationResponseReceived(response);
     } else {
         emit recommendationReceived(response);
     }
@@ -1784,7 +1637,6 @@ void AIManager::onAnalysisFailed(const QString& error)
         const QPointer<AIConversation> owner = std::exchange(m_conversationRequestOwner, {});
         if (owner)
             owner->onAnalysisFailed(error);
-        emit conversationErrorOccurred(error);
     } else {
         emit errorOccurred(error);
     }
@@ -1847,12 +1699,10 @@ void AIManager::onSettingsChanged()
 
 QString AIManager::ConversationEntry::label() const
 {
-    QStringList bean;
-    if (!beanBrand.isEmpty()) bean << beanBrand;
-    if (!beanType.isEmpty()) bean << beanType;
+    const QString bean = BagJoin::beanLabel(beanBrand, beanType);
 
     QStringList parts;
-    if (!bean.isEmpty()) parts << bean.join(QStringLiteral(" "));
+    if (!bean.isEmpty()) parts << bean;
     if (!profileName.isEmpty()) parts << profileName;
     if (!equipmentLabel.isEmpty()) parts << equipmentLabel;
     return parts.join(QStringLiteral(" / "));
@@ -2066,11 +1916,6 @@ void AIManager::loadMostRecentConversation()
     m_conversation->loadFromStorage();
     DIAG_DEBUG(AI, "AIManager") << "Loaded most recent conversation:" << entry.key
              << "(" << entry.label() << ")";
-}
-
-void AIManager::clearCurrentConversation()
-{
-    clearConversationFor(m_conversation);
 }
 
 void AIManager::clearConversationFor(AIConversation* conversation)

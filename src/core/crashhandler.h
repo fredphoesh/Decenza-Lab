@@ -61,9 +61,6 @@ public:
     enum class PreviousCrash { None, Pending, DiscardedOnExit, DiscardFailed };
     static PreviousCrash previousCrash();
 
-    /// Read and clear the crash log (call after showing to user)
-    static QString readAndClearCrashLog();
-
     /// Read the crash log without clearing it
     static QString readCrashLog();
 
@@ -134,6 +131,11 @@ public:
     /// the unslid cache address. Returns snprintf's result.
     static int describeCodeAddress(void* pc, char* out, size_t size);
 #endif
+
+    /// The calling thread's stack, formatted as the crash report's backtrace section,
+    /// for a diagnostic logged by a running app. On Windows, which has no in-memory
+    /// FILE stream, a one-line note saying so.
+    static QString currentBacktrace();
 
 private:
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)

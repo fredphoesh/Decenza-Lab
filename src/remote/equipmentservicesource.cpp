@@ -27,7 +27,7 @@ bool positiveSafeId(const QVariant& value, qint64* result)
 
 bool validGrindQuery(const QString& kind, const QVariantMap& query, qint64* packageId)
 {
-    const bool suggestion = kind == QLatin1String("suggestion") || kind == QLatin1String("genius");
+    const bool suggestion = kind == QLatin1String("suggestion");
     if ((!suggestion && kind != QLatin1String("calibration"))
         || query.size() != (suggestion ? 5 : 1)
         || !positiveSafeId(query.value(QStringLiteral("packageId")), packageId))
@@ -279,20 +279,21 @@ void NativeEquipmentServiceSource::execute(QString requestId, QString operation,
                || operation == QLatin1String("clearGrindAnchor")) {
         const QString side = fields.value(QStringLiteral("side")).toString();
         const bool clear = operation == QLatin1String("clearGrindAnchor");
+        const QVariant replaceField = fields.value(QStringLiteral("replacePair"));
+        const bool replacePair = !clear && replaceField.metaType().id() == QMetaType::Bool
+                                 && replaceField.toBool();
         qint64 expectedPackageId = 0;
         const bool validId = clear
             || positiveSafeId(fields.value(QStringLiteral("expectedPackageId")), &expectedPackageId);
         if (packageId <= 0 || !noExpected || makeActive
             || fields.value(QStringLiteral("side")).metaType().id() != QMetaType::QString
-            || (side != QLatin1String("fine") && side != QLatin1String("coarse")
-                && (clear || (side != QLatin1String("reference") && side != QLatin1String("fineFresh")
-                              && side != QLatin1String("coarseFresh"))))
-            || fields.size() != (clear ? 1 : 2)
+            || (side != QLatin1String("fine") && side != QLatin1String("coarse"))
+            || fields.size() != (clear ? 1 : replacePair ? 3 : 2)
             || !validId) {
             reject(packageId, QStringLiteral("invalidRequest"));
             return;
         }
-        writeGrindAnchor(requestId, packageId, side, expectedPackageId, clear);
+        writeGrindAnchor(requestId, packageId, side, expectedPackageId, clear, replacePair);
         return;
     } else if (operation == QLatin1String("remove")
                || operation == QLatin1String("restore")
@@ -390,7 +391,6 @@ void NativeEquipmentServiceSource::requestGrindContext(
     }
     qint64 packageId = 0;
     const bool suggestion = kind == QLatin1String("suggestion");
-    const bool genius = kind == QLatin1String("genius");
     if (!validGrindQuery(kind, query, &packageId)) {
         m_requests.finish(requestId);
         emit grindContextResult(requestId, {}, QStringLiteral("invalidRequest"));
@@ -405,24 +405,21 @@ void NativeEquipmentServiceSource::requestGrindContext(
         emit grindContextResult(requestId, {}, QStringLiteral("dbUnavailable"));
         return;
     }
+    const QString title = query.value(QStringLiteral("profileTitle")).toString();
+    const QString profileKbId = !suggestion ? QString()
+        : m_profileKbId ? m_profileKbId(title) : QString();
     const QPointer<NativeEquipmentServiceSource> self(this);
-    QThread* thread = QThread::create([self, requestId, dbPath, query, packageId, suggestion, genius] {
+    QThread* thread = QThread::create([self, requestId, dbPath, query, packageId, suggestion,
+                                       profileKbId] {
         QVariantMap result;
         bool opened = false;
         withTempDb(dbPath, "equipment_grind_read", [&](QSqlDatabase& db) {
             opened = true;
-            result = genius
-                ? DialingBlocks::geniusSuggestionFor(db, packageId,
-                    query.value(QStringLiteral("beanBrand")).toString(),
-                    query.value(QStringLiteral("beanType")).toString(),
-                    query.value(QStringLiteral("roastDate")).toString(),
-                    query.value(QStringLiteral("profileTitle")).toString())
-                : suggestion
+            result = suggestion
                 ? DialingBlocks::grindSuggestionFor(db, packageId,
                     query.value(QStringLiteral("beanBrand")).toString(),
                     query.value(QStringLiteral("beanType")).toString(),
-                    query.value(QStringLiteral("roastDate")).toString(),
-                    query.value(QStringLiteral("profileTitle")).toString())
+                    query.value(QStringLiteral("roastDate")).toString(), profileKbId)
                 : DialingBlocks::grindCalibrationForPackage(db, packageId);
         });
         QMetaObject::invokeMethod(qApp, [self, requestId, result, opened] {
@@ -436,7 +433,8 @@ void NativeEquipmentServiceSource::requestGrindContext(
 }
 
 void NativeEquipmentServiceSource::writeGrindAnchor(
-    const QString& requestId, qint64 id, const QString& side, qint64 expectedPackageId, bool clear)
+    const QString& requestId, qint64 id, const QString& side, qint64 expectedPackageId, bool clear,
+    bool replacePair)
 {
     const QString dbPath = m_history ? m_history->databasePath()
         : m_storage ? m_storage->databasePath() : QString();
@@ -445,20 +443,16 @@ void NativeEquipmentServiceSource::writeGrindAnchor(
         return;
     }
     const QPointer<NativeEquipmentServiceSource> self(this);
-    QThread* thread = QThread::create([self, requestId, dbPath, id, side, expectedPackageId, clear] {
+    QThread* thread = QThread::create([self, requestId, dbPath, id, side, expectedPackageId, clear,
+                                       replacePair] {
         QString reason = QStringLiteral("dbUnavailable");
         qint64 packageId = clear ? id : expectedPackageId;
         withTempDb(dbPath, "equipment_grind_write", [&](QSqlDatabase& db) {
             reason = clear
                 ? EquipmentStorage::setCalibrationAnchorStatic(db, id, side, 0)
                     ? QString() : QStringLiteral("writeFailed")
-                : side == QLatin1String("reference")
-                    ? DialingBlocks::markBeanReferenceShot(db, id, &packageId, expectedPackageId)
-                    : side.endsWith(QLatin1String("Fresh"))
-                    ? DialingBlocks::markGrindCalibrationAnchor(db, id, side.chopped(5), &packageId,
-                                                               expectedPackageId, true)
-                    : DialingBlocks::markGrindCalibrationAnchor(db, id, side, &packageId,
-                                                               expectedPackageId);
+                : DialingBlocks::markGrindCalibrationAnchor(db, id, side, &packageId,
+                                                           expectedPackageId, replacePair);
         });
         QMetaObject::invokeMethod(qApp, [self, requestId, packageId, reason] {
             if (!self) return;

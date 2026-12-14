@@ -32,8 +32,6 @@ Item {
     property int shotCount: 0
 
     // Map bounds (Web Mercator projection stretched to 2:1)
-    readonly property real mapMinLat: -85
-    readonly property real mapMaxLat: 85
     readonly property real mapMinLon: -180
     readonly property real mapMaxLon: 180
 
@@ -61,10 +59,6 @@ Item {
         to: 360
         duration: 120000  // 2 minutes per rotation
         loops: Animation.Infinite
-    }
-
-    function fetchShots() {
-        ScreensaverService.refreshShotMap()
     }
 
     function applyShotMapData(data) {

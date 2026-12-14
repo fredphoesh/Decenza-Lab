@@ -200,6 +200,9 @@ public:
     // See onDe1LinkFault()/onScaleConnectionTimeout() for the discriminator and
     // maybeRecoverWedgedStack() for the Android-only adapter power-cycle.
     void noteDe1Connected(bool connected);
+    // Android: DecenzaActivity caught a dead-binder exception on Qt's BLE
+    // thread. Force-disconnects, then reconnects now or once Bluetooth is on.
+    void onBleBinderDied();
     bool linuxBleCapabilityMissing() const { return BleCapability::linuxMissing(); }
     QString linuxBleSetcapCommand() const { return BleCapability::linuxSetcapCommand(); }
 
@@ -427,7 +430,6 @@ public:
     // latch/clear then write through to this store.
     void setSettings(SettingsHardware* settings);
 
-    Q_INVOKABLE QBluetoothDeviceInfo getScaleDeviceInfo(const QString& address) const;
     Q_INVOKABLE QString getScaleType(const QString& address) const;
     Q_INVOKABLE void connectToScale(const QString& address);  // Manual scale selection
     // Connect to a WiFi scale by a manually-entered IP or mDNS name (the "Add
@@ -535,6 +537,9 @@ public:
     Q_INVOKABLE void setSavedRefractometerAddress(const QString& address, const QString& name);
     Q_INVOKABLE void clearSavedRefractometer();
     void setRefractometerDevice(RefractometerDevice* device);
+    // A refractometer that answered wrongly at connect. Shown once per review session:
+    // the hunt retries every scan, and the cause does not change between retries.
+    void reportRefractometerConnectFailure(const QString& error);
     Q_INVOKABLE void tryDirectConnectToRefractometer();
     // Hunt mode: while active (post-shot review page open), scans restart
     // back-to-back from onScanFinished until the saved refractometer connects,
@@ -551,7 +556,6 @@ public:
 
     // DE1 address management
     void setSavedDE1Address(const QString& address, const QString& name);
-    Q_INVOKABLE void clearSavedDE1();
 
     Q_INVOKABLE void openLocationSettings();
     Q_INVOKABLE void openBluetoothSettings();
@@ -562,12 +566,6 @@ public:
     // 20 s timeout, a deferred connect, the WiFi->BLE fallback and the reconnect
     // browse — each can emit scaleDiscovered or leave a request open.
     void cancelScaleReconnectAttempt();
-
-    // Share the system log (debug.log) — the only log share there is now.
-    // clearScaleLog(), shareScaleLog(), getScaleLogPath() and appendScaleLog() are
-    // gone with the private scale-log channel; see the note where they used to be
-    // defined in blemanager.cpp. Clearing is now view-local (SubsystemLogView).
-    Q_INVOKABLE void shareSystemLog();
 
     // Public, unlike their scale siblings below, because BLEManager is not the
     // only narrator of this subsystem: main.cpp owns the Refractometer instance
@@ -770,6 +768,9 @@ signals:
     // owns UsbScaleManager, so BLEManager asks rather than calling directly.
     void usbProbeRequested();
     void errorOccurred(const QString& error);
+    // A refractometer failure ("No liquid detected", an RS that failed its identity
+    // check), titled apart from connection errors.
+    void refractometerErrorOccurred(const QString& error);
     // A Location or Bluetooth permission the scan needs is missing. Separate from
     // errorOccurred so QML can pick the dialog's "open settings" buttons without
     // reading the (translated) message.
@@ -833,9 +834,13 @@ signals:
     // Emitted when an automatic BLE-adapter power-cycle begins / completes
     // (#1309). main.cpp uses bleStackRecovered() to reset the DE1 reconnect
     // budget and kick a fresh reconnect once the adapter is back, mirroring the
-    // AutoWake re-arm path. bleStackRecoveryStarted() is informational (UI/log).
+    // AutoWake re-arm path; it is also emitted once the stack is usable after a
+    // binder death. bleStackRecoveryStarted() is informational (UI/log).
     void bleStackRecoveryStarted();
     void bleStackRecovered();
+    // Qt's BLE handler thread died with the Bluetooth binder (Android). Its
+    // controllers never report the loss, so main.cpp force-disconnects the DE1.
+    void bleBinderDied();
 
 
 private slots:
@@ -1019,6 +1024,8 @@ private:
     // silently) and flag it so the next attempt powers it on rather than
     // mistaking it for a user-disabled adapter — and we do NOT claim recovery.
     void finishAdapterRecovery(bool adapterOn);
+    // After a binder death: emits bleStackRecovered() and re-arms the scale scan.
+    void rearmAfterBinderDeath();
     // Turn the Bluetooth adapter on/off for the wedge power-cycle. Android-only:
     // QBluetoothLocalDevice has NO powerOff() (it exists on neither Android nor
     // macOS in this Qt build; powerOn() also routes through a consent dialog), so
@@ -1149,6 +1156,7 @@ private:
     bool m_userInitiatedScaleScan = false;  // True only for user-initiated scan (show all scales)
     bool m_refractometerHunt = false;  // Review page open: keep scans back-to-back until R2 connects
     QElapsedTimer m_refractometerHuntTimer;
+    bool m_refractometerConnectFailureReported = false;  // cleared on hunt ON and on connect
     qsizetype m_refractometerHuntScanRequests = 0;
     bool m_scaleConnectionFailed = false;
 
@@ -1222,7 +1230,7 @@ private:
     QDateTime m_lastDe1FaultTime;           // Last DE1 controller fault (onDe1LinkFault)
     QDateTime m_wedgeSince;                 // When the wedge condition first held (invalid = not currently wedged)
     bool m_adapterRecoveryInFlight = false; // A powerOff→powerOn cycle is underway
-    bool m_recoverySawPoweredOff = false;   // powerOff took effect; now awaiting power-on
+    bool m_rearmWhenBluetoothOn = false;    // A binder death happened with Bluetooth off
     bool m_recoveryLeftAdapterOff = false;  // A cycle ended with the adapter still off (our doing, not the user's)
     QDateTime m_lastAdapterRecovery;        // For the inter-cycle backoff
     int m_adapterRecoveryCount = 0;         // Diagnostic: cycles this session

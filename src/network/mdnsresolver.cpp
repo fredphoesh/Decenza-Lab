@@ -1353,8 +1353,6 @@ void setBrowseBackend(BrowseBackend backend)
     g_backend.store(backend, std::memory_order_relaxed);
 }
 
-BrowseBackend browseBackend() { return g_backend.load(std::memory_order_relaxed); }
-
 QString activeBrowseBackendName()
 {
     return resolveBackend(g_backend.load(std::memory_order_relaxed)) == BrowseBackend::Bonjour
@@ -1429,11 +1427,6 @@ QString queryPortName()
 void setHostnameResolver(HostnameResolver resolver)
 {
     g_hostnameResolver.store(resolver, std::memory_order_relaxed);
-}
-
-HostnameResolver hostnameResolver()
-{
-    return g_hostnameResolver.load(std::memory_order_relaxed);
 }
 
 QString activeHostnameResolverName()

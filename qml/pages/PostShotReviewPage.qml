@@ -6,6 +6,7 @@ import QtQuick.Templates as T
 import QtQuick.Layouts
 import QtQuick.Effects
 import Decenza
+import "../components/BagName.js" as BagName
 import "../components/DateUtils.js" as DateUtils
 import "../components/layout/ShotPlanConfig.js" as ShotPlanConfig
 
@@ -138,6 +139,12 @@ T.Page {
     property string _baristaRequestId: ""
     property string _shotLoadRequestId: ""
     property string _deleteRequestId: ""
+    // A bean named by its values (a Bean Base link, a bean confirmed in Change
+    // Beans) is placed in a bag by the host; this reads back which.
+    property string _bagRefreshRequestId: ""
+    function _refreshShotBag() {
+        if (editShotId > 0) _bagRefreshRequestId = HistoryService.requestShot(editShotId)
+    }
     // Correlated metadata acknowledgements keep an optimistically advanced
     // local baseline from making an outstanding save look clean to beforeunload.
     property var _pendingMetadataWrites: ({})
@@ -196,6 +203,8 @@ T.Page {
         _reviewActive = false
         ShotReviewActions.setRefractometerHunt(false, _reviewSessionId)
         HomePresetActions.withdrawMilkSample("review")
+        // Saves the latest refractometer reading even if it was still settling; accepted, since a
+        // late reading is within measurement error. An early one reads high.
         autosave()
     }
 
@@ -219,7 +228,7 @@ T.Page {
         if (_carryLeaveIntent === -1 || _carryPreviewRequest !== "" || _carryApplyRequest !== ""
             || _carryProposal.proposalId || carryForwardDialog.opened
             || Object.keys(_pendingMetadataWrites).length > 0) return
-        if (_bagSelectionPending) return
+        if (_bagSelectionPending || _bagRefreshRequestId !== "") return
         if (_saveFailed) {
             _carryLeaveIntent = -1
             reviewActionError.show(TranslationManager.translate("postshotreview.saveBeforeLeaving", "Could not save your shot changes. Please try again."))
@@ -331,8 +340,8 @@ T.Page {
             if (row.field === "beanBaseId" || row.field === "beanBaseJson") continue
             let before = carryForwardValue(row.field, row.before), after = carryForwardValue(row.field, row.after)
             if (row.field === "bagId") {
-                before = [_carryProposal.previousBagRoaster, _carryProposal.previousBagName].filter(Boolean).join(" ")
-                after = [_carryProposal.bagRoaster, _carryProposal.bagName].filter(Boolean).join(" ")
+                before = BagName.fullName({ roasterName: _carryProposal.previousBagRoaster, coffeeName: _carryProposal.previousBagName })
+                after = BagName.fullName({ roasterName: _carryProposal.bagRoaster, coffeeName: _carryProposal.bagName })
             } else if (row.field === "equipmentId") {
                 before = String(RecipeContext.preferences.dyeEquipmentName || before)
                 after = editEquipmentName || after
@@ -349,7 +358,7 @@ T.Page {
                 : effect.record === "equipment"
                 ? TranslationManager.translate("postshotreview.carry.savedEquipment", "Saved equipment") + " “" + (_carryProposal.equipmentName || "") + "”"
                 : TranslationManager.translate("postshotreview.carry.bag", "Saved bag") + " “" + (_carryProposal.bagName || "") + "”"
-            if (effect.field === "bagId")
+            if (effect.field === "bagId" || effect.field === "beanValues")
                 lines.push(record + ": " + TranslationManager.translate("postshotreview.carry.recipeBag", "use the corrected beans"))
             else lines.push(record + ": " + (labels[effect.field] || effect.field)
                             + " " + carryForwardValue(effect.field, effect.before) + " → " + carryForwardValue(effect.field, effect.after))
@@ -484,6 +493,7 @@ T.Page {
         _pendingAnchorSide = ""
         _pendingAnchorShotId = -1
         _pendingAnchorPackageId = -1
+        _pendingAnchorReplace = false
         // Retain the current shot, draft and lease until the replacement loads.
         _stepping = true
         _pendingStepShotId = shotId
@@ -506,6 +516,7 @@ T.Page {
         _visualizerId = ""
         // _applyLoadedShot keeps a non-zero TDS as a live reading for the shot it loads.
         editDrinkTds = 0
+        editDrinkTdsTempC = 0
         editDrinkEy = 0
         shotOutcome = ({})
         editShotId = shotId
@@ -668,6 +679,16 @@ T.Page {
             if (reviewId !== postShotReviewPage._reviewSessionId) return
             postShotReviewPage.avgDone = completed
             postShotReviewPage.avgTotal = total
+        }
+        // Native shows these in main.qml's dialog; the web client has only this page.
+        // The owner is the review that holds the refractometer, measuring or not.
+        function onRefractometerError(reviewId, message) {
+            if (Qt.platform.os !== "wasm") return
+            if (reviewId !== "" && reviewId !== postShotReviewPage._reviewSessionId) return
+            reviewActionError.show(message)
+            if (AccessibilityManager.enabled)
+                AccessibilityManager.announce(TranslationManager.translate("common.accessibility.errorPrefix", "Error:")
+                                              + " " + message, true)
         }
         // The end of a run is the commit point. measurementComplete fires exactly once
         // per run — the driver separates delivering a value from declaring the run
@@ -860,6 +881,7 @@ T.Page {
             // only take the DB value when no measurement has been received yet.
             if (postShotReviewPage.editDrinkTds === 0) {
                 postShotReviewPage.editDrinkTds = postShotReviewPage.editShotData.drinkTdsPct ?? 0
+                postShotReviewPage.editDrinkTdsTempC = postShotReviewPage.editShotData.drinkTdsTempC ?? 0
                 postShotReviewPage.editDrinkEy = postShotReviewPage.editShotData.drinkEyPct ?? 0
             }
             postShotReviewPage.editEnjoyment = postShotReviewPage.editShotData.enjoyment0to100 ?? 0
@@ -981,11 +1003,17 @@ T.Page {
                         // succeeded without including the failed fields.
                         const retryMetadata = pendingMetadata !== undefined
                             ? pendingMetadata.metadata : ({})
-                        const fullRetry = postShotReviewPage._fieldSpecs.every(function(spec) {
-                            return Object.prototype.hasOwnProperty.call(retryMetadata, spec.meta)
-                        })
-                        if (fullRetry) postShotReviewPage._saveFailed = false
+                        if (pendingMetadata !== undefined && pendingMetadata.fullRetry)
+                            postShotReviewPage._saveFailed = false
+                        if (postShotReviewPage._fieldSpecs.some(
+                                function(spec) { return spec.bean && retryMetadata[spec.meta] !== undefined }))
+                            postShotReviewPage._refreshShotBag()
                         postShotReviewPage.refreshShotOutcome(metadataShotId)
+                        if (Object.keys(postShotReviewPage._pendingMetadataWrites).length === 0
+                            && !postShotReviewPage._saveFailed)
+                            postShotReviewPage._sendPendingGrindAnchor()
+                    } else if (result.refused && pendingMetadata !== undefined) {
+                        postShotReviewPage._beanRefused(pendingMetadata)
                         if (Object.keys(postShotReviewPage._pendingMetadataWrites).length === 0
                             && !postShotReviewPage._saveFailed)
                             postShotReviewPage._sendPendingGrindAnchor()
@@ -993,6 +1021,7 @@ T.Page {
                         postShotReviewPage._pendingAnchorSide = ""
                         postShotReviewPage._pendingAnchorShotId = -1
                         postShotReviewPage._pendingAnchorPackageId = -1
+                        postShotReviewPage._pendingAnchorReplace = false
                         WebDebugLogger.warn("Shot", "PostShotReviewPage", ["Failed to save metadata for shot", metadataShotId, reason].map(String).join(" "))
                         postShotReviewPage._saveFailed = true
                         if (AccessibilityManager.enabled)
@@ -1003,6 +1032,22 @@ T.Page {
                 if (pendingMetadata !== undefined) return
             }
             if (operation === "shot") {
+                if (requestId === postShotReviewPage._beanRestoreRequestId) {
+                    postShotReviewPage._beanRestoreRequestId = ""
+                    if (success && result.shot && Number(result.shot.id) === postShotReviewPage.editShotId)
+                        postShotReviewPage._restoreRefusedBean(result.shot)
+                    return
+                }
+                if (requestId === postShotReviewPage._bagRefreshRequestId) {
+                    postShotReviewPage._bagRefreshRequestId = ""
+                    const shot = result.shot
+                    if (success && shot && Number(shot.id) === postShotReviewPage.editShotId) {
+                        const nb = postShotReviewPage.clonePersistedShot(postShotReviewPage.editShotData)
+                        nb.bagId = shot.bagId
+                        postShotReviewPage.editShotData = nb
+                    }
+                    return
+                }
                 postShotReviewPage._completeShotLoad(requestId, success, result, reason)
                 return
             }
@@ -1078,6 +1123,8 @@ T.Page {
     property double editDoseWeight: 0
     property double editDrinkWeight: 0
     property double editDrinkTds: 0
+    // The refractometer's sample temperature for editDrinkTds; 0 when typed by hand.
+    property double editDrinkTdsTempC: 0
     property double editDrinkEy: 0
     property int editEnjoyment: 0  // 0 = unrated
     // Structured taste axes (add-ai-taste-intake): "" = unset.
@@ -1108,7 +1155,7 @@ T.Page {
     // button — both of which arrive via onTdsChanged — are gated identically.
     readonly property real kMaximumPlausibleTds: 35.0
 
-    // Gate by visibility so device-initiated R2 readings between shots don't
+    // Gate by visibility so device-initiated readings between shots don't
     // land on whichever shot happens to be loaded.
     //
     // Measurement readings are forwarded through the host-owned ReviewActions
@@ -1121,20 +1168,22 @@ T.Page {
             if (reviewId !== postShotReviewPage._reviewSessionId) return
             if (!postShotReviewPage.isEditMode) return
             if (tds < postShotReviewPage.kMinimumPlausibleTds) {
-                WebDebugLogger.debug("Refractometer", "PostShotReviewPage", ["R2 tds", tds.toFixed(2),
+                WebDebugLogger.debug("Refractometer", "PostShotReviewPage", ["TDS", tds.toFixed(2),
                     "dropped: below threshold", postShotReviewPage.kMinimumPlausibleTds,
                     "shotId=", postShotReviewPage.editShotId,
                     "wasMeasuring=", ShotReviewActions.refractometerMeasuring].map(String).join(" "))
                 return
             }
             if (tds > postShotReviewPage.kMaximumPlausibleTds) {
-                WebDebugLogger.debug("Refractometer", "PostShotReviewPage", ["R2 tds", tds.toFixed(2),
+                WebDebugLogger.debug("Refractometer", "PostShotReviewPage", ["TDS", tds.toFixed(2),
                     "dropped: above threshold", postShotReviewPage.kMaximumPlausibleTds,
                     "shotId=", postShotReviewPage.editShotId,
                     "wasMeasuring=", ShotReviewActions.refractometerMeasuring].map(String).join(" "))
                 return
             }
             postShotReviewPage.editDrinkTds = tds
+            // The service refreshes the temperature property just before it emits the reading.
+            postShotReviewPage.editDrinkTdsTempC = ShotReviewActions.refractometerTemperature
             postShotReviewPage.calculateEy()
             // An R2 measurement is a committed value just like a user-entered one, and
             // without persisting it the value relied on a later manual Save and was
@@ -1182,6 +1231,7 @@ T.Page {
         editDoseWeight !== ((editShotData.doseWeightG > 0) ? editShotData.doseWeightG : Number(RecipeContext.preferences.dyeBeanWeight || 0)) ||
         editDrinkWeight !== (editShotData.finalWeightG ?? 0) ||
         editDrinkTds !== (editShotData.drinkTdsPct ?? 0) ||
+        editDrinkTdsTempC !== (editShotData.drinkTdsTempC ?? 0) ||
         editDrinkEy !== (editShotData.drinkEyPct ?? 0) ||
         editEnjoyment !== (editShotData.enjoyment0to100 ?? 0) ||
         editTasteBalance !== (editShotData.tasteBalance || "") ||
@@ -1235,6 +1285,7 @@ T.Page {
             basketBrand: editBasketBrand, basketModel: editBasketModel, puckPrep: editPuckPrep,
             barista: editBarista, doseWeight: editDoseWeight,
             drinkWeight: editDrinkWeight, drinkTds: editDrinkTds,
+            drinkTdsTempC: editDrinkTdsTempC,
             drinkEy: editDrinkEy, enjoyment: editEnjoyment,
             tasteBalance: editTasteBalance, tasteBody: editTasteBody,
             notes: editNotes, beverageType: editBeverageType,
@@ -1262,6 +1313,7 @@ T.Page {
         editRpm = s.rpm !== undefined ? s.rpm : 0
         editBarista = s.barista; editDoseWeight = s.doseWeight
         editDrinkWeight = s.drinkWeight; editDrinkTds = s.drinkTds
+        editDrinkTdsTempC = s.drinkTdsTempC !== undefined ? s.drinkTdsTempC : 0
         editDrinkEy = s.drinkEy; editEnjoyment = s.enjoyment
         editTasteBalance = s.tasteBalance !== undefined ? s.tasteBalance : ""
         editTasteBody = s.tasteBody !== undefined ? s.tasteBody : ""
@@ -1380,12 +1432,13 @@ T.Page {
 
     // The fields this page saves: the metadata key, the captureEditState()
     // key, and the shot-record property it mirrors. `pulled` marks the ones a
-    // Visualizer pull can change underneath an open page.
+    // Visualizer pull can change underneath an open page; `bean` the ones that
+    // re-point the shot's bag.
     readonly property var _fieldSpecs: [
-        { meta: "beanBrand",      state: "beanBrand",      shot: "beanBrand",       def: "" },
-        { meta: "beanType",       state: "beanType",       shot: "beanType",        def: "" },
-        { meta: "roastDate",      state: "roastDate",      shot: "roastDate",       def: "",  date: true },
-        { meta: "roastLevel",     state: "roastLevel",     shot: "roastLevel",      def: "" },
+        { meta: "beanBrand",      state: "beanBrand",      shot: "beanBrand",       def: "",  bean: true },
+        { meta: "beanType",       state: "beanType",       shot: "beanType",        def: "",  bean: true },
+        { meta: "roastDate",      state: "roastDate",      shot: "roastDate",       def: "",  date: true, bean: true },
+        { meta: "roastLevel",     state: "roastLevel",     shot: "roastLevel",      def: "",  bean: true },
         { meta: "grinderSetting", state: "grinderSetting", shot: "grinderSetting",  def: "",  pulled: true },
         { meta: "rpm",            state: "rpm",            shot: "rpm",             def: 0,   pulled: true },
         { meta: "equipmentId",    state: "equipmentId",    shot: "equipmentId",     def: -1,  orDef: true },
@@ -1393,10 +1446,11 @@ T.Page {
         { meta: "doseWeight",     state: "doseWeight",     shot: "doseWeightG",     def: 0,   pulled: true },
         { meta: "finalWeight",    state: "drinkWeight",    shot: "finalWeightG",    def: 0,   pulled: true },
         { meta: "drinkTds",       state: "drinkTds",       shot: "drinkTdsPct",     def: 0,   pulled: true },
+        { meta: "drinkTdsTempC",  state: "drinkTdsTempC",  shot: "drinkTdsTempC",   def: 0,   pulled: true },
         { meta: "drinkEy",        state: "drinkEy",        shot: "drinkEyPct",      def: 0,   pulled: true },
         { meta: "espressoNotes",  state: "notes",          shot: "espressoNotes",   def: "",  pulled: true },
         { meta: "beverageType",   state: "beverageType",   shot: "beverageType",    def: "espresso" },
-        { meta: "beanBaseJson",   state: "beanBaseJson",   shot: "beanBaseJson",    def: "" },
+        { meta: "beanBaseJson",   state: "beanBaseJson",   shot: "beanBaseJson",    def: "",  bean: true },
         { meta: "enjoyment",      state: "enjoyment",      shot: "enjoyment0to100", def: 0,   pulled: true },
         { meta: "tasteBalance",   state: "tasteBalance",   shot: "tasteBalance",    def: "",  pulled: true },
         { meta: "tasteBody",      state: "tasteBody",      shot: "tasteBody",       def: "",  pulled: true }
@@ -1451,44 +1505,58 @@ T.Page {
     property string _pendingAnchorSide: ""
     property int _pendingAnchorShotId: -1
     property int _pendingAnchorPackageId: -1
-    function markGrindAnchor(side) {
+    property bool _pendingAnchorReplace: false
+    // A recreate question was answered by the service for the saved shot. Editing any
+    // input the pair is judged on (unsaved, so the section cannot see it) withdraws it.
+    onEditEquipmentIdChanged: grindCalibrationSection.dropRecreate()
+    onEditBeanBrandChanged: grindCalibrationSection.dropRecreate()
+    onEditBeanTypeChanged: grindCalibrationSection.dropRecreate()
+    onEditRoastDateChanged: grindCalibrationSection.dropRecreate()
+    onEditRpmChanged: grindCalibrationSection.dropRecreate()
+    function markGrindAnchor(side, replacePair) {
         if (hasUnsavedChanges)
             saveEditedShot()
         if (Object.keys(_pendingMetadataWrites).length > 0) {
             _pendingAnchorSide = side
             _pendingAnchorShotId = editShotId
             _pendingAnchorPackageId = editEquipmentId
+            _pendingAnchorReplace = replacePair
             return
         }
         if (!_saveFailed)
-            EquipmentService.requestSetGrindAnchor(editShotId, side, editEquipmentId)
+            EquipmentService.requestSetGrindAnchor(editShotId, side, editEquipmentId, replacePair)
     }
     function _sendPendingGrindAnchor() {
         if (_pendingAnchorSide === "") return
         var side = _pendingAnchorSide
         var shotId = _pendingAnchorShotId
         var packageId = _pendingAnchorPackageId
+        var replacePair = _pendingAnchorReplace
         _pendingAnchorSide = ""
         _pendingAnchorShotId = -1
         _pendingAnchorPackageId = -1
+        _pendingAnchorReplace = false
         if (!_saveFailed && shotId === editShotId)
-            EquipmentService.requestSetGrindAnchor(shotId, side, packageId)
+            EquipmentService.requestSetGrindAnchor(shotId, side, packageId, replacePair)
     }
 
     Connections {
         target: EquipmentService
-        function onGrindAnchorMarked(shotId, side, error) {
+        function onGrindAnchorMarked(shotId, side, error, replaced, sentPackageId) {
             if (shotId !== postShotReviewPage.editShotId) return
-            var msg = error === ""
-                ? (side === "fineFresh"
-                   ? TranslationManager.translate("geniusGrind.freshFine",
-                       "Fine anchor set. Now dial in a shot on a coarser profile to create your second anchor point.")
-                   : side === "coarseFresh"
-                   ? TranslationManager.translate("geniusGrind.freshCoarse",
-                       "Coarse anchor set. Now dial in a shot on a finer profile to create your second anchor point.")
-                   : side === "reference"
-                   ? TranslationManager.translate("geniusGrind.markedReference", "Set as this bean's reference shot")
-                   : side === "fine"
+            // A pair refusal of a plain mark becomes the in-place question, unless the
+            // shot's equipment changed while the mark was in flight.
+            if (!replaced && sentPackageId === postShotReviewPage.editEquipmentId
+                    && grindCalibrationSection.offerRecreate(side, error))
+                return
+            var msg = error === "" && replaced
+                ? (side === "fine"
+                   ? TranslationManager.translate("grindcalibration.markedFineNew",
+                       "Fine anchor set. Now mark a shot on a coarser profile as the coarse anchor.")
+                   : TranslationManager.translate("grindcalibration.markedCoarseNew",
+                       "Coarse anchor set. Now mark a shot on a finer profile as the fine anchor."))
+                : error === ""
+                ? (side === "fine"
                    ? TranslationManager.translate("grindcalibration.markedFine", "Marked as the fine anchor")
                    : TranslationManager.translate("grindcalibration.markedCoarse", "Marked as the coarse anchor"))
                 : TranslationManager.translate("grindcalibration.markRefused", "Not marked: %1")
@@ -1498,6 +1566,64 @@ T.Page {
             if (AccessibilityManager.enabled)
                 AccessibilityManager.announce(msg)
         }
+    }
+
+    // `fullRetry`: the write carries every field, so its success clears _saveFailed.
+    function _sendShotMetadata(metadata, fullRetry): bool {
+        const requestId = HistoryService.requestUpdateShotMetadata(editShotId, metadata)
+        if (requestId.length === 0) {
+            // HistoryService normally returns a UUID and posts a correlated
+            // refusal when it is unavailable. Keep the edit dirty if that
+            // contract is ever broken instead of advancing the baseline.
+            _saveFailed = true
+            return false
+        }
+        // Held while the page is open: this save reaches the destinations on close.
+        if (_heldShotId === editShotId) ShotReviewActions.expectHeldShotEdit(editShotId, _reviewSessionId)
+        pendingVisualizerUpdate = true
+        pendingDecentUpdate = true
+        const pending = Object.assign({}, _pendingMetadataWrites)
+        pending[requestId] = { shotId: editShotId, metadata: Object.assign({}, metadata), fullRetry: fullRetry }
+        _pendingMetadataWrites = pending
+        return true
+    }
+
+    // The host refused the bean a save carried (a frozen date before the roast,
+    // ...): no retry can save it. The rest of that save goes again without it,
+    // and each bean field still showing the refused value takes the stored one back.
+    property var _refusedBean: ({})
+    property string _beanRestoreRequestId: ""
+    function _beanRefused(sent) {
+        const message = TranslationManager.translate("changebeans.selection.shotUpdateRefusedDates",
+            "These bean details can't be saved: the roast, frozen, defrost and opened dates must be in order and not in the future.")
+        reviewActionError.show(message)
+        if (AccessibilityManager.enabled) AccessibilityManager.announce(message)
+        var rest = {}
+        var bean = {}
+        for (const key in sent.metadata) {
+            const spec = _fieldSpecs.find(function(s) { return s.meta === key })
+            if ((spec && spec.bean) || key === "beanBaseId") bean[key] = sent.metadata[key]
+            else rest[key] = sent.metadata[key]
+        }
+        _refusedBean = bean
+        _beanRestoreRequestId = HistoryService.requestShot(editShotId)
+        if (Object.keys(rest).length > 0) _sendShotMetadata(rest, sent.fullRetry)
+    }
+    function _restoreRefusedBean(shot) {
+        var state = captureEditState()
+        var nb = clonePersistedShot(editShotData)
+        nb.bagId = shot.bagId
+        for (let i = 0; i < _fieldSpecs.length; ++i) {
+            const spec = _fieldSpecs[i]
+            if (!spec.bean || _refusedBean[spec.meta] === undefined) continue
+            nb[spec.shot] = shot[spec.shot]
+            if (state[spec.state] === _asField(spec, _refusedBean[spec.meta]))
+                state[spec.state] = _stored(spec, shot)
+        }
+        _refusedBean = ({})
+        editShotData = nb
+        applyEditState(state)
+        _committedState = captureEditState()
     }
 
     function saveEditedShot() {
@@ -1514,6 +1640,10 @@ T.Page {
             if (_saveFailed || state[spec.state] !== _stored(spec, editShotData))
                 metadata[spec.meta] = state[spec.state]
         }
+        // A TDS sent alone reads as typed and clears the stored temperature, so a
+        // re-read at the same temperature must carry it too.
+        if (metadata.drinkTds !== undefined)
+            metadata.drinkTdsTempC = state.drinkTdsTempC
         if (Object.keys(metadata).length === 0) return
         // Keep the indexed canonical id in lockstep with the blob — the
         // backend does NOT derive beanbase_id from beanbase_json on a
@@ -1522,21 +1652,7 @@ T.Page {
         // leave beanbase_id stale and break the history search lane.
         if (metadata.beanBaseJson !== undefined)
             metadata["beanBaseId"] = beanBaseLinked ? String(activeBeanBase.id) : ""
-        const requestId = HistoryService.requestUpdateShotMetadata(editShotId, metadata)
-        if (requestId.length === 0) {
-            // HistoryService normally returns a UUID and posts a correlated
-            // refusal when it is unavailable. Keep the edit dirty if that
-            // contract is ever broken instead of advancing the baseline.
-            _saveFailed = true
-            return
-        }
-        // Held while the page is open: this save reaches the destinations on close.
-        if (_heldShotId === editShotId) ShotReviewActions.expectHeldShotEdit(editShotId, _reviewSessionId)
-        pendingVisualizerUpdate = true
-        pendingDecentUpdate = true
-        const pending = Object.assign({}, _pendingMetadataWrites)
-        pending[requestId] = { shotId: editShotId, metadata: Object.assign({}, metadata) }
-        _pendingMetadataWrites = pending
+        if (!_sendShotMetadata(metadata, _saveFailed)) return
 
         // Advance the in-memory baseline so hasUnsavedChanges clears at once.
         // We deliberately do NOT reload from the DB on save success — an async
@@ -1566,6 +1682,7 @@ T.Page {
         nb.doseWeightG = editDoseWeight
         nb.finalWeightG = editDrinkWeight
         nb.drinkTdsPct = editDrinkTds
+        nb.drinkTdsTempC = editDrinkTdsTempC
         nb.drinkEyPct = editDrinkEy
         nb.beanBaseJson = editBeanBaseJson
         nb.enjoyment0to100 = editEnjoyment
@@ -1974,13 +2091,12 @@ T.Page {
                     }
                 }
 
-                // Read TDS button (DiFluid R1 / R2 refractometer)
+                // Read TDS button (DiFluid R1 / R2 / RS refractometer)
                 HeaderPillButton {
                     id: readTdsButton
                     property bool refConnected: ShotReviewActions.refractometerConnected
                     property bool refMeasuring: refConnected && ShotReviewActions.refractometerMeasuring
-                    // R1 advertises with names starting "DFT_TDJ_*" (see DiFluidR1::isR1Device).
-                    property bool isR1: (ShotReviewActions.savedRefractometerName || "").toLowerCase().indexOf("dft_tdj") === 0
+                    property string refModel: ShotReviewActions.savedRefractometerModel
                     property real tdsValue: postShotReviewPage.editDrinkTds
                     // Only a plausible reading is worth showing here, against the
                     // same two constants that gate an incoming one — one definition
@@ -1994,6 +2110,8 @@ T.Page {
                     property bool tdsPlausible: tdsValue >= postShotReviewPage.kMinimumPlausibleTds
                         && tdsValue <= postShotReviewPage.kMaximumPlausibleTds
                     visible: ShotReviewActions.refractometerConfigured
+                    batteryLevel: refConnected ? ShotReviewActions.refractometerBatteryLevel : -1
+                    batteryCharging: ShotReviewActions.refractometerBatteryCharging
                     enabled: !refMeasuring && postShotReviewPage._leasedClientId !== ""
                     opacity: refMeasuring ? 0.5 : 1.0
                     text: {
@@ -2018,9 +2136,11 @@ T.Page {
                         // connection state stays in the accessible name.
                         if (reading) return reading
                         if (!readTdsButton.refConnected) {
-                            return readTdsButton.isR1
-                                ? TranslationManager.translate("postshotreview.refractometer.r1off", "R1 Off")
-                                : TranslationManager.translate("postshotreview.refractometer.r2off", "R2 Off")
+                            if (readTdsButton.refModel === "r1")
+                                return TranslationManager.translate("postshotreview.refractometer.r1off", "R1 Off")
+                            if (readTdsButton.refModel === "rs")
+                                return TranslationManager.translate("postshotreview.refractometer.rsoff", "RS Off")
+                            return TranslationManager.translate("postshotreview.refractometer.r2off", "R2 Off")
                         }
                         return TranslationManager.translate("postshotreview.refractometer.readTds", "Read TDS")
                     }
@@ -2028,6 +2148,8 @@ T.Page {
                         var action = readTdsButton.refConnected
                             ? TranslationManager.translate("postshotreview.readTdsFromRefractometer", "Read TDS from refractometer")
                             : TranslationManager.translate("postshotreview.reconnectRefractometer", "Reconnect refractometer")
+                        if (readTdsButton.batterySpokenText)
+                            action += ", " + readTdsButton.batterySpokenText
                         // The label text is Accessible.ignored, so a shown
                         // reading has to be spoken here or it is inaudible.
                         if (readTdsButton.tdsPlausible)
@@ -2388,7 +2510,7 @@ T.Page {
                 }
             }
 
-            // === Measurements (Dose, Out, TDS, EY) ===
+            // === Measurements (Dose, Out, Grind, TDS, EY, Temp) ===
             Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: measurementsLabel.height + measurementsRow.height + 4
@@ -2587,6 +2709,7 @@ T.Page {
                                 accessibleName: TranslationManager.translate("postshotreview.label.tds", "TDS") + " " + value + " " + TranslationManager.translate("postshotreview.unit.percent", "percent")
                                 onValueModified: function(newValue) {
                                     postShotReviewPage.editDrinkTds = newValue
+                                    postShotReviewPage.editDrinkTdsTempC = 0
                                     postShotReviewPage.calculateEy()
                                     postShotReviewPage.autosave("tds")
                                 }
@@ -2644,6 +2767,47 @@ T.Page {
                             onActiveFocusChanged: {
                                 if (activeFocus) { Keyboard.commit(); Keyboard.hide() }
                                 else postShotReviewPage.finalizeEdit()
+                            }
+                        }
+                    }
+
+                    // Sample temperature of the refractometer reading (advanced mode only)
+                    ColumnLayout {
+                        visible: Settings.graph.advancedMode
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        spacing: Theme.scaled(2)
+                        Tr {
+                            key: "postshotreview.label.tdsTemp"
+                            fallback: "Temp"
+                            color: Theme.textSecondaryColor
+                            font.pixelSize: Theme.scaled(10)
+                            Accessible.ignored: true
+                        }
+                        Rectangle {
+                            id: tdsTempField
+                            readonly property string valueText: postShotReviewPage.editDrinkTdsTempC > 0
+                                ? Theme.formatTemperature(postShotReviewPage.editDrinkTdsTempC, 1) : "—"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Theme.scaled(36)
+                            radius: Theme.scaled(8)
+                            color: Theme.cardBackgroundColor
+                            border.width: 1
+                            border.color: Theme.textSecondaryColor
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: TranslationManager.translate("postshotreview.accessible.tdsTemp", "Sample temperature")
+                                + " " + (postShotReviewPage.editDrinkTdsTempC > 0
+                                    ? valueText
+                                    : TranslationManager.translate("postshotreview.accessible.notMeasured", "not measured"))
+                            Text {
+                                anchors.centerIn: parent
+                                width: parent.width - Theme.scaled(8)
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                text: tdsTempField.valueText
+                                color: Theme.textColor
+                                font: Theme.bodyFont
+                                Accessible.ignored: true
                             }
                         }
                     }
@@ -3381,7 +3545,7 @@ T.Page {
                     compact: true
                     packageId: postShotReviewPage.editShotData.equipmentId || -1
                     shotId: postShotReviewPage.editShotId
-                    onMarkRequested: function(side) { postShotReviewPage.markGrindAnchor(side) }
+                    onMarkRequested: function(side, replacePair) { postShotReviewPage.markGrindAnchor(side, replacePair) }
                 }
             }
 
@@ -3609,7 +3773,9 @@ T.Page {
                     postShotReviewPage.editRoastLevel = bag.roastLevel || ""
                     postShotReviewPage.editBeanBaseJson = bag.beanBaseData || ""
                     var nb = postShotReviewPage.clonePersistedShot(postShotReviewPage.editShotData)
-                    nb.bagId = bagId
+                    // A picked bag, or values the host placed in one it chose.
+                    if (bagId > 0) nb.bagId = bagId
+                    else postShotReviewPage._refreshShotBag()
                     nb.beanBrand = postShotReviewPage.editBeanBrand
                     nb.beanType = postShotReviewPage.editBeanType
                     nb.roastDate = postShotReviewPage.editRoastDate

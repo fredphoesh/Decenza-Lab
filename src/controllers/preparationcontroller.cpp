@@ -76,6 +76,8 @@ PreparationController::PreparationController(Settings* settings, MachineState* m
     milkConfig.minNet = 50.0;
     milkConfig.maxNet = 1500.0;
     milkConfig.tolerance = 1.5;
+    // Short because a top-up replaces a capture; at 2.5 s users lifted before it (#2258).
+    milkConfig.stableMs = 1000;
     // A top-up re-captures once the net moves more than this from the capture.
     milkConfig.rearmDelta = 2.0;
     const bool configured = m_milkCapture.setConfig(milkConfig);
@@ -616,6 +618,7 @@ int PreparationController::plannedSteamDurationSec(const QVariantMap& pitcher,
 
 void PreparationController::beginSteamSession()
 {
+    m_snapshot.steamPourRecorded = false;
     QString source;
     const int seconds = scaledSteamDurationAtStart(&source);
     DIAG_INFO(STEAM, "PreparationController")
@@ -632,7 +635,9 @@ void PreparationController::beginSteamSession()
 
 void PreparationController::finishSteamSession()
 {
-    if (m_steamElapsedTracker >= 1.0 && m_snapshot.sessionMeasuredMilkG > 0.0 && m_brew) {
+    m_snapshot.steamPourRecorded = m_steamElapsedTracker >= 1.0
+        && m_snapshot.sessionMeasuredMilkG > 0.0 && m_brew;
+    if (m_snapshot.steamPourRecorded) {
         m_brew->setLastSteamMilkG(m_snapshot.sessionMeasuredMilkG);
         m_brew->setLastSteamTimeS(m_steamElapsedTracker);
         m_brew->setLastSteamPourMilkG(m_snapshot.sessionMeasuredMilkG);

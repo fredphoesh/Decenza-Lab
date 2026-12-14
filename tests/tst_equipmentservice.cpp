@@ -35,7 +35,8 @@ void createMinimalShots(QSqlDatabase& db)
         CREATE TABLE shots (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             grinder_brand TEXT, grinder_model TEXT, grinder_burrs TEXT,
-            grinder_setting TEXT, equipment_id INTEGER, rpm INTEGER, recipe_id INTEGER
+            grinder_setting TEXT, equipment_id INTEGER, rpm INTEGER, recipe_id INTEGER,
+            bean_values_id INTEGER
         )
     )"));
 }
@@ -224,7 +225,7 @@ private slots:
         withRawDb(path, "equipment_service_in_process", [](QSqlDatabase& db) {
             createMinimalShots(db);
             QVERIFY(EquipmentStorage::ensureTablesStatic(db));
-            QVERIFY(CoffeeBagStorage::ensureTableStatic(db));
+            QVERIFY(ShotRowFixtures::createBagTables(db));
             QVERIFY(RecipeStorage::ensureTableStatic(db));
             Recipe referencedRecipe;
             referencedRecipe.name = QStringLiteral("Counted recipe");
@@ -345,7 +346,7 @@ private slots:
         withRawDb(path, "recipe_service_fixture", [](QSqlDatabase& db) {
             createMinimalShots(db);
             QVERIFY(EquipmentStorage::ensureTablesStatic(db));
-            QVERIFY(CoffeeBagStorage::ensureTableStatic(db));
+            QVERIFY(ShotRowFixtures::createBagTables(db));
             QVERIFY(RecipeStorage::ensureTableStatic(db));
         });
         RecipeStorage storage;
@@ -386,7 +387,7 @@ private slots:
         QCOMPARE(secondCreated.size(), 0);
         QTRY_COMPARE_WITH_TIMEOUT(second->recipes().size(), 1, 5000);
         const auto original = second->editableSnapshot(second->recipes().first().toMap());
-        QCOMPARE(original.size(), 18);
+        QCOMPARE(original.size(), 15);
         QSignalSpy firstUpdated(first, &RecipeService::recipeUpdated);
         QSignalSpy secondUpdated(second, &RecipeService::recipeUpdated);
         QSignalSpy conflict(second, &RecipeService::recipeUpdateFailed);
@@ -413,6 +414,7 @@ private slots:
         // A stale archive CAS must not turn off the currently active recipe.
         dye.setActiveRecipeId(static_cast<int>(id));
         QSignalSpy sourceOperations(&source, &RecipeStateSource::operationCompleted);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("archive of recipe \\d+ refused: \"?expectedEditableConflict"));
         source.execute(QStringLiteral("stale-archive"), QStringLiteral("archive"), id, {}, original);
         QTRY_COMPARE_WITH_TIMEOUT(sourceOperations.size(), 1, 5000);
         QCOMPARE(sourceOperations.first().at(0).toString(), QStringLiteral("stale-archive"));
@@ -460,7 +462,7 @@ private slots:
         qint64 recipeId = 0;
         withRawDb(path, "recipe_service_clone_relink", [&](QSqlDatabase& db) {
             createMinimalShots(db);
-            QVERIFY(CoffeeBagStorage::ensureTableStatic(db));
+            QVERIFY(ShotRowFixtures::createBagTables(db));
             QVERIFY(RecipeStorage::ensureTableStatic(db));
 
             CoffeeBag originalBag;
@@ -482,9 +484,6 @@ private slots:
             seed.profileTitle = QStringLiteral("Test profile");
             seed.drinkType = QStringLiteral("espresso");
             seed.bagId = originalBagId;
-            seed.beanBaseId = originalBag.beanBaseId;
-            seed.roasterName = originalBag.roasterName;
-            seed.coffeeName = originalBag.coffeeName;
             seed.createdFromShotId = 731;
             seed.doseG = 18.5;
             seed.yieldMode = QStringLiteral("ratio");
@@ -606,11 +605,12 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(recipeRow().value(QStringLiteral("bagId")).toLongLong(),
                                   replacementBagId, 15000);
         const QVariantMap afterRelink = recipeRow();
-        QCOMPARE(afterRelink.value(QStringLiteral("beanBaseId")).toString(),
+        const QVariantMap relinkedBag = afterRelink.value(QStringLiteral("bag")).toMap();
+        QCOMPARE(relinkedBag.value(QStringLiteral("beanBaseId")).toString(),
                  QStringLiteral("new-bean-id"));
-        QCOMPARE(afterRelink.value(QStringLiteral("roasterName")).toString(),
+        QCOMPARE(relinkedBag.value(QStringLiteral("roasterName")).toString(),
                  QStringLiteral("New Roaster"));
-        QCOMPARE(afterRelink.value(QStringLiteral("coffeeName")).toString(),
+        QCOMPARE(relinkedBag.value(QStringLiteral("coffeeName")).toString(),
                  QStringLiteral("New Coffee"));
         QCOMPARE(afterRelink.value(QStringLiteral("profileTitle")).toString(),
                  QStringLiteral("Test profile"));
@@ -619,6 +619,33 @@ private slots:
         QCOMPARE(afterRelink.value(QStringLiteral("yieldValue")).toDouble(), 2.1);
         QCOMPARE(afterRelink.value(QStringLiteral("grindPinned")).toString(), QStringLiteral("4.2"));
         QCOMPARE(afterRelink.value(QStringLiteral("rpmPinned")).toLongLong(), 780);
+
+        // A retired bean key is refused with an error naming every one sent and
+        // pointing at bagId, on create, on an update patch, and in an update's
+        // precondition snapshot.
+        auto expectRetired = [&](const QString& operation, const QStringList& keys) {
+            QTRY_VERIFY_WITH_TIMEOUT(!operations.isEmpty(), 5000);
+            const QList<QVariant> refusedOp = operations.takeFirst();
+            QCOMPARE(refusedOp.at(1).toString(), operation);
+            QVERIFY(!refusedOp.at(2).toBool());
+            const QString error = refusedOp.at(4).toString();
+            for (const QString& key : keys + QStringList{QStringLiteral("bagId")})
+                QVERIFY2(error.contains(key), qPrintable(error));
+        };
+        QVariantMap createFields = service->editableSnapshot(afterRelink);
+        createFields.remove(QStringLiteral("archived"));
+        createFields.insert(QStringLiteral("name"), QStringLiteral("Retired key"));
+        createFields.insert(QStringLiteral("roasterName"), QStringLiteral("Old"));
+        createFields.insert(QStringLiteral("coffeeName"), QStringLiteral("Older"));
+        service->requestCreateRecipe(createFields);
+        expectRetired(QStringLiteral("create"), {QStringLiteral("roasterName"), QStringLiteral("coffeeName")});
+        const QVariantMap expected = service->editableSnapshot(afterRelink);
+        service->requestUpdateRecipe(recipeId, {{QStringLiteral("coffeeName"), QStringLiteral("X")}}, expected);
+        expectRetired(QStringLiteral("update"), {QStringLiteral("coffeeName")});
+        QVariantMap oldExpected = expected;
+        oldExpected.insert(QStringLiteral("beanBaseId"), QString());
+        service->requestUpdateRecipe(recipeId, {{QStringLiteral("doseG"), 19.0}}, oldExpected);
+        expectRetired(QStringLiteral("update"), {QStringLiteral("beanBaseId")});
     }
 
     void recipeDisconnectDoesNotReplayAcceptedMutation()
@@ -628,7 +655,7 @@ private slots:
         withRawDb(path, "recipe_service_disconnect", [&recipeId](QSqlDatabase& db) {
             createMinimalShots(db);
             QVERIFY(EquipmentStorage::ensureTablesStatic(db));
-            QVERIFY(CoffeeBagStorage::ensureTableStatic(db));
+            QVERIFY(ShotRowFixtures::createBagTables(db));
             QVERIFY(RecipeStorage::ensureTableStatic(db));
             Recipe seed;
             seed.name = QStringLiteral("Disconnect recipe");
@@ -827,6 +854,16 @@ private slots:
             QCOMPARE(operations.size(), 1);
             QCOMPARE(operations.takeFirst().at(3).toString(), QStringLiteral("invalidRequest"));
         }
+        // replacePair must be a real bool true; anything else is a malformed request.
+        for (const QVariant& badReplace : QVariantList{QStringLiteral("true"), 1, false}) {
+            source.execute(QStringLiteral("invalid-replace-%1").arg(++request),
+                QStringLiteral("setGrindAnchor"), shotId,
+                {{QStringLiteral("side"), QStringLiteral("fine")},
+                 {QStringLiteral("expectedPackageId"), packageId},
+                 {QStringLiteral("replacePair"), badReplace}}, {}, false);
+            QCOMPARE(operations.size(), 1);
+            QCOMPARE(operations.takeFirst().at(3).toString(), QStringLiteral("invalidRequest"));
+        }
         QVariantMap query{{QStringLiteral("packageId"), packageId},
                           {QStringLiteral("beanBrand"), QStringLiteral("Roaster")},
                           {QStringLiteral("beanType"), QStringLiteral("Coffee")},
@@ -844,6 +881,19 @@ private slots:
         source.requestGrindContext(QStringLiteral("invalid-query-key"), QStringLiteral("suggestion"), query);
         QCOMPARE(reads.size(), 1);
         QCOMPARE(reads.takeFirst().at(2).toString(), QStringLiteral("invalidRequest"));
+
+        // The KB id comes from the catalog lookup, never from the title alone.
+        QStringList resolved;
+        source.setProfileKbResolver([&resolved](const QString& title) {
+            resolved << title;
+            return QString();
+        });
+        query.remove(QStringLiteral("extra"));
+        source.requestGrindContext(QStringLiteral("resolved-query"), QStringLiteral("suggestion"), query);
+        QCOMPARE(resolved, QStringList{QStringLiteral("Profile")});
+        QTRY_COMPARE_WITH_TIMEOUT(reads.size(), 1, 15000);
+        QCOMPARE(reads.takeFirst().at(1).toMap().value(QStringLiteral("reason")).toString(),
+                 QStringLiteral("profileNotOnChart"));
     }
 
     void grindRequestsAreCorrelatedAndDisconnectDoesNotReplay()
@@ -867,8 +917,9 @@ private slots:
         QSignalSpy otherCalibration(second, &EquipmentService::grindCalibrationReady);
         QSignalSpy suggestion(first, &EquipmentService::grindSuggestionReady);
         first->requestGrindCalibration(7);
-        first->requestGrindSuggestion(7, QStringLiteral("Roaster"), QStringLiteral("Coffee"),
-                                     QStringLiteral("2026-10-01"), QStringLiteral("Profile"));
+        const QString suggestionId = first->requestGrindSuggestion(
+            7, QStringLiteral("Roaster"), QStringLiteral("Coffee"),
+            QStringLiteral("2026-10-01"), QStringLiteral("Profile"));
         QTRY_COMPARE_WITH_TIMEOUT(source.grindReads.size(), 2, 5000);
         emit source.grindContextResult(QStringLiteral("foreign-request"), {}, {});
         emit source.grindContextResult(source.grindReads.at(0),
@@ -883,6 +934,8 @@ private slots:
         QCOMPARE(result.value(QStringLiteral("beanBrand")).toString(), QStringLiteral("Roaster"));
         QCOMPARE(result.value(QStringLiteral("profileTitle")).toString(), QStringLiteral("Profile"));
         QCOMPARE(result.value(QStringLiteral("setting")).toString(), QStringLiteral("4.2"));
+        QVERIFY(!suggestionId.isEmpty());
+        QCOMPARE(result.value(QStringLiteral("requestId")).toString(), suggestionId);
         QVERIFY(otherCalibration.isEmpty());
 
         QSignalSpy marked(first, &EquipmentService::grindAnchorMarked);
@@ -892,19 +945,28 @@ private slots:
         QCOMPARE(source.lastOperation, QStringLiteral("setGrindAnchor"));
         QCOMPARE(source.lastId, 42);
         QCOMPARE(source.lastFields.value(QStringLiteral("expectedPackageId")).toLongLong(), 7);
+        QVERIFY(!source.lastFields.contains(QStringLiteral("replacePair")));
         emit source.operationCompleted(source.lastRequestId, false, 7, QStringLiteral("notInPackage"));
         QTRY_COMPARE_WITH_TIMEOUT(marked.size(), 1, 5000);
         QCOMPARE(marked.first().at(0).toLongLong(), 42);
         QCOMPARE(marked.first().at(1).toString(), QStringLiteral("fine"));
         QCOMPARE(marked.first().at(2).toString(), QStringLiteral("notInPackage"));
+        QCOMPARE(marked.first().at(3).toBool(), false);
+        QCOMPARE(marked.first().at(4).toLongLong(), 7);
         QVERIFY(otherMarked.isEmpty());
+        first->requestSetGrindAnchor(43, QStringLiteral("coarse"), 7, true);
+        QTRY_COMPARE_WITH_TIMEOUT(source.calls, 2, 5000);
+        QCOMPARE(source.lastFields.value(QStringLiteral("replacePair")), QVariant(true));
+        emit source.operationCompleted(source.lastRequestId, true, 7, QString());
+        QTRY_COMPARE_WITH_TIMEOUT(marked.size(), 2, 5000);
+        QCOMPARE(marked.last().at(3).toBool(), true);
 
         QSignalSpy cleared(first, &EquipmentService::grindAnchorCleared);
         QSignalSpy archivedFailures(first, &EquipmentService::archivedFailed);
         first->requestClearGrindAnchor(7, QStringLiteral("coarse"));
         first->requestArchived();
         first->requestGrindCalibration(7);
-        QTRY_COMPARE_WITH_TIMEOUT(source.calls, 2, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(source.calls, 3, 5000);
         QTRY_COMPARE_WITH_TIMEOUT(source.archivedReads.size(), 1, 5000);
         QTRY_COMPARE_WITH_TIMEOUT(source.grindReads.size(), 3, 5000);
         const QString pendingWrite = source.lastRequestId;
@@ -922,7 +984,7 @@ private slots:
         emit source.grindContextResult(source.grindReads.last(), {}, {});
         emit source.archivedResult(source.archivedReads.last(), {}, {});
         QCoreApplication::processEvents();
-        QCOMPARE(source.calls, 2);
+        QCOMPARE(source.calls, 3);
         QCOMPARE(source.grindReads.size(), 3);
         QCOMPARE(source.archivedReads.size(), 1);
         QCOMPARE(cleared.size(), 1);

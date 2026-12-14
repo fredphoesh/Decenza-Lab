@@ -379,6 +379,8 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/BackgroundSurface.qml` | 26 | native + Wasm | presentation; `AISettingsPage.qml` (16/24) |
 | `qml/components/BagCard.qml` | 26 | native + Wasm | presentation; `BeanInfoPage.qml` (26.2) |
 | `qml/components/BagLifecycleLabels.qml` | 26 | native + Wasm | state/style/interaction producer; `BeanInfoPage.qml` (26.2) |
+| `qml/components/BagName.js` | 26 | native + Wasm | policy/data producer; `RecipeWizardPage.qml` (26.2) |
+| `qml/components/BatteryLevelIndicator.qml` | 26 | native + Wasm | presentation; `SettingsConnectionsTab.qml` scale and refractometer rows, `HeaderPillButton.qml` |
 | `qml/components/BeanBaseDetailsPopup.qml` | 26 | native + Wasm | presentation; `BeanInfoPage.qml` (26.2) |
 | `qml/components/BeanBaseDetailsRow.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/BeanBaseSearchBar.qml` | 26 | native + Wasm | presentation; `BeanInfoPage.qml` (26.2) |
@@ -416,6 +418,7 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/DecenzaDialog.qml` | 26 | native + Wasm | presentation; `AutoFavoritesPage.qml` (18) |
 | `qml/components/DecenzaFileDialog.qml` | 18 / 23 / 24 / 25 | native + Wasm | presentation; `ProfileImportPage.qml` (18) |
 | `qml/components/DecenzaFolderDialog.qml` | 18 / 23 | native + Wasm | presentation; `ProfileImportPage.qml` (18) |
+| `qml/components/DonateOption.qml` | 23 | native + Wasm | presentation; `SettingsUpdateTab.qml` (23) |
 | `qml/components/DrinkType.qml` | 26 | native + Wasm | state/style/interaction producer; `AutoFavoritesPage.qml` (18) |
 | `qml/components/DrinkTypeCatalog.js` | 26 | native + Wasm | policy/data producer; `AutoFavoritesPage.qml` (18) |
 | `qml/components/EquipmentCard.qml` | 26 | native + Wasm | presentation; `EquipmentPage.qml` (26.2) |
@@ -437,6 +440,7 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/FastLineTraceLayer.qml` | 26 | native + Wasm | presentation; `EspressoPage.qml` (14/17) |
 | `qml/components/FavoritesListView.qml` | 18 / 26 | native + Wasm | presentation; `ProfileSelectorPage.qml` (18) |
 | `qml/components/FavoritesRowAction.qml` | 18 / 26 | native + Wasm | presentation; `ProfileSelectorPage.qml` (18) |
+| `qml/components/FirmwareReleaseNotes.qml` | 26 | native + Wasm | presentation; `SettingsConnectionsTab.qml` HDS and refractometer firmware dialogs |
 | `qml/components/FlipClockScreensaver.qml` | 25 | native + Wasm | presentation; `ScreensaverPage.qml` (25) |
 | `qml/components/FocusIndicator.qml` | 26 | native + Wasm | presentation; `SettingsPage.qml` (20/24) |
 | `qml/components/FormControlStyle.qml` | 26 | native + Wasm | state/style/interaction producer; `RecipeWizardPage.qml` (26.2) |
@@ -460,6 +464,8 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/GrindField.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/GrindPickerDialog.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/GrindRowSource.qml` | 26 | native + Wasm | state/style/interaction producer; `PostShotReviewPage.qml` (26.3) |
+| `qml/components/GrindSuggestionRequest.qml` | 26 | native + Wasm | policy/data producer; `GeniusGrindItem.qml`, `GeniusGrindDialog.qml`, `RecipeWizardPage.qml` (26.2) |
+| `qml/components/GrindSuggestionText.js` | 26 | native + Wasm | policy/data producer; `GeniusGrindDialog.qml`, `RecipeWizardPage.qml` (26.2) |
 | `qml/components/HeaderPillButton.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/HideKeyboardButton.qml` | 26 | native + Wasm | presentation; `DeviceMigrationDialog.qml` (16/24) |
 | `qml/components/HistoryShotGraph.qml` | 26 | native + Wasm | presentation; `AutoFavoriteInfoPage.qml` (18) |
@@ -470,7 +476,9 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/LastShotChartRenderer.qml` | 26 | native + Wasm | presentation; `qml/main.qml` (16/24) |
 | `qml/components/LastShotChartSource.qml` | 26 | native + Wasm | state/style/interaction producer; `AISettingsPage.qml` (16/24) |
 | `qml/components/LinkBeanBaseDialog.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
+| `qml/components/LiveAnnouncer.qml` | 17 | native + Wasm | state/style/interaction producer; `EspressoPage.qml` (14/17) |
 | `qml/components/LiveCoachingBanner.qml` | 17 | native + Wasm | presentation; `SteamPage.qml` (10 / 17) |
+| `qml/components/LiveOperation.qml` | 17 | native + Wasm | state/style/interaction producer; `EspressoPage.qml` (14/17) |
 | `qml/components/McpConfirmDialog.qml` | 24 / 26 | native + Wasm | presentation; `qml/main.qml` (16/24) |
 | `qml/components/MilkCapture.qml` | 14 / 17 | native + Wasm | presentation; `IdlePage.qml` (14) |
 | `qml/components/NativeBottomBarStyle.qml` | 26 | native + Wasm | state/style/interaction producer; `AISettingsPage.qml` (16/24) |

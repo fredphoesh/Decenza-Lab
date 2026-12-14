@@ -125,11 +125,6 @@ public:
                  || m_steamPurgeRequest == SteamPurgeRequest::Cancelling)
                 && m_state == DE1::State::Steam);
     }
-    // Only true after STATE_INFO has been received on the current connection.
-    bool hasCurrentStateInfo() const { return m_stateInfoReceived; }
-    void requestCurrentStateInfo();
-    // A captured GC failure is awaiting a safe point for its crash report.
-    void setGcAbortPending(bool pending) { m_gcAbortPending = pending; }
     DE1::SubState subState() const { return m_subState; }
     int stateInt() const { return static_cast<int>(m_state); }
     int subStateInt() const { return static_cast<int>(m_subState); }
@@ -155,7 +150,6 @@ public:
     double commandedHotWaterTempC() const { return m_commandedHotWaterTempC; }
     int commandedHotWaterVolMl() const { return m_commandedHotWaterVolMl; }
     double commandedGroupTargetC() const { return m_commandedGroupTargetC; }
-    qint64 lastShotSettingsWriteMs() const { return m_lastShotSettingsWriteMs; }
 
     // The five ShotSettings values the drift check compares. All -1 means
     // "nothing to compare against"; entries in m_pendingShotSettings always
@@ -177,6 +171,7 @@ public:
     double expectedHotWaterTempC() const { return m_expectedShotSettings.hotWaterTempC; }
     int expectedHotWaterVolMl() const { return m_expectedShotSettings.hotWaterVolMl; }
     double expectedGroupTargetC() const { return m_expectedShotSettings.groupTargetC; }
+    bool shotSettingsNeedRetry() const { return m_shotSettingsNeedRetry; }
     qsizetype pendingShotSettingsWrites() const { return m_pendingShotSettings.size(); }
 
     // Temperatures round-trip through u8p0 / u16p8, so 0.5C absorbs the encoding
@@ -460,7 +455,6 @@ public slots:
 
 signals:
     void connectedChanged();
-    void stateInfoReceived();
     void connectingChanged();
     void stateChanged();
     void subStateChanged();
@@ -548,6 +542,7 @@ private:
     bool dropDeviceWriteIfFirmwareFlash(const char* label) const;
 
     // Transport signal handlers
+    void clearTransportQueue();
     void onTransportConnected();
     void onTransportDisconnected();
     void onTransportDataReceived(const QBluetoothUuid& uuid, const QByteArray& data);
@@ -625,10 +620,8 @@ private:
     bool m_ownsTransport = false;  // True when DE1Device created the transport (connectToDevice)
 
     DE1::State m_state = DE1::State::Sleep;
-    bool m_stateInfoReceived = false;
     enum class SteamPurgeRequest { None, Pending, Acknowledged, Running, Cancelling };
     SteamPurgeRequest m_steamPurgeRequest = SteamPurgeRequest::None;
-    bool m_gcAbortPending = false;
     DE1::SubState m_subState = DE1::SubState::Ready;
 
     // Descale step timing. The firmware reports no progress figure and no expected
@@ -681,7 +674,6 @@ private:
     double m_commandedHotWaterTempC = -1.0;
     int m_commandedHotWaterVolMl = -1;
     double m_commandedGroupTargetC = -1.0;
-    qint64 m_lastShotSettingsWriteMs = 0;
     // Writes we have not yet seen the DE1 confirm, oldest first, and what the
     // most recent report should have carried.
     //
@@ -713,6 +705,9 @@ private:
     // TargetEspressoVol) which are hardcoded in setShotSettings() and have
     // no corresponding commanded-value members.
     QByteArray m_lastShotSettingsPayload;
+    // Retain the payload for drift recovery even if queue cancellation made
+    // it unsafe to suppress a matching write.
+    bool m_shotSettingsNeedRetry = false;
     // Per-register cache of the last value written to each MMR address.
     // writeMMR() skips the BLE write when the cached value matches, eliding
     // redundant traffic from convergent callers (flush/steam/hot-water slider
@@ -941,6 +936,7 @@ private:
     friend class tst_ProfileManager;
     friend class tst_MachineStatusSnapshot;
     friend class tst_MqttClient;
+    friend class tst_RelayClient;
     friend class tst_MMRWrite;
     friend class tst_DE1DeviceFirmware;
     friend class tst_ShotSampleDecode;

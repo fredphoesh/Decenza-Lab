@@ -199,7 +199,8 @@ private slots:
         engine.globalObject().setProperty(QStringLiteral("BlobTransforms"), engine.newQObject(transforms));
         for (const QString& name : {QStringLiteral("startPageExtraction"), QStringLiteral("abandonInfoExtraction"),
                  QStringLiteral("resetForm"), QStringLiteral("onPageTextReady"), QStringLiteral("onPageTextFailed"),
-                 QStringLiteral("onBagDetailsExtracted"), QStringLiteral("onBagDetailsExtractionFailed")}) {
+                 QStringLiteral("onBagDetailsExtracted"), QStringLiteral("onBagDetailsExtractionFailed"),
+                 QStringLiteral("blockedEverywhere")}) {
             const QString function = extract(name);
             QVERIFY2(!function.isEmpty(), qPrintable(name));
             const auto loaded = engine.evaluate(function);
@@ -219,9 +220,19 @@ private slots:
         const auto closeHandler = engine.evaluate(QStringLiteral("function closeDialog() ")
             + source.mid(closeStart, closeEnd - closeStart + 1));
         QVERIFY2(!closeHandler.isError(), qPrintable(closeHandler.toString()));
+        // The shipping savedBagId binding, as a getter on the fixture's root.
+        const QString bindingNeedle = QStringLiteral("readonly property int savedBagId: ");
+        const qsizetype binding = source.indexOf(bindingNeedle);
+        QVERIFY(binding >= 0);
+        const qsizetype bindingStart = binding + bindingNeedle.size();
+        const auto savedBagId = engine.evaluate(QStringLiteral(
+            "Object.defineProperty(this, 'savedBagId', {get: function() { return %1; }});")
+            .arg(source.mid(bindingStart, source.indexOf(QLatin1Char('\n'), bindingStart) - bindingStart)));
+        QVERIFY2(!savedBagId.isError(), qPrintable(savedBagId.toString()));
         const auto fixture = engine.evaluate(QStringLiteral(R"JS(
             var root = this, editBagId = 41, formMode = 'edit', bagKind = 'coffee';
-            var _infoOperationId = '', _extractionRequestId = '', _fetchUrl = '';
+            var _infoOperationId = '', _extractionRequestId = '', _fetchUrl = '', _pageFailure = '';
+            var blockedEverywhereText = 'blocked everywhere';
             var _pageSearchOperationId = '', _awaitingCreate = false;
             var fetchingInfo = false, infoStatus = '', _extractionCorrections = [];
             var fBeanBaseId = '', fBeanBaseData = '', fRoastLevel = '';
@@ -252,11 +263,14 @@ private slots:
                     this.extracts.push({id: id, pageId: pageId, kind: kind, stage: 2}); return id;
                 },
                 supportsUrlExtraction: function() { return true; },
+                providerFetchMayRead: function(error) { return error === 'emptyPage' || error === 'blocked'; },
                 applyExtraction: function(blob, fields, current) {
                     return BlobTransforms.applyExtraction(blob, fields, current);
                 },
                 bagImageKey: function(id) { return 'bag-' + id; },
-                replaceBagImageFromUrl: function(key, url) { this.images.push({key: key, url: url}); }
+                replaceBagImageFromUrl: function(key, url) { this.images.push({key: key, url: url}); },
+                refreshes: [],
+                refreshBagImage: function(key, name, url) { this.refreshes.push({key: key, url: url}); }
             };
             var url = 'https://roaster.example/same-bag';
             resetForm(); startPageExtraction(url);
@@ -292,6 +306,7 @@ private slots:
         QVERIFY2(run("onBagDetailsExtracted(newChild, url, {origin:'Peru', imageUrl:'https://image.example/current'});"), qPrintable(error));
         QCOMPARE(value("fOrigin").toString(), QStringLiteral("Peru"));
         QCOMPARE(value("BeanUiService.images[0].key").toString(), QStringLiteral("bag-42"));
+        QCOMPARE(value("BeanUiService.pages[BeanUiService.pages.length - 1].bagId").toInt(), 42);
         QVERIFY(!value("fetchingInfo").toBool());
         QCOMPARE(value("_extractionRequestId").toString(), QString());
 
@@ -310,6 +325,37 @@ private slots:
             "resetForm(); onBagDetailsExtracted(replacedChild, url, {garden:'Stale garden'});"), qPrintable(error));
         QVERIFY(value("BeanUiService.abandoned.indexOf(replacedPage) >= 0").toBool());
         QCOMPARE(value("fGarden").toString(), QString());
+
+        // A stage-1 read with no photo URL re-reads the page for the bag's photo (#2322).
+        QCOMPARE(value("BeanUiService.refreshes.length").toInt(), 0);
+        QVERIFY2(run("startPageExtraction(url); onPageTextReady(url, 'page', _infoOperationId);"
+            "onBagDetailsExtracted(_extractionRequestId, url, {origin:'Kenya'});"), qPrintable(error));
+        QCOMPARE(value("BeanUiService.refreshes.length").toInt(), 1);
+        QCOMPARE(value("BeanUiService.refreshes[0].key").toString(), QStringLiteral("bag-42"));
+        QCOMPARE(value("BeanUiService.refreshes[0].url").toString(), value("url").toString());
+
+        // #2322: blocked here and the AI came back empty -> blocked everywhere;
+        // the AI failed -> its own error, since an overloaded or out-of-quota
+        // provider is not the shop refusing it. An error raised before any
+        // fetch still shows as itself.
+        QVERIFY2(run("resetForm(); bagKind = 'coffee'; startPageExtraction(url);"
+            "onPageTextFailed(url, 'blocked', _infoOperationId);"
+            "onBagDetailsExtractionFailed(_extractionRequestId, url, 'Gemini error: overloaded');"), qPrintable(error));
+        QCOMPARE(value("infoStatus").toString(),
+                 QStringLiteral("The shop's website refused this device, and the AI failed: Gemini error: overloaded"));
+        QVERIFY2(run("startPageExtraction(url); onPageTextFailed(url, 'blocked', _infoOperationId);"
+            "onBagDetailsExtracted(_extractionRequestId, url, {});"), qPrintable(error));
+        QCOMPARE(value("infoStatus").toString(), QStringLiteral("blocked everywhere"));
+        QVERIFY2(run("startPageExtraction(url); onPageTextFailed(url, 'blocked', _infoOperationId);"
+            "onBagDetailsExtractionFailed(_extractionRequestId, url, 'busy');"), qPrintable(error));
+        QCOMPARE(value("infoStatus").toString(), QStringLiteral("busy"));
+        QVERIFY2(run("startPageExtraction(url); onPageTextFailed(url, 'emptyPage', _infoOperationId);"
+            "onBagDetailsExtractionFailed(_extractionRequestId, url, 'provider says 403');"), qPrintable(error));
+        QCOMPARE(value("infoStatus").toString(), QStringLiteral("provider says 403"));
+
+        // #2323: a bag not yet saved sent -1, which the service refuses.
+        QVERIFY2(run("resetForm(); formMode = 'create'; editBagId = -1; startPageExtraction(url);"), qPrintable(error));
+        QCOMPARE(value("BeanUiService.pages[BeanUiService.pages.length - 1].bagId").toInt(), 0);
     }
 
     void communityOperationsAreScopedAndNeverReplayOnReconnect()
@@ -499,7 +545,7 @@ private slots:
                  QStringLiteral("_lookupTitle"), QStringLiteral("_profileInstalled"),
                  QStringLiteral("_currentTemp"), QStringLiteral("_currentRatio"),
                  QStringLiteral("startApply"), QStringLiteral("startCreate"),
-                 QStringLiteral("_prefill"), QStringLiteral("_openWizard"),
+                 QStringLiteral("_prefill"), QStringLiteral("_bagView"), QStringLiteral("_openWizard"),
                  QStringLiteral("togglePending"), QStringLiteral("runPending"),
                  QStringLiteral("_suggestion"), QStringLiteral("_confirmApply"),
                  QStringLiteral("onCommunityProfileReady"), QStringLiteral("onCommunityProfileFailed")}) {
@@ -526,6 +572,8 @@ private slots:
                 hasBrewYieldOverride: false, brewYieldOverride: 45}};
             var ProfileManager = {targetWeight: 40};
             var EquipmentService = {activePackageId: 12};
+            var BagService = {activeBagId: 0, bags: [{id: 17, roasterName: "Bag roaster",
+                coffeeName: "Bag coffee", beanBaseId: "bag-bean"}]};
             var BeanUiService = {fetches: [], applied: [],
                 fetchCommunityProfile: function(shot) {
                     this.fetches.push(shot); return "fetch-" + this.fetches.length;
@@ -561,6 +609,9 @@ private slots:
         QCOMPARE(prefill.value("profileTitle").toString(), QStringLiteral("Family"));
         QCOMPARE(prefill.value("profileJson").toString(), QStringLiteral("profile-json"));
         QCOMPARE(prefill.value("bagId").toInt(), 17);
+        // The bean shown is the linked bag's own, never the card's text.
+        QCOMPARE(prefill.value("bag").toMap().value("coffeeName").toString(), QStringLiteral("Bag coffee"));
+        QVERIFY(!prefill.contains("roasterName") && !prefill.contains("coffeeName"));
         QCOMPARE(prefill.value("equipmentId").toInt(), 12);
         QCOMPARE(prefill.value("doseG").toDouble(), 18.0);
         QCOMPARE(prefill.value("yieldMode").toString(), QStringLiteral("ratio"));
@@ -622,9 +673,10 @@ private slots:
         QCOMPARE(value(QStringLiteral("AppShell.wizards.length")).toInt(), 3);
         const QVariantMap savedPrefill = value(QStringLiteral("AppShell.wizards[2].prefill")).toVariant().toMap();
         QCOMPARE(savedPrefill.value("bagId").toInt(), 100);
-        QCOMPARE(savedPrefill.value("roasterName").toString(), QStringLiteral("New roaster"));
-        QCOMPARE(savedPrefill.value("coffeeName").toString(), QStringLiteral("New coffee"));
-        QCOMPARE(savedPrefill.value("beanBaseId").toString(), QStringLiteral("new-bean"));
+        const QVariantMap savedBag = savedPrefill.value("bag").toMap();
+        QCOMPARE(savedBag.value("roasterName").toString(), QStringLiteral("New roaster"));
+        QCOMPARE(savedBag.value("coffeeName").toString(), QStringLiteral("New coffee"));
+        QCOMPARE(savedBag.value("beanBaseId").toString(), QStringLiteral("new-bean"));
         QCOMPARE(savedPrefill.value("profileJson").toString(), QStringLiteral("create-json"));
         QCOMPARE(savedPrefill.value("profileTitle").toString(), QStringLiteral("Create concrete"));
         QCOMPARE(savedPrefill.value("grindPinned").toString(), QStringLiteral("3.5"));

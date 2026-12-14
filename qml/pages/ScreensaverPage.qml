@@ -200,6 +200,10 @@ T.Page {
         function onItemCountChanged() {
             if (ScreensaverService.ready && !screensaverPage.mediaPlaying && ScreensaverService.state.itemCount > 0)
                 screensaverPage.playNextMedia()
+            screensaverPage.resumeImageRotation()
+        }
+        function onPersonalMediaCountChanged() {
+            screensaverPage.resumeImageRotation()
         }
         function onDimPercentChanged() {
             screensaverPage.refreshDimming(false)
@@ -230,11 +234,9 @@ T.Page {
     property real preDestroyRss: 0  // RSS at the last transition line PRINTED (for delta logging)
     property int videoTransitionsSinceLog: 0  // transitions folded into the next line that speaks
 
-    // Track app suspend state to stop rendering when display is off.
-    // On Android, the EGL surface is destroyed when the display turns off
-    // (QTBUG-118231). If we keep rendering (especially video playback),
-    // Qt's render thread gets stuck on the dead surface and the app
-    // freezes (ANR on resume).
+    // Stop playback while suspended: decoding video to a screen that is off
+    // only spends battery. (It once also avoided an Android ANR on the dead
+    // EGL surface, QTBUG-118231, fixed in Qt 6.9.)
     property bool appSuspended: false
 
     onVisibleChanged: {
@@ -287,7 +289,6 @@ T.Page {
                 // Destroy video decoder to stop rendering to dead EGL surface
                 if (mediaPlayerLoader.active) {
                     screensaverPage.stopVideoPlayer()
-                    mediaPlayerLoader.active = false
                 }
                 imageDisplayTimer.stop()
                 gradientAnimation.running = false
@@ -326,20 +327,7 @@ T.Page {
     function stopVideoPlayer() {
         currentVideoLoaded = false
         pendingVideoSource = ""
-        if (ScreensaverService.isRemoteClient && mediaPlayerLoader.item) {
-            // Qt 6.12 Wasm appends a video element per output but does not remove
-            // it on destruction (qwasmvideooutput.cpp:107-116,566-599).
-            // Reuse this output across videos and images to bound that growth.
-            // qmllint disable missing-property
-            // Pause before stop: Qt's Wasm stop removes the DOM node without
-            // pausing unless pause was requested (qwasmvideooutput.cpp:320-354).
-            mediaPlayerLoader.item.player.pause()
-            mediaPlayerLoader.item.player.stop()
-            mediaPlayerLoader.item.player.source = ""
-            // qmllint enable missing-property
-        } else {
-            mediaPlayerLoader.active = false
-        }
+        mediaPlayerLoader.active = false
     }
 
     function acceptMedia(media) {
@@ -362,11 +350,17 @@ T.Page {
             mediaPlaying = true
             videoSkipCount = 0
 
-            if (useFirstImage)
-                imageDisplay1.source = source
-            else
-                imageDisplay2.source = source
+            const slot = useFirstImage ? imageDisplay1 : imageDisplay2
             currentImageSource = source
+            // A native source is the file's own URL, so a random pick can hand a
+            // slot the image it already holds. An unchanged url emits no
+            // statusChanged, which stopped the rotation for good.
+            if (slot.source.toString() === source) {
+                WebDebugLogger.debug("Screensaver", "ScreensaverPage", ["Image slot already holds the next pick, restarting its countdown:", source].map(String).join(" "))
+                imageSlotSettled(slot)
+            } else {
+                slot.source = source
+            }
         } else if (videoDecoderBroken) {
             // Native decoder capability is host-local. A browser attempts its
             // own decoder and skips failed media without changing the host cache.
@@ -451,8 +445,7 @@ T.Page {
                     // that survives both Loader destruction and full page teardown.
                     // Stop playing videos to prevent the leak from reaching SIGBUS.
                     // The screensaver stays visible with the fallback gradient.
-                    pendingVideoSource = ""
-                    mediaPlayerLoader.active = false
+                    stopVideoPlayer()
                     mediaPlaying = false
                     return
                 }
@@ -470,15 +463,6 @@ T.Page {
                 // Setting active=false destroys the MediaPlayer; onItemChanged
                 // fires when item becomes null, then re-activates the Loader.
                 pendingVideoSource = source
-                if (ScreensaverService.isRemoteClient && mediaPlayerLoader.item) {
-                    // Source replacement uses the existing HTML element:
-                    // qwasmvideooutput.cpp:406-436 in Qt 6.12.
-                    // qmllint disable missing-property
-                    mediaPlayerLoader.item.player.source = source
-                    mediaPlayerLoader.item.player.play()
-                    // qmllint enable missing-property
-                    return
-                }
                 mediaPlayerLoader.active = false
                 // If no previous item existed (first play), activate directly
                 if (!mediaPlayerLoader.item) {
@@ -532,6 +516,27 @@ T.Page {
 
         // Try next cached media
         playNextMedia()
+    }
+
+    // A lone image leaves the countdown stopped; a second one arriving while it
+    // shows changes no image status, so nothing else would start it.
+    function resumeImageRotation(): void {
+        const slot = useFirstImage ? imageDisplay1 : imageDisplay2
+        if (mediaPlaying && isCurrentItemImage && !imageDisplayTimer.running && slot.status === Image.Ready)
+            imageSlotSettled(slot)
+    }
+
+    function imageSlotSettled(slot: Image): void {
+        const url = slot.source.toString()
+        if (url.length === 0)
+            return
+        if (slot.status === Image.Ready) {
+            const active = slot === (useFirstImage ? imageDisplay1 : imageDisplay2)
+            if (active && (ScreensaverService.state.itemCount > 1 || ScreensaverService.state.personalMediaCount > 1))
+                imageDisplayTimer.restart()
+        } else if (slot.status === Image.Error) {
+            handleImageFailure(url)
+        }
     }
 
     function handleImageFailure(source) {
@@ -600,8 +605,8 @@ T.Page {
                     if (mediaStatus === MediaPlayer.LoadedMedia || mediaStatus === MediaPlayer.BufferedMedia) {
                         screensaverPage.currentVideoLoaded = true
                     } else if (mediaStatus === MediaPlayer.EndOfMedia) {
-                        // Qt 6.12 Wasm maps HTML "emptied" (including load/source
-                        // replacement) to EndOfMedia: qwasmvideooutput.cpp:825-834.
+                        // Qt 6.12 Wasm maps HTML "emptied" to EndOfMedia, including on
+                        // load (qwasmvideooutput.cpp:846-847; QTBUG-151769, fixed in 6.13).
                         // Do not consume the new host ticket before it has played.
                         if (ScreensaverService.isRemoteClient
                                 && (!screensaverPage.currentVideoLoaded || duration <= 0 || position < duration))
@@ -650,7 +655,7 @@ T.Page {
             // Inline sourceComponent — see handleVideoFailure for why this is not extracted.
             // qmllint disable missing-property
             item.player.videoOutput = item.output
-            // Mute after attaching the video surface and before playback. Qt 6.12's
+            // Mute after attaching the video surface and before playback (QTBUG-152549). Qt 6.12's
             // Wasm backend binds its HTML element in qwasmmediaplayer.cpp:275-277;
             // qwasmaudiooutput.cpp:45-50 applies this change to that element.
             item.player.audioOutput.muted = true
@@ -678,15 +683,7 @@ T.Page {
                 NumberAnimation { duration: 2000; easing.type: Easing.InOutQuad }
             }
 
-            onStatusChanged: {
-                if (status === Image.Ready && screensaverPage.useFirstImage && source.toString().length > 0) {
-                    // Image loaded — only cycle if there are multiple items to show
-                    if (ScreensaverService.state.itemCount > 1 || ScreensaverService.state.personalMediaCount > 1)
-                        imageDisplayTimer.restart()
-                } else if (status === Image.Error) {
-                    screensaverPage.handleImageFailure(source.toString())
-                }
-            }
+            onStatusChanged: screensaverPage.imageSlotSettled(imageDisplay1)
         }
 
         Image {
@@ -700,14 +697,7 @@ T.Page {
                 NumberAnimation { duration: 2000; easing.type: Easing.InOutQuad }
             }
 
-            onStatusChanged: {
-                if (status === Image.Ready && !screensaverPage.useFirstImage && source.toString().length > 0) {
-                    if (ScreensaverService.state.itemCount > 1 || ScreensaverService.state.personalMediaCount > 1)
-                        imageDisplayTimer.restart()
-                } else if (status === Image.Error) {
-                    screensaverPage.handleImageFailure(source.toString())
-                }
-            }
+            onStatusChanged: screensaverPage.imageSlotSettled(imageDisplay2)
         }
     }
 
@@ -1073,7 +1063,6 @@ T.Page {
     StackView.onRemoved: {
         WebDebugLogger.debug("Screensaver", "ScreensaverPage", ["Waking: restoring brightness and cleaning up"].map(String).join(" "))
         stopVideoPlayer()
-        mediaPlayerLoader.active = false
         mediaPlaying = false
         if (currentMediaTicket.length > 0) {
             ScreensaverService.markPlayed(currentMediaTicket)

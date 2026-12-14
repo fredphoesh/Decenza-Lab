@@ -4,6 +4,8 @@
 #include <QObject>
 #include <QString>
 
+class DiFluidUpdateLink;
+
 /**
  * Abstract base for refractometer drivers.
  *
@@ -33,6 +35,9 @@ class RefractometerDevice : public QObject {
     // Connections-page toggle was offered for an R1 — which persisted the setting and
     // did nothing on the device, forever, with no feedback.
     Q_PROPERTY(bool supportsAutoTest READ supportsAutoTest CONSTANT)
+    // The last level the device reported, kept after it disconnects; -1 if it never has.
+    Q_PROPERTY(int batteryLevel READ batteryLevel NOTIFY batteryChanged)
+    Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY batteryChanged)
 
 public:
     using QObject::QObject;
@@ -43,6 +48,12 @@ public:
     // hardware fault (R2 has an explicit out-of-range sentinel that lands
     // in the TDS field, R1 doesn't but the gate still catches bad decrypts).
     static constexpr double MAX_PLAUSIBLE_TDS = 35.0;
+
+    // errorOccurred() text for failures every model reports alike.
+    static constexpr const char* NO_LIQUID_ERROR = "No liquid detected";
+    static constexpr const char* BEYOND_RANGE_ERROR = "Beyond range";
+    static constexpr const char* NO_RESPONSE_ERROR =
+        "The refractometer stopped responding. Check it is switched on and in range, then try again.";
 
     virtual bool isConnected() const = 0;
     virtual double tds() const = 0;
@@ -59,6 +70,9 @@ public:
     Q_INVOKABLE virtual void setAutoTest(bool enabled) { Q_UNUSED(enabled); }
     // Whether this device supports Auto Test at all — drives whether UI offers it.
     Q_INVOKABLE virtual bool supportsAutoTest() const { return false; }
+
+    virtual int batteryLevel() const { return -1; }
+    virtual bool batteryCharging() const { return false; }
 
     // How many tests a DEVICE-INITIATED measurement takes. Distinct from
     // requestAveragedMeasurement(), which averages a run we asked for: this governs
@@ -84,6 +98,9 @@ public:
         requestMeasurement();
     }
 
+    // The driver's hook for a WiFi firmware update, or null when it has none.
+    virtual DiFluidUpdateLink* difluidUpdateLink() { return nullptr; }
+
 signals:
     void connectedChanged();
     void tdsChanged(double tds);
@@ -91,6 +108,7 @@ signals:
     void measuringChanged();
     void nameChanged();
     void autoTestChanged();
+    void batteryChanged();
     // Actual run boundaries, including device-initiated runs and unsuccessful ends.
     // Drivers without these events retain measuringChanged/measurementComplete.
     void measurementStarted();
@@ -101,5 +119,7 @@ signals:
     // without putting a half-finished average where a final reading belongs.
     void averageProgress(int completed, int total);
     void errorOccurred(const QString& error);
+    // The device answered at connect, but not as this driver expects.
+    void connectFailed(const QString& error);
     void logMessage(const QString& message);
 };

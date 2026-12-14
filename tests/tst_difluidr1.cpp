@@ -37,14 +37,13 @@ const QByteArray kSalt = hexToBytes("B8 D6 1B B5 DC 1A 03 8A 06 5E 15 09");
 QByteArray encryptUnderTestKey(const QByteArray& plaintext,
                                const std::array<uint8_t, 16>& key) {
     Q_ASSERT(plaintext.size() == 16);
-    // Round-trip via decrypt(encrypt(...)) would be easier but we want the
-    // ciphertext on its own; reuse buildDoWriteFrame's encryption helper.
-    // Easier: encrypt by feeding plaintext through encryptBlock directly.
+    // One block of CBC under a zero IV is the ECB block the R1 sends.
     QByteArray ct(16, Qt::Uninitialized);
-    decenza::aes128::encryptBlock(
-        key,
+    const bool ok = decenza::aes128::encryptCbc(
+        key, decenza::aes128::Iv{},
         reinterpret_cast<const uint8_t*>(plaintext.constData()),
-        reinterpret_cast<uint8_t*>(ct.data()));
+        reinterpret_cast<uint8_t*>(ct.data()), 16);
+    Q_ASSERT(ok);
     return ct;
 }
 
@@ -94,14 +93,6 @@ private slots:
         QCOMPARE(raw, -0.71);
     }
 
-    void buildDoWrite_matchesIssueVector() {
-        const auto key = DiFluidR1::deriveKey(kSalt);
-        const QByteArray frame = DiFluidR1::buildDoWriteFrame(-0.57, QByteArrayLiteral("TDS"), key);
-        const QByteArray expected =
-            hexToBytes("06 16 46 56 D7 95 B8 83 3E 06 C0 B0 3E B9 22 BA 75");
-        QCOMPARE(frame, expected);
-    }
-
     void parsePlaintext_rejectsWrongSize() {
         QByteArray pt(15, '\0');
         double t = 0, b = 0, r = 0, s = 0;
@@ -131,15 +122,6 @@ private slots:
         QCOMPARE(key[4], uint8_t(0xFE));
         QCOMPARE(key[5], uint8_t(0xFE));
         for (int i = 6; i < 16; ++i) QCOMPARE(key[i], uint8_t(0xAA));
-    }
-
-    void isR1Device_recognizesPrefix() {
-        QVERIFY(DiFluidR1::isR1Device("DFT_TDJ_301033"));
-        QVERIFY(DiFluidR1::isR1Device("dft_tdj_001"));  // case-insensitive
-        QVERIFY(!DiFluidR1::isR1Device("R2 Extract"));
-        QVERIFY(!DiFluidR1::isR1Device("DiFluid R2"));
-        QVERIFY(!DiFluidR1::isR1Device("difluid"));      // microbalance scale
-        QVERIFY(!DiFluidR1::isR1Device(""));
     }
 
     // === Driver behavior — gates and state machine ===

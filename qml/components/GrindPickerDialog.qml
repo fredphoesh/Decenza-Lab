@@ -188,7 +188,14 @@ DecenzaDialog {
         return null
     }
 
-    function _snapTo(tumbler, index) {
+    // Screen-reader swipe up/down on a wheel: the one-row move a sighted user
+    // gets by tapping. QQuickTumbler implements no accessibility at all
+    // (QTBUG-124263), so without these the hand-set Slider role is read-only.
+    function _nudge(tumbler: Tumbler, delta: int): void {
+        tumbler.currentIndex = Math.max(0, Math.min(tumbler.count - 1, tumbler.currentIndex + delta))
+    }
+
+    function _snapTo(tumbler: Tumbler, index: int): void {
         // An empty wheel has nothing to snap to (assigning would force -1).
         if (tumbler.count <= 0)
             return
@@ -223,12 +230,10 @@ DecenzaDialog {
         // StrictlyEnforceRange re-animates — a visible tug-of-war. Positioned
         // first, the currentIndex assignment is a zero-distance move.
         //
-        // The assignment is the expensive line, not the positioning. Timed on a
-        // Samsung SM-X210 it ran 629-643 ms against 16 ms for the traversal, and
-        // the disarm above was confirmed applied and never re-armed
-        // (highlightMoveDuration 0, highlightMoveVelocity -1, read back after the
-        // call). What made it cheap was shrinking the model — see
-        // GrindRowSource.grindWindowSteps. Measure there, not here.
+        // The assignment was the expensive line: 629-643 ms on a Samsung SM-X210
+        // against 16 ms for the traversal. It built ~197 rows at zero height
+        // (see wheelDelegate's implicitHeight); with rows sized, a Qt-only
+        // repro builds one. Not yet re-timed on the tablet.
         if (lv)
             lv.positionViewAtIndex(index, ListView.Center)
         tumbler.currentIndex = index
@@ -371,6 +376,14 @@ DecenzaDialog {
             id: wheelRow
             required property var modelData
             required property int index
+            // Tumbler sizes its rows, except those created inside its own
+            // currentIndex assignment (ignoreSignals, qquicktumbler.cpp:142,
+            // :773-775). With _snapTo's highlightMoveDuration 0 and a fractional
+            // row height (57.4 px on Mark's tablet) that call builds ~197 rows;
+            // at height 0 they later grow under the finger and the selection
+            // jumps ~197 rows (#2253, QTBUG-152903).
+            implicitHeight: Tumbler.tumbler
+                ? Tumbler.tumbler.availableHeight / Tumbler.tumbler.visibleItemCount : 0
             readonly property real _dist: Math.abs(Tumbler.displacement)
             readonly property bool _centered: _dist < 0.5
             // An un-committed RPM anchor renders muted rather than accented —
@@ -378,6 +391,13 @@ DecenzaDialog {
             // delegate can stay shared between both wheels.
             readonly property bool _placeholder:
                 Tumbler.tumbler === rpmTumbler && root._rpmPlaceholder
+            // Tap a visible row to select it (#2254). A drag past the threshold
+            // cancels the tap, so the wheel still scrolls. Done's RPM gate sees
+            // the move through _rpmSnapIndex, as it does for a keyboard step.
+            TapHandler {
+                onTapped: if (wheelRow.Tumbler.tumbler)
+                              wheelRow.Tumbler.tumbler.currentIndex = wheelRow.index
+            }
             Text {
                 anchors.centerIn: parent
                 text: String(wheelRow.modelData.value)
@@ -497,6 +517,8 @@ DecenzaDialog {
                         delegate: wheelDelegate
                         Accessible.role: Accessible.Slider
                         Accessible.name: TranslationManager.translate("grind.quickSelect.label", "Grind")
+                        Accessible.onIncreaseAction: root._nudge(grindTumbler, 1)
+                        Accessible.onDecreaseAction: root._nudge(grindTumbler, -1)
                         // Announce the SELECTED value, not just the column
                         // name (see the RPM wheel below).
                         Accessible.description: (root._grindRows.length > 0
@@ -520,6 +542,8 @@ DecenzaDialog {
                         onMovingChanged: if (rpmTumbler.moving) root._rpmTouched = true
                         Accessible.role: Accessible.Slider
                         Accessible.name: TranslationManager.translate("grind.quickSelect.rpmLabel", "RPM")
+                        Accessible.onIncreaseAction: root._nudge(rpmTumbler, 1)
+                        Accessible.onDecreaseAction: root._nudge(rpmTumbler, -1)
                         // Announce the SELECTED value, not just the column
                         // name — a screen-reader user spinning the wheel is
                         // otherwise told nothing about what they landed on.

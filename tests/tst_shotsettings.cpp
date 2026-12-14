@@ -180,7 +180,6 @@ private slots:
         QCOMPARE(f.device.commandedHotWaterTempC(), -1.0);
         QCOMPARE(f.device.commandedHotWaterVolMl(), -1);
         QCOMPARE(f.device.commandedGroupTargetC(), -1.0);
-        QCOMPARE(f.device.lastShotSettingsWriteMs(), qint64(0));
     }
 
     void commandedValuesTrackedOnWrite() {
@@ -191,7 +190,6 @@ private slots:
         QCOMPARE(f.device.commandedHotWaterTempC(), 80.0);
         QCOMPARE(f.device.commandedHotWaterVolMl(), 200);
         QCOMPARE(f.device.commandedGroupTargetC(), 93.0);
-        QVERIFY(f.device.lastShotSettingsWriteMs() > 0);
 
         // Subsequent write overwrites — latest command wins.
         f.device.setShotSettings(0, 60, 90, 150, 88.0);
@@ -295,7 +293,6 @@ private slots:
         QCOMPARE(f.device.commandedHotWaterTempC(), -1.0);
         QCOMPARE(f.device.commandedHotWaterVolMl(), -1);
         QCOMPARE(f.device.commandedGroupTargetC(), -1.0);
-        QCOMPARE(f.device.lastShotSettingsWriteMs(), qint64(0));
         QCOMPARE(f.device.deviceSteamTargetC(), -1.0);
         QCOMPARE(f.device.deviceSteamDurationSec(), -1);
         QCOMPARE(f.device.deviceHotWaterTempC(), -1.0);
@@ -516,6 +513,29 @@ private slots:
         f.device.clearCommandQueue();
 
         QCOMPARE(f.device.pendingShotSettingsWrites(), qsizetype(0));
+    }
+
+    void droppedHeaterWriteCanBeRetried_data() {
+        QTest::addColumn<bool>("sleep");
+        QTest::newRow("shot start") << false;
+        QTest::newRow("sleep") << true;
+    }
+
+    void droppedHeaterWriteCanBeRetried() {
+        QFETCH(bool, sleep);
+        TestFixture f;
+        const auto payload = f.callAndCapture(160, 43, 76, 0, 88.0);
+        QVERIFY(!payload.isEmpty());
+        f.transport.pendingQueueSize = 2;
+        if (sleep)
+            f.device.goToSleep();
+        else
+            f.device.clearCommandQueue();
+
+        QVERIFY(f.device.shotSettingsNeedRetry());
+        QCOMPARE(f.callAndCapture(160, 43, 76, 0, 88.0), payload);
+        QVERIFY(!f.device.shotSettingsNeedRetry());
+        QCOMPARE(f.device.pendingShotSettingsWrites(), qsizetype(1));
     }
 
     void disconnectClearsUnconfirmedWrites() {

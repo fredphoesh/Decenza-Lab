@@ -1,6 +1,24 @@
 #include "recipecontextservice.h"
+#include "qmlvariant.h"
 #include "core/wateramount.h"
 #include "core/brewbaseline.h"
+#include "core/steamcalculations.h"
+
+int RecipeContextService::presetIndex(const QVariantList& presets, const QString& name) const
+{
+    return SteamCalculations::indexOfName(presets, name);
+}
+
+bool RecipeContextService::presetNamed(const QVariantMap& preset, const QString& name) const
+{
+    return SteamCalculations::presetNamed(preset, name);
+}
+
+bool RecipeContextService::presetNameTaken(const QVariantList& presets, const QString& name,
+                                           int ignoreIndex) const
+{
+    return SteamCalculations::nameTakenIn(presets, name, ignoreIndex);
+}
 
 QVariantMap RecipeContextService::waterVesselSnapshot(const QVariantMap& water, const QVariantMap& preset) const
 {
@@ -185,7 +203,7 @@ void RecipeContextService::setPreference(const QString& requestId, const QString
         return;
     }
     m_pendingPreferences.insert(requestId, name);
-    m_state->setPreference(requestId, name, value, expectedRevision);
+    m_state->setPreference(requestId, name, QmlVariant::unwrap(value), expectedRevision);
 }
 
 void RecipeContextService::executePresetEdit(const QString& requestId, const QString& domain,

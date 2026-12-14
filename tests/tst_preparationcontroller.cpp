@@ -81,7 +81,7 @@ class tst_PreparationController : public QObject
 
         void addTestPitcher()
         {
-            settings.brew()->addSteamPitcherPreset(QStringLiteral("Test pitcher"), 20, 20, 160.0);
+            settings.brew()->tryAddSteamPitcherPreset(QStringLiteral("Test pitcher"), 20, 20, 160.0);
             settings.brew()->setSteamPitcherWeight(0, 50.0);
             settings.brew()->setSteamPitcherCalibration(0, 100.0);
             settings.brew()->setSelectedSteamCup(0);
@@ -124,13 +124,14 @@ private slots:
         DiagnosticCapture capture({QStringLiteral("[Steam]")});
         f.advance(1);
         f.setWeight(150.0);
-        f.advance(1200);
+        f.advance(600);
         f.setWeight(150.2);
-        f.advance(1300);
+        QCOMPARE(capture.lines().filter(QStringLiteral("Milk captured")).size(), 0);
+        f.advance(400);
         const auto captured = capture.lines().filter(QStringLiteral("Milk captured"));
         QCOMPARE(captured.size(), 1);
         QVERIFY(captured.first().contains(QStringLiteral("scaleSample=150.2 captureRaw=150.2")));
-        QVERIFY(captured.first().contains(QStringLiteral("samples=2 windowMs=2500 ageMs=1300 range=150.0..150.2")));
+        QVERIFY(captured.first().contains(QStringLiteral("samples=2 windowMs=1000 ageMs=400 range=150.0..150.2")));
         QVERIFY(captured.first().contains(QStringLiteral("tareBaseline=0 tareNow=0")));
         f.setWeight(0.0);
         f.advance(1000);
@@ -148,11 +149,11 @@ private slots:
         DiagnosticCapture capture({QStringLiteral("[Steam]")});
         f.advance(1);
         f.setWeight(90.0); // 40 g net is below the 50 g minimum.
-        f.advance(2500);
+        f.advance(1000);
         const auto rejected = capture.lines().filter(QStringLiteral("Milk load rejected"));
         QCOMPARE(rejected.size(), 1);
         QVERIFY(rejected.first().contains(QStringLiteral("net=40.0")));
-        QVERIFY(rejected.first().contains(QStringLiteral("samples=1 windowMs=2500 ageMs=2500 range=90.0..90.0")));
+        QVERIFY(rejected.first().contains(QStringLiteral("samples=1 windowMs=1000 ageMs=1000 range=90.0..90.0")));
     }
 
     void modeSelectionDoesNotStartMachineAndOperatingRejectsChanges()
@@ -262,7 +263,7 @@ private slots:
         f.captureMilk();
         QVERIFY(f.preparation.startMilkAttempt(kIdleRow));
         QCOMPARE(f.preparation.sessionMeasuredMilkG(), 100.0);
-        f.settings.brew()->addSteamPitcherPreset(QStringLiteral("Second pitcher"), 20, 20, 160.0);
+        f.settings.brew()->tryAddSteamPitcherPreset(QStringLiteral("Second pitcher"), 20, 20, 160.0);
         f.settings.brew()->setSteamPitcherWeight(1, secondEmptyG);
         f.settings.brew()->setSelectedSteamCup(1);
         QVERIFY(f.preparation.milkAttemptOpen());
@@ -505,6 +506,15 @@ private slots:
         QCOMPARE(f.settings.brew()->lastSteamPitcherName(), QStringLiteral("Test pitcher"));
         QCOMPARE(f.settings.brew()->lastSteamPourMilkG(), 100.0);
         QVERIFY(f.preparation.milkTimeLocked());
+        QVERIFY(f.preparation.steamPourRecorded());
+
+        // An unweighed steam leaves the old pour in settings, but not as this steam's.
+        f.device.setSimulatedState(DE1::State::Steam, DE1::SubState::Steaming);
+        QTRY_VERIFY(!f.preparation.steamPourRecorded());
+        f.device.setSimulatedState(DE1::State::Idle, DE1::SubState::Ready);
+        QTRY_VERIFY(f.machine.phase() != MachineState::Phase::Steaming);
+        QVERIFY(!f.preparation.steamPourRecorded());
+        QCOMPARE(f.settings.brew()->lastSteamPourMilkG(), 100.0);
     }
 
     void steamStartUsesCapturedMilkOnce()
@@ -697,7 +707,7 @@ private slots:
             QVERIFY(f.preparation.selectMode(QStringLiteral("steam")));
         } else if (milkState == QLatin1String("otherPitcher")) {
             // The pitcher still on the scale has not settled as the new one.
-            f.settings.brew()->addSteamPitcherPreset(QStringLiteral("Second pitcher"), 20, 20, 160.0);
+            f.settings.brew()->tryAddSteamPitcherPreset(QStringLiteral("Second pitcher"), 20, 20, 160.0);
             f.settings.brew()->setSteamPitcherWeight(1, 40.0);
             f.settings.brew()->setSelectedSteamCup(1);
         }

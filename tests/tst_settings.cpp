@@ -632,15 +632,14 @@ private slots:
         QCOMPARE(m_settings.brew()->ignoreVolumeWithScale(), !original);
     }
 
-    void dyeBeanBaseLinkRoundTripAndClear() {
+    void dyeBeanBaseLinkRoundTrip() {
         m_settings.dye()->setDyeBeanBaseId("5188");
         m_settings.dye()->setDyeBeanBaseData("{\"id\":\"5188\",\"origin\":\"Colombia\"}");
         QCOMPARE(m_settings.dye()->dyeBeanBaseId(), QString("5188"));
         QVERIFY(m_settings.dye()->dyeBeanBaseData().contains("Colombia"));
 
-        m_settings.dye()->clearBeanBaseLink();
-        QCOMPARE(m_settings.dye()->dyeBeanBaseId(), QString());
-        QCOMPARE(m_settings.dye()->dyeBeanBaseData(), QString());
+        m_settings.dye()->setDyeBeanBaseId(QString());
+        m_settings.dye()->setDyeBeanBaseData(QString());
     }
 
     void dyeBagAndEquipmentIdentityExcludedFromExport() {
@@ -684,7 +683,8 @@ private slots:
         QCOMPARE(m_settings.dye()->dyeGrinderModel(), grinderBefore);
         QCOMPARE(m_settings.dye()->dyeGrinderSetting(), grindBefore);
 
-        m_settings.dye()->clearBeanBaseLink();
+        m_settings.dye()->setDyeBeanBaseId(QString());
+        m_settings.dye()->setDyeBeanBaseData(QString());
     }
 
     // ==========================================
@@ -1170,10 +1170,10 @@ private slots:
 
         // The pitcher list carries the identical contract.
         const qsizetype pitchersBefore = m_settings.brew()->steamPitcherPresets().size();
-        m_settings.brew()->addSteamPitcherPreset("Duplicate Pitcher", 30, 150, 150.0);
+        m_settings.brew()->tryAddSteamPitcherPreset("Duplicate Pitcher", 30, 150, 150.0);
         QTest::ignoreMessage(QtWarningMsg,
             QRegularExpression(QStringLiteral("refusing a duplicate steam pitcher named")));
-        m_settings.brew()->addSteamPitcherPreset("duplicate pitcher", 45, 150, 150.0);
+        m_settings.brew()->tryAddSteamPitcherPreset("duplicate pitcher", 45, 150, 150.0);
         QCOMPARE(m_settings.brew()->steamPitcherPresets().size(), pitchersBefore + 1);
     }
 
@@ -1301,7 +1301,7 @@ private slots:
 
     void steamPitcherPresetTemperatureRoundTrip() {
         // Per-pitcher steam temperature must survive an export -> import cycle.
-        m_settings.brew()->addSteamPitcherPreset("Latte", 45, 150, 135.0);
+        m_settings.brew()->tryAddSteamPitcherPreset("Latte", 45, 150, 135.0);
         const int idx = m_settings.brew()->steamPitcherCount() - 1;
 
         QJsonObject bundle = SettingsSerializer::exportToJson(&m_settings, false);
@@ -1320,7 +1320,7 @@ private slots:
     void effectiveSteamDurationSecFallsBackToBaseDuration() {
         // Weight-timed steaming OFF: scaledSteamTime() always yields 0, so the
         // effective duration must be the preset's fixed duration, not 0.
-        m_settings.brew()->addSteamPitcherPreset("Latte", 45, 150, 135.0);
+        m_settings.brew()->tryAddSteamPitcherPreset("Latte", 45, 150, 135.0);
         const int idx = m_settings.brew()->steamPitcherCount() - 1;
         QVERIFY(m_settings.brew()->tryCalibrateSteamPitcher(idx, QString(), 300.0, 45.0)
                 == SettingsBrew::PresetMutationResult::Applied);
@@ -1334,7 +1334,7 @@ private slots:
     void effectiveSteamDurationSecClampsScaledTime() {
         // The scaled path is clamped to [5,120]s; a large rate × milk product
         // must cap at 120, not program a multi-minute steam.
-        m_settings.brew()->addSteamPitcherPreset("Jug", 30, 150, 135.0);
+        m_settings.brew()->tryAddSteamPitcherPreset("Jug", 30, 150, 135.0);
         const int idx = m_settings.brew()->steamPitcherCount() - 1;
         QVERIFY(m_settings.brew()->tryCalibrateSteamPitcher(idx, QString(), 100.0, 30.0)
                 == SettingsBrew::PresetMutationResult::Applied);  // 0.30 s/g; also enables the toggle
@@ -1349,7 +1349,7 @@ private slots:
         // An enabled preset with no positive duration is corrupt (hand-edited or a
         // failed import). The helper must warn — loud and greppable — and still
         // return 0 rather than inventing a time.
-        m_settings.brew()->addSteamPitcherPreset("Corrupt", 0, 150, 135.0);
+        m_settings.brew()->tryAddSteamPitcherPreset("Corrupt", 0, 150, 135.0);
         const int idx = m_settings.brew()->steamPitcherCount() - 1;
 
         QTest::ignoreMessage(QtWarningMsg,
@@ -1360,7 +1360,7 @@ private slots:
     void effectiveSteamDurationSecUsesScaledTimeWhenAvailable() {
         // Weight-timed steaming ON + the pitcher's rate + positive milk: the scaled
         // value wins over the base duration.
-        m_settings.brew()->addSteamPitcherPreset("Latte", 30, 150, 135.0);
+        m_settings.brew()->tryAddSteamPitcherPreset("Latte", 30, 150, 135.0);
         const int idx = m_settings.brew()->steamPitcherCount() - 1;
         QVERIFY(m_settings.brew()->tryCalibrateSteamPitcher(idx, QString(), 200.0, 30.0)
                 == SettingsBrew::PresetMutationResult::Applied);  // 0.15 s/g; also enables the toggle
@@ -1391,7 +1391,7 @@ private slots:
         // Calibrated preset, weight-timing ON, but no milk available (no scale, nothing
         // captured): must yield the base duration — not 0, and not the 5s clamp floor.
         // The SteamItem popup tap relies on exactly this cell when tapped scale-less.
-        m_settings.brew()->addSteamPitcherPreset("Latte", 45, 150, 135.0);
+        m_settings.brew()->tryAddSteamPitcherPreset("Latte", 45, 150, 135.0);
         const int idx = m_settings.brew()->steamPitcherCount() - 1;
         m_settings.brew()->setSteamPitcherCalibration(idx, 300.0);  // also enables the toggle
 
@@ -1401,7 +1401,7 @@ private slots:
     void effectiveSteamDurationSecFallsBackWhenUncalibrated() {
         // Weight-timing on but this pitcher has no rate: the base duration, not 0.
         m_settings.brew()->setMilkAutoCaptureEnabled(true);
-        m_settings.brew()->addSteamPitcherPreset("Cortado", 20, 150, 135.0);
+        m_settings.brew()->tryAddSteamPitcherPreset("Cortado", 20, 150, 135.0);
         const int idx = m_settings.brew()->steamPitcherCount() - 1;
 
         QCOMPARE(m_settings.brew()->effectiveSteamDurationSec(idx, 300.0), 20);
@@ -1410,9 +1410,9 @@ private slots:
     void eachPitcherScalesAtItsOwnRate() {
         auto* brew = m_settings.brew();
         brew->setMilkAutoCaptureEnabled(true);
-        brew->addSteamPitcherPreset("Whole milk", 30, 150, 135.0);
+        brew->tryAddSteamPitcherPreset("Whole milk", 30, 150, 135.0);
         const int whole = brew->steamPitcherCount() - 1;
-        brew->addSteamPitcherPreset("Oat", 30, 150, 135.0);
+        brew->tryAddSteamPitcherPreset("Oat", 30, 150, 135.0);
         const int oat = whole + 1;
         QVERIFY(brew->trySetSteamPitcherSecondsPerGram(whole, "Whole milk", 0.14)
                 == SettingsBrew::PresetMutationResult::Applied);
@@ -1437,7 +1437,7 @@ private slots:
 
     void calibratingAPitcherSetsItsRateAndEnables() {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset("Latte", 30, 150, 135.0);
+        brew->tryAddSteamPitcherPreset("Latte", 30, 150, 135.0);
         const int idx = brew->steamPitcherCount() - 1;
         brew->setMilkAutoCaptureEnabled(false);
 
@@ -1467,7 +1467,7 @@ private slots:
         auto* brew = m_settings.brew();
         const QString origName = brew->lastSteamPitcherName();
         const auto restore = qScopeGuard([&] { brew->setLastSteamPitcherName(origName); });
-        brew->addSteamPitcherPreset("Oat", 30, 150, 135.0);
+        brew->tryAddSteamPitcherPreset("Oat", 30, 150, 135.0);
         const int oat = brew->steamPitcherCount() - 1;
         brew->setLastSteamPitcherName("Oat");
 
@@ -1482,7 +1482,7 @@ private slots:
 
     void newPitcherRateComesFromTheSelectedPitcher() {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset("Flat white", 30, 150, 135.0);
+        brew->tryAddSteamPitcherPreset("Flat white", 30, 150, 135.0);
         const int small = brew->steamPitcherCount() - 1;
         QVERIFY(brew->trySetSteamPitcherSecondsPerGram(small, "Flat white", 0.14)
                 == SettingsBrew::PresetMutationResult::Applied);
@@ -1550,9 +1550,9 @@ private slots:
 
     void pitcherSteamRatesRoundTrip() {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset("Whole milk", 30, 150, 135.0);
+        brew->tryAddSteamPitcherPreset("Whole milk", 30, 150, 135.0);
         const int whole = brew->steamPitcherCount() - 1;
-        brew->addSteamPitcherPreset("Oat", 30, 150, 135.0);
+        brew->tryAddSteamPitcherPreset("Oat", 30, 150, 135.0);
         QVERIFY(brew->trySetSteamPitcherSecondsPerGram(whole, "Whole milk", 0.14)
                 == SettingsBrew::PresetMutationResult::Applied);
         QVERIFY(brew->trySetSteamPitcherSecondsPerGram(whole + 1, "Oat", 0.18)
@@ -1593,7 +1593,7 @@ private slots:
     // would otherwise be asserting a stub.
     void applyingAPitcherWritesItsValuesToTheLiveSteamSettings() {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset(QStringLiteral("ApplyMe"), 42, 120, 133.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("ApplyMe"), 42, 120, 133.0);
         const int idx = brew->steamPitcherCount() - 1;
 
         QCOMPARE(brew->applySteamPitcherValues(idx, 0.0), SettingsBrew::PitcherApply::Applied);
@@ -1605,8 +1605,8 @@ private slots:
     void selectingPitcherSynchronizesTemperatureWithoutPage()
     {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset(QStringLiteral("Temp A"), 30, 120, 131.0);
-        brew->addSteamPitcherPreset(QStringLiteral("Temp B"), 40, 130, 142.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("Temp A"), 30, 120, 131.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("Temp B"), 40, 130, 142.0);
         const int tempA = brew->steamPitcherCount() - 2;
         const int tempB = tempA + 1;
 
@@ -1632,9 +1632,9 @@ private slots:
     void editingSelectedPitcherSynchronizesOnlyItsTemperature()
     {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset(QStringLiteral("Unselected"), 30, 120, 132.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("Unselected"), 30, 120, 132.0);
         const int unselected = brew->steamPitcherCount() - 1;
-        brew->addSteamPitcherPreset(QStringLiteral("Selected"), 40, 130, 143.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("Selected"), 40, 130, 143.0);
         const int selected = brew->steamPitcherCount() - 1;
         brew->setSelectedSteamCup(selected);
         QCOMPARE(brew->steamTemperature(), 143.0);
@@ -1654,7 +1654,7 @@ private slots:
     // by a GHC press. Writing zeros here would silently destroy that fallback.
     void applyingTheBuiltInHeaterOffWritesNoValues() {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset(QStringLiteral("Before"), 37, 110, 141.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("Before"), 37, 110, 141.0);
         brew->applySteamPitcherValues(brew->steamPitcherCount() - 1, 0.0);
 
         QCOMPARE(brew->applySteamPitcherValues(SettingsBrew::HeaterOffPitcherIndex, 0.0),
@@ -1666,7 +1666,7 @@ private slots:
 
     void applyingAStaleIndexWritesNothingAndSaysSo() {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset(QStringLiteral("Live"), 31, 105, 139.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("Live"), 31, 105, 139.0);
         brew->applySteamPitcherValues(brew->steamPitcherCount() - 1, 0.0);
 
         QCOMPARE(brew->applySteamPitcherValues(9999, 0.0), SettingsBrew::PitcherApply::Missing);
@@ -1687,7 +1687,7 @@ private slots:
 
         // Add a pitcher: the display slot moved, the stored selection did not,
         // and it still resolves to the built-in.
-        brew->addSteamPitcherPreset(QStringLiteral("Later"), 30, 150, 150.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("Later"), 30, 150, 150.0);
         QCOMPARE(brew->selectedSteamPitcher(), int(SettingsBrew::HeaterOffPitcherIndex));
         QVERIFY(brew->getSteamPitcherPreset(brew->selectedSteamPitcher())
                     .value("disabled").toBool());
@@ -1697,8 +1697,8 @@ private slots:
 
     void removingAPresetShiftsTheSelectionRatherThanClampingIt() {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset(QStringLiteral("R1"), 31, 150, 150.0);
-        brew->addSteamPitcherPreset(QStringLiteral("R2"), 32, 150, 151.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("R1"), 31, 150, 150.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("R2"), 32, 150, 151.0);
         const int r2 = brew->steamPitcherCount() - 1;
         const int r1 = r2 - 1;
         brew->setSelectedSteamCup(r2);
@@ -1768,7 +1768,7 @@ private slots:
 
     void removingTheSelectedPresetFallsBackToHeaterOff() {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset(QStringLiteral("Doomed"), 33, 150, 150.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("Doomed"), 33, 150, 150.0);
         const int doomed = brew->steamPitcherCount() - 1;
         brew->setSelectedSteamCup(doomed);
 
@@ -1780,8 +1780,8 @@ private slots:
 
     void removingAPresetShiftsTheParkedStandingPitcherToo() {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset(QStringLiteral("S1"), 34, 150, 150.0);
-        brew->addSteamPitcherPreset(QStringLiteral("S2"), 35, 150, 151.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("S1"), 34, 150, 150.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("S2"), 35, 150, 151.0);
         const int s2 = brew->steamPitcherCount() - 1;
         const int s1 = s2 - 1;
         brew->setStandingSteamPitcher(s2);        // as a recipe override would park it
@@ -1793,7 +1793,7 @@ private slots:
 
     void removingTheParkedStandingPitcherLandsItOnHeaterOff() {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset(QStringLiteral("Parked"), 36, 150, 150.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("Parked"), 36, 150, 150.0);
         const int parked = brew->steamPitcherCount() - 1;
         brew->setStandingSteamPitcher(parked);
 
@@ -1805,20 +1805,20 @@ private slots:
     // for years; the parked one had neither until the review asked why.
     void reorderingPresetsMovesTheParkedStandingPitcherWithThem() {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset(QStringLiteral("M1"), 37, 150, 150.0);
-        brew->addSteamPitcherPreset(QStringLiteral("M2"), 38, 150, 151.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("M1"), 37, 150, 150.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("M2"), 38, 150, 151.0);
         const int m2 = brew->steamPitcherCount() - 1;
         const int m1 = m2 - 1;
         brew->setStandingSteamPitcher(m2);
 
-        brew->moveSteamPitcherPreset(m2, m1);     // drag M2 above M1
+        brew->tryMoveSteamPitcherPreset(m2, QString(), m1, QString());  // drag M2 above M1
         QCOMPARE(brew->getSteamPitcherPreset(brew->standingSteamPitcher())
                      .value("name").toString(), QStringLiteral("M2"));
     }
 
     void recipePitcherSelectionDoesNotRestoreAnEarlierSelection() {
         auto* brew = m_settings.brew();
-        brew->addSteamPitcherPreset(QStringLiteral("RecipeOwn"), 45, 120, 135.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("RecipeOwn"), 45, 120, 135.0);
         const int pitcher = brew->steamPitcherCount() - 1;
         brew->setSelectedSteamCup(SettingsBrew::HeaterOffPitcherIndex);
         // A parked value from an older version must not be restored either.
@@ -1848,7 +1848,7 @@ private slots:
         QVERIFY(brew->steamPitcherPresets().at(rowBefore).toMap().value("builtin").toBool());
 
         QSignalSpy spy(brew, &SettingsBrew::selectedSteamPitcherDisplayIndexChanged);
-        brew->addSteamPitcherPreset(QStringLiteral("Extra"), 30, 150, 150.0);
+        brew->tryAddSteamPitcherPreset(QStringLiteral("Extra"), 30, 150, 150.0);
         QVERIFY(spy.count() > 0);        // the count moved the row: readers must hear it
         QCOMPARE(brew->selectedSteamPitcherDisplayIndex(), rowBefore + 1);
         QVERIFY(brew->steamPitcherPresets()
@@ -2404,53 +2404,61 @@ private slots:
 
     // ==========================================
     // Grind-quick-select catalog stepping (grind-quick-select widget):
-    // stepGrinderSetting routes numeric AND Compound "a+b" grinders through the
-    // catalog pipeline.
+    // stepGrinderSettingRange routes numeric AND Compound "a+b" grinders
+    // through the catalog pipeline.
     // ==========================================
+
+    // One row of the picker's wheel: `delta` linear units from `current`.
+    static QString stepOne(SettingsDye* dye, const QString& brand, const QString& model,
+                           const QString& current, double delta, int decimals = 1) {
+        const QStringList row = dye->stepGrinderSettingRange(brand, model, current, delta,
+                                                             1, 1, decimals);
+        return row.size() == 1 ? row.first() : QStringLiteral("<%1 rows>").arg(row.size());
+    }
 
     void stepGrinderSetting_numeric() {
         SettingsDye* dye = m_settings.dye();
         // Turin DF83V — NumericWithSuffix. Default decimals = 1.
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "20", 2.0), QString("22"));
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "20", -3.0), QString("17"));
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "20", 0.5), QString("20.5"));
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "20", 2.0), QString("22"));
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "20", -3.0), QString("17"));
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "20", 0.5), QString("20.5"));
         // Below zero is a VALID candidate on a plain-numeric grinder: a stepless
         // collar's zero is a user-set calibration reference (Niche Zero) and
         // finer-than-zero is a real dial position, so nothing is skipped
         // (replace-grind-inputs-with-picker; previously returned "").
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "1", -5.0), QString("-4"));
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "1", -5.0), QString("-4"));
         // Zero itself, and formatting on the way down, are unchanged.
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "2", -2.0), QString("0"));
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "2", -2.0), QString("0"));
         // Sub-0.5 step precision is honored, not truncated to a single decimal
         // (the grind widget's history-derived step goes to 2 decimals). Trailing
         // zeros stripped: 20.50 → "20.5".
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "20", 0.25, 2), QString("20.25"));
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "20", 0.05, 2), QString("20.05"));
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "20", 0.5, 2),  QString("20.5"));
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "20", 0.25, 2), QString("20.25"));
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "20", 0.05, 2), QString("20.05"));
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "20", 0.5, 2),  QString("20.5"));
         // decimals = 0 rounds to an integer label (20.25 → "20"); the decimals
         // arg is qBound(0, .., 3), so out-of-range values clamp rather than
         // producing garbage-length labels: -1 → 0 decimals, 9 → 3 decimals.
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "20", 0.25, 0),  QString("20"));
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "20", 0.25, -1), QString("20"));
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "20", 0.125, 9), QString("20.125"));
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "20", 0.25, 0),  QString("20"));
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "20", 0.25, -1), QString("20"));
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "20", 0.125, 9), QString("20.125"));
     }
 
     void stepGrinderSetting_compound() {
         SettingsDye* dye = m_settings.dye();
         // Eureka Mignon Specialita — Compound, 100 positions/rev. This is the
         // cohort the hand-rolled regex missed entirely (fell through to history).
-        QCOMPARE(dye->stepGrinderSetting("Eureka", "Mignon Specialita", "1+4", 1.0), QString("1+5"));
-        QCOMPARE(dye->stepGrinderSetting("Eureka", "Mignon Specialita", "1+4", -2.0), QString("1+2"));
+        QCOMPARE(stepOne(dye, "Eureka", "Mignon Specialita", "1+4", 1.0), QString("1+5"));
+        QCOMPARE(stepOne(dye, "Eureka", "Mignon Specialita", "1+4", -2.0), QString("1+2"));
         // Rev carry UP: 1+98 (=198) + 5 = 203 → 2+3.
-        QCOMPARE(dye->stepGrinderSetting("Eureka", "Mignon Specialita", "1+98", 5.0), QString("2+3"));
+        QCOMPARE(stepOne(dye, "Eureka", "Mignon Specialita", "1+98", 5.0), QString("2+3"));
         // Rev borrow DOWN across a revolution: 2+3 (=203) - 5 = 198 → 1+98. The
         // mirror of the carry case above — exercises floor() on the way down.
-        QCOMPARE(dye->stepGrinderSetting("Eureka", "Mignon Specialita", "2+3", -5.0), QString("1+98"));
+        QCOMPARE(stepOne(dye, "Eureka", "Mignon Specialita", "2+3", -5.0), QString("1+98"));
         // Below floor → "".
-        QCOMPARE(dye->stepGrinderSetting("Eureka", "Mignon Specialita", "0+2", -5.0), QString());
+        QCOMPARE(stepOne(dye, "Eureka", "Mignon Specialita", "0+2", -5.0), QString());
         // A compound grinder whose setting is recorded as a plain number keeps
         // the numeric form (NOT re-notated to "0+3.5") — output follows the input.
-        QCOMPARE(dye->stepGrinderSetting("Eureka", "Mignon Specialita", "2.5", 1.0, 2), QString("3.5"));
+        QCOMPARE(stepOne(dye, "Eureka", "Mignon Specialita", "2.5", 1.0, 2), QString("3.5"));
     }
 
     void stepGrinderSetting_negativeCandidates() {
@@ -2459,27 +2467,27 @@ private slots:
         // user-set calibration reference: finer than zero is a real dial
         // position, so the full ±window generates (replace-grind-inputs-with-
         // picker). At 0.25 with a 0.25 step, 5 steps down reaches -1.
-        QCOMPARE(dye->stepGrinderSetting("Niche", "Zero", "0.25", -1.25, 2), QString("-1"));
-        QCOMPARE(dye->stepGrinderSetting("Niche", "Zero", "0.25", -0.25, 2), QString("0"));
+        QCOMPARE(stepOne(dye, "Niche", "Zero", "0.25", -1.25, 2), QString("-1"));
+        QCOMPARE(stepOne(dye, "Niche", "Zero", "0.25", -0.25, 2), QString("0"));
         // A ±5-step probe around a positive anchor stays positive (6.75..9.25
         // at step 0.25) — the range the WEB datalist offers. The app wheel's
         // window is ±400 steps and deliberately reaches negatives from any
         // anchor; that is the guard-removal behaviour the assertions above
         // cover.
-        QCOMPARE(dye->stepGrinderSetting("Niche", "Zero", "8", -1.25, 2), QString("6.75"));
-        QCOMPARE(dye->stepGrinderSetting("Niche", "Zero", "8", 1.25, 2), QString("9.25"));
+        QCOMPARE(stepOne(dye, "Niche", "Zero", "8", -1.25, 2), QString("6.75"));
+        QCOMPARE(stepOne(dye, "Niche", "Zero", "8", 1.25, 2), QString("9.25"));
         // Click-indexed (Compound) grinders keep the skip, keyed on the
         // grinder's REGISTRY notation, not the current value's written form:
         // a Mignon logging plain "2.5" still refuses a negative candidate —
         // a negative linear position is meaningless on click-indexed hardware
         // however it is written.
-        QCOMPARE(dye->stepGrinderSetting("Eureka", "Mignon Specialita", "2.5", -3.0, 2), QString());
+        QCOMPARE(stepOne(dye, "Eureka", "Mignon Specialita", "2.5", -3.0, 2), QString());
     }
 
     void grinderIsClickIndexed_followsRegistryNotation() {
         SettingsDye* dye = m_settings.dye();
         // The QML numeric fallback re-checks the click-indexed skip through this
-        // (stepGrinderSetting's "" falls through to the JS branch, which would
+        // (stepGrinderSettingRange's "" falls through to the JS branch, which would
         // otherwise resurrect the refused negative for numeric-logging Mignons).
         QVERIFY(dye->grinderIsClickIndexed("Eureka", "Mignon Specialita"));
         QVERIFY(!dye->grinderIsClickIndexed("Niche", "Zero"));
@@ -2489,7 +2497,7 @@ private slots:
     void stepGrinderSetting_customGrinderFallsBack() {
         // A grinder not in the registry returns "" so the widget keeps its own
         // plain-numeric / letter / history fallback (unchanged behaviour).
-        QCOMPARE(m_settings.dye()->stepGrinderSetting("Acme", "NotReal", "20", 2.0), QString());
+        QCOMPARE(stepOne(m_settings.dye(), "Acme", "NotReal", "20", 2.0), QString());
     }
 
     void stepGrinderSetting_unparseableRegistryValueFallsBack() {
@@ -2498,9 +2506,9 @@ private slots:
         // number (a word, or empty/whitespace) returns "" — the caller then uses
         // its JS letter / history fallback rather than the catalog. Exercises the
         // parseGrinderSetting == nullopt branch that the happy-path tests skip.
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "fine", 2.0), QString());
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "", 2.0), QString());
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "   ", 2.0), QString());
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "fine", 2.0), QString());
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "", 2.0), QString());
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "   ", 2.0), QString());
     }
 
     // --- Font sizes: single source of truth + override reporting (#1469) -----
@@ -2587,9 +2595,9 @@ private slots:
         QTest::addColumn<int>("expectedEffective");
         // The `stored > 0` guard in effectiveFontSizes()/fontSizeOverrides() is the only
         // thing standing between a corrupt QSettings blob and pixelSize 0 (invisible
-        // text). Every one of these is reachable: getFontSize() returns 0 for a missing
-        // key, the web POST /api/theme/font takes a JSON body, and customFontSizes()
-        // round-trips through JSON where a string silently .toInt()s to 0.
+        // text). Every one of these is reachable: the web POST /api/theme/font takes a
+        // JSON body, and customFontSizes() round-trips through JSON where a string
+        // silently .toInt()s to 0.
         QTest::newRow("zero")        << QVariant(0)      << 14;
         QTest::newRow("negative")    << QVariant(-5)     << 14;
         QTest::newRow("non-numeric") << QVariant("big")  << 14;
@@ -2743,7 +2751,7 @@ private slots:
     // one's entry. Nothing else in the suite alternates grinders within one call
     // sequence, so nothing else can catch it.
     //
-    // Asserted through stepGrinderSetting() because the notation reached through
+    // Asserted through stepGrinderSettingRange() because the notation reached through
     // the memo is what the picker consumes, and the grinders below disagree
     // about it.
     void findEntryMemoDoesNotServeAStaleGrinder() {
@@ -2753,8 +2761,8 @@ private slots:
         // grinder if the key is ignored. Repeated to outlive a one-deep memo
         // that happens to be refreshed by the previous line.
         for (int i = 0; i < 3; ++i) {
-            QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "20", 2.0), QString("22"));
-            QCOMPARE(dye->stepGrinderSetting("Eureka", "Mignon Specialita", "1+4", 1.0),
+            QCOMPARE(stepOne(dye, "Turin", "DF83V", "20", 2.0), QString("22"));
+            QCOMPARE(stepOne(dye, "Eureka", "Mignon Specialita", "1+4", 1.0),
                      QString("1+5"));
         }
 
@@ -2767,8 +2775,8 @@ private slots:
         // positions/rev, so 0+29 stepped by 1 reaches 30 = a full revolution on
         // one and 30 into the first on the other.
         for (int i = 0; i < 3; ++i) {
-            QCOMPARE(dye->stepGrinderSetting("1Zpresso", "J-Max", "0+29", 1.0), QString("1+0"));
-            QCOMPARE(dye->stepGrinderSetting("1Zpresso", "K-Max", "0+29", 1.0), QString("0+30"));
+            QCOMPARE(stepOne(dye, "1Zpresso", "J-Max", "0+29", 1.0), QString("1+0"));
+            QCOMPARE(stepOne(dye, "1Zpresso", "K-Max", "0+29", 1.0), QString("0+30"));
         }
 
         // A negative result is cached too — the custom-grinder case, which is
@@ -2776,82 +2784,25 @@ private slots:
         // memoizing. It must stay "" on repeat, and must not poison the next
         // real lookup.
         for (int i = 0; i < 3; ++i)
-            QCOMPARE(dye->stepGrinderSetting("Homebuilt", "No Such Grinder", "20", 2.0), QString());
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "20", 2.0), QString("22"));
+            QCOMPARE(stepOne(dye, "Homebuilt", "No Such Grinder", "20", 2.0), QString());
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "20", 2.0), QString("22"));
 
         // Case-insensitivity is the lookup's contract; the memo compares keys
         // exactly, so a differently-cased repeat must MISS and re-resolve rather
         // than fall through to nullptr.
-        QCOMPARE(dye->stepGrinderSetting("turin", "df83v", "20", 2.0), QString("22"));
-        QCOMPARE(dye->stepGrinderSetting("Turin", "DF83V", "20", 2.0), QString("22"));
+        QCOMPARE(stepOne(dye, "turin", "df83v", "20", 2.0), QString("22"));
+        QCOMPARE(stepOne(dye, "Turin", "DF83V", "20", 2.0), QString("22"));
     }
 
-    // stepGrinderSettingRange must be indistinguishable from calling
-    // stepGrinderSetting once per row. The picker builds its wheel from the
-    // batch form and falls back per row on an empty entry, so a divergence in
-    // EITHER direction is a wrong wheel: a spurious value hides the JS fallback
-    // that should have run, and a spurious empty invents a fallback row.
-    //
-    // Both forms now share stepFromParsed(), so this is the test that keeps the
-    // extraction honest — it is the only thing that would catch the batch loop
-    // drifting from the single-row rules.
-    void stepGrinderSettingRangeMatchesTheSingleRowForm_data() {
-        QTest::addColumn<QString>("brand");
-        QTest::addColumn<QString>("model");
-        QTest::addColumn<QString>("current");
-        QTest::addColumn<double>("step");
-        QTest::addColumn<int>("decimals");
-
-        // Registry plain-numeric, including a step that reaches below zero (a
-        // stepless collar keeps negatives; the batch must not clamp them away).
-        QTest::newRow("niche-zero-0.25")   << "Niche" << "Zero" << "8"    << 0.25 << 2;
-        QTest::newRow("niche-zero-below0") << "Niche" << "Zero" << "0.5"  << 0.25 << 2;
-        // Compound, in its own notation — exercises rev carry AND the
-        // click-indexed below-floor skip, which is where empties come from.
-        QTest::newRow("mignon-compound")   << "Eureka" << "Mignon Specialita" << "1+4" << 1.0 << 1;
-        QTest::newRow("mignon-floor")      << "Eureka" << "Mignon Specialita" << "0+2" << 1.0 << 1;
-        // Compound grinder recorded as a plain number: must stay numeric, not
-        // be re-notated — a rule that lives in stepFromParsed and could be lost.
-        QTest::newRow("mignon-plain")      << "Eureka" << "Mignon Specialita" << "2.5" << 0.5 << 2;
-        // Different revolution length, so a shared-entry bug shows up.
-        QTest::newRow("jmax-compound")     << "1Zpresso" << "J-Max" << "0+29" << 1.0 << 1;
-        // Not in the registry: every row must decline, and the list must still
-        // be full length or the caller's window silently shifts.
-        QTest::newRow("custom-grinder")    << "Homebuilt" << "No Such" << "20" << 0.5 << 1;
-        // In the registry but unparseable (pure letters) — same, via the other
-        // early return.
-        QTest::newRow("unparseable")       << "Niche" << "Zero" << "AB" << 1.0 << 1;
-        QTest::newRow("empty-current")     << "Niche" << "Zero" << ""   << 1.0 << 1;
-    }
-
-    void stepGrinderSettingRangeMatchesTheSingleRowForm() {
-        QFETCH(QString, brand);
-        QFETCH(QString, model);
-        QFETCH(QString, current);
-        QFETCH(double, step);
-        QFETCH(int, decimals);
-
+    // The caller indexes the wheel by offset, so an off-by-one, a reversed
+    // window or a short list for a declining grinder shifts every row.
+    void stepGrinderSettingRangeFillsTheWindow() {
         SettingsDye* dye = m_settings.dye();
-        // Narrower than the picker's ±400 so the table stays quick; the loop is
-        // uniform in n, so the window width is not what could break.
-        const int span = 12;
-        const QStringList batch =
-            dye->stepGrinderSettingRange(brand, model, current, step, -span, span, decimals);
-
-        QCOMPARE(batch.size(), 2 * span + 1);
-        for (int n = -span; n <= span; ++n) {
-            const QString one = dye->stepGrinderSetting(brand, model, current, n * step, decimals);
-            QCOMPARE(batch.at(n + span), one);
-        }
-    }
-
-    // Degenerate window: toN < fromN yields an empty list rather than a
-    // one-element one. The caller indexes by offset, so an off-by-one here
-    // shifts every row of the wheel.
-    void stepGrinderSettingRangeHandlesAnEmptyWindow() {
-        SettingsDye* dye = m_settings.dye();
+        QCOMPARE(dye->stepGrinderSettingRange("Niche", "Zero", "8", 0.25, -2, 2, 2),
+                 QStringList({ "7.5", "7.75", "8", "8.25", "8.5" }));
+        QCOMPARE(dye->stepGrinderSettingRange("Homebuilt", "No Such", "20", 0.5, -2, 2, 1),
+                 QStringList(5, QString()));
         QVERIFY(dye->stepGrinderSettingRange("Niche", "Zero", "8", 0.25, 1, 0, 2).isEmpty());
-        QCOMPARE(dye->stepGrinderSettingRange("Niche", "Zero", "8", 0.25, 0, 0, 2).size(), 1);
     }
 
 };

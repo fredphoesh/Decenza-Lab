@@ -54,7 +54,6 @@
 #define MMR_WARN(msg)           DE1_WARN_TAGGED("MMR", msg)
 #define MMR_WARN_STDERR(msg)    DE1_WARN_STDERR_TAGGED("MMR", msg)
 #define FW_LOG(msg)             DE1_LOG_STDERR_TAGGED("Firmware", msg)
-#define FW_INFO(msg)            DE1_INFO_TAGGED("Firmware", msg)
 #define FW_WARN(msg)            DE1_WARN_TAGGED("Firmware", msg)
 #define PHASE_LOG(msg)          DE1_LOG_STDERR_TAGGED("Phase", msg)
 #define WATER_LOG(msg)          DE1_LOG_STDERR_TAGGED("WaterLevel", msg)
@@ -119,10 +118,8 @@ DE1Device::~DE1Device() {
 // -- Transport abstraction --
 
 void DE1Device::setTransport(DE1Transport* transport) {
-    if (m_transport != transport) {
-        m_stateInfoReceived = false;
+    if (m_transport != transport)
         m_steamPurgeRequest = SteamPurgeRequest::None;
-    }
     // Disconnect old transport signals if any
     if (m_transport) {
         QObject::disconnect(m_transport, nullptr, this, nullptr);
@@ -182,7 +179,6 @@ QString DE1Device::connectionType() const {
 // -- Transport signal handlers --
 
 void DE1Device::onTransportConnected() {
-    m_stateInfoReceived = false;
     // The canonical "the machine is usable now" line, and the counterpart in
     // onTransportDisconnected below. Every transport announces its own
     // connection in its own terms ("Transport connected" for BLE, "Port opened"
@@ -244,7 +240,6 @@ void DE1Device::onTransportConnected() {
 }
 
 void DE1Device::onTransportDisconnected() {
-    m_stateInfoReceived = false;
     // The keepalive run ends here. Without this its suppressed tally sat in the
     // table across the whole disconnect, and the first keepalive after a
     // reconnect — possibly hours later — printed carrying the PREVIOUS session's
@@ -281,10 +276,7 @@ void DE1Device::onTransportDisconnected() {
     // Tier by whether the machine was BUSY, because that is what separates a
     // fault from a shutdown, and nothing else here can.
     //
-    // I first wrote this as a flat INFO, reasoning that a bare disconnect fires
-    // on every app close so WARN would cry wolf, and that a real fault is warned
-    // elsewhere. The second half was wrong — all three backstops I named fail on
-    // the path that matters:
+    // A flat INFO would hide a mid-shot drop: none of the other warnings covers it.
     //   - de1LinkFault fires on controller errors, write-retry exhaustion and
     //     zombie links. BLEManager::onDe1LinkFault's own contract says it fires
     //     "never on plain device-absence" — and a machine switched off at the
@@ -346,8 +338,8 @@ void DE1Device::onTransportDisconnected() {
     m_commandedHotWaterTempC = -1.0;
     m_commandedHotWaterVolMl = -1;
     m_commandedGroupTargetC = -1.0;
-    m_lastShotSettingsWriteMs = 0;
     m_lastShotSettingsPayload.clear();
+    m_shotSettingsNeedRetry = false;
     m_pendingShotSettings.clear();
     m_expectedShotSettings = {};
     // Clear the MMR dedup cache so a reconnect re-writes real values rather
@@ -553,7 +545,6 @@ void DE1Device::setSimulationMode(bool enabled) {
         DEVICE_WARN(QStringLiteral("Simulation mode change blocked during firmware flash"));
         return;
     }
-    m_stateInfoReceived = false;
     m_simulationMode = enabled;
     m_steamPurgeRequest = SteamPurgeRequest::None;
 
@@ -620,7 +611,6 @@ void DE1Device::setSimulatedState(DE1::State state, DE1::SubState subState) {
 
     m_state = state;
     m_subState = subState;
-    m_stateInfoReceived = true;
 
     updateSteamPurgeRequest();
     updateDescaleProgressState(previousState, previousSubState);
@@ -631,7 +621,6 @@ void DE1Device::setSimulatedState(DE1::State state, DE1::SubState subState) {
     if (subStateChanged) {
         emit this->subStateChanged();
     }
-    emit stateInfoReceived();
 }
 
 void DE1Device::setSimulatedIdleSteamTemp(double steamTempC) {
@@ -711,7 +700,6 @@ void DE1Device::connectToDevice(const QBluetoothDeviceInfo& device) {
 }
 
 void DE1Device::disconnect() {
-    m_stateInfoReceived = false;
     // Surface any in-flight profile upload as a failure before we tear down
     // the transport — otherwise listeners (ProfileManager, QML) would never
     // see a resolution for this attempt.
@@ -726,8 +714,8 @@ void DE1Device::disconnect() {
     // Also cleared in onTransportDisconnected(), which this function deliberately
     // prevents from running (it drops the transport's signals just below to avoid
     // double-emitting). Both teardown paths have to clear it: this one is the
-    // BLE<->USB transport switch (main.cpp:2254) and the Android BLE-recovery
-    // reconnect (main.cpp:1844), after which a stale "this machine has answered"
+    // BLE<->USB transport switch (main.cpp's USBManager::de1Discovered handler) and the
+    // Android dead-binder BLE recovery in main.cpp, after which a stale "this machine has answered"
     // opens a write against a baseline the new machine never reported.
     clearCalibrationCache();
 
@@ -839,7 +827,6 @@ void DE1Device::parseStateInfo(const QByteArray& data) {
 
     m_state = newState;
     m_subState = newSubState;
-    m_stateInfoReceived = true;
     updateSteamPurgeRequest();
     updateDescaleProgressState(previousState, previousSubState);
 
@@ -855,7 +842,6 @@ void DE1Device::parseStateInfo(const QByteArray& data) {
     if (subStateChanged) {
         emit this->subStateChanged();
     }
-    emit stateInfoReceived();
 }
 
 void DE1Device::updateSteamPurgeRequest()
@@ -1427,13 +1413,6 @@ void DE1Device::parseMMRResponse(const QByteArray& data) {
 // -- Machine control methods (delegate through transport) --
 
 void DE1Device::requestState(DE1::State state) {
-    if (m_gcAbortPending && (state == DE1::State::Espresso || state == DE1::State::Steam
-            || state == DE1::State::HotWater || state == DE1::State::HotWaterRinse
-            || state == DE1::State::SteamRinse || state == DE1::State::Descale
-            || state == DE1::State::Clean || state == DE1::State::AirPurge)) {
-        DEVICE_WARN(QStringLiteral("Operation start blocked while a QML GC crash report is pending"));
-        return;
-    }
     if (state == DE1::State::Idle)
         m_connectSleep = ConnectSleep::None;
     if (!m_simulationMode) {
@@ -1490,14 +1469,6 @@ void DE1Device::requestState(DE1::State state) {
 
     if (!m_transport) return;
     writeRequestedState(state, StateWrite::Normal);
-}
-
-void DE1Device::requestCurrentStateInfo() {
-    if (m_simulationMode) {
-        if (m_stateInfoReceived) emit stateInfoReceived();
-    } else if (m_transport && m_transport->isConnected()) {
-        m_transport->read(DE1::Characteristic::STATE_INFO);
-    }
 }
 
 void DE1Device::writeRequestedState(DE1::State state, StateWrite urgency) {
@@ -1850,15 +1821,7 @@ bool DE1Device::goToSleep() {
     }
 
     if (!m_transport) return false;
-    // Clear pending commands - sleep takes priority. Only drop the MMR
-    // cache if something was actually queued — an empty queue means the
-    // cache still matches what we've sent. Avoids a spurious re-send of
-    // steam/flush MMR on every steam end (where flow-begin defensively
-    // calls us through clearCommandQueue but nothing is pending).
-    const qsizetype dropped = m_transport->clearQueue();
-    if (dropped > 0) {
-        m_lastMMRValues.clear();
-    }
+    clearTransportQueue();
 
     // Send sleep command directly (don't queue it)
     writeRequestedState(DE1::State::Sleep, StateWrite::Urgent);
@@ -1899,26 +1862,22 @@ void DE1Device::clearCommandQueue() {
     m_sawStopWritePending = false;
     m_lastSawTriggerMs = 0;
     m_lastSawWriteMs = 0;
-    // Dropping the transport queue discards pending MMR writes whose values
-    // are already recorded in m_lastMMRValues, so the cache would silently
-    // elide the next retry. Only invalidate the cache if something was
-    // actually dropped — the call sites here (flow-begin,
-    // onEspressoCycleStarted, stopOperationUrgent) fire defensively whether
-    // or not writes are pending, and clearing on every call would cost 3
-    // spurious MMR writes per steam/hot-water session.
-    if (m_transport) {
-        const qsizetype dropped = m_transport->clearQueue();
-        if (dropped > 0) {
-            // An acknowledged purge has left the queue; clearing unrelated
-            // work must not erase its intent while its state reply is pending.
-            if (m_steamPurgeRequest == SteamPurgeRequest::Pending)
-                m_steamPurgeRequest = SteamPurgeRequest::None;
-            m_lastMMRValues.clear();
-            // Same reason, one characteristic over: a discarded read-back is an
-            // answer that will never come, and a write left unconfirmed here can
-            // only make a later report look like an echo of it.
-            m_pendingShotSettings.clear();
-        }
+    clearTransportQueue();
+}
+
+void DE1Device::clearTransportQueue() {
+    if (!m_transport || m_transport->clearQueue() == 0)
+        return;
+
+    // Acknowledged purges have already left the queue.
+    if (m_steamPurgeRequest == SteamPurgeRequest::Pending)
+        m_steamPurgeRequest = SteamPurgeRequest::None;
+    m_lastMMRValues.clear();
+    if (!m_pendingShotSettings.isEmpty()) {
+        // A discarded write and its read-back never reach the machine.
+        // An identical request (including GHC Steam) must be able to retry.
+        m_shotSettingsNeedRetry = true;
+        m_pendingShotSettings.clear();
     }
 }
 
@@ -2899,7 +2858,7 @@ void DE1Device::setShotSettings(double steamTemp, int steamDuration,
     // and bypass this function, so they're unaffected. The `[reason]` suffix
     // attributes the elided call to its origin so we can see which convergent
     // signal fired.
-    if (data == m_lastShotSettingsPayload) {
+    if (!m_shotSettingsNeedRetry && data == m_lastShotSettingsPayload) {
         // Once per distinct (payload, caller) per session — see m_shotSettingsSkipLog.
         const QString text = QStringLiteral(
             "write skipped: payload unchanged "
@@ -2926,7 +2885,6 @@ void DE1Device::setShotSettings(double steamTemp, int steamDuration,
     m_commandedHotWaterTempC = hotWaterTemp;
     m_commandedHotWaterVolMl = hotWaterVolume;
     m_commandedGroupTargetC = groupTemp;
-    m_lastShotSettingsWriteMs = QDateTime::currentMSecsSinceEpoch();
     m_lastShotSettingsPayload = data;
     pushPendingShotSettings({steamTemp, steamDuration, hotWaterTemp,
                              hotWaterVolume, groupTemp});
@@ -2977,6 +2935,7 @@ qsizetype DE1Device::indexOfPendingShotSettings(const ShotSettingsValues& v) con
 // abandoned. An unanswered entry would otherwise sit here for the connection,
 // and enough of them would let a stale value keep passing as an echo.
 void DE1Device::pushPendingShotSettings(const ShotSettingsValues& v) {
+    m_shotSettingsNeedRetry = false;
     m_pendingShotSettings.append(v);
     if (m_pendingShotSettings.size() > kMaxPendingShotSettings) {
         m_pendingShotSettings.removeFirst();
@@ -3074,7 +3033,6 @@ void DE1Device::resendLastShotSettings() {
         .arg(m_commandedHotWaterTempC, 0, 'f', 1)
         .arg(m_commandedHotWaterVolMl)
         .arg(m_commandedGroupTargetC, 0, 'f', 2));
-    m_lastShotSettingsWriteMs = QDateTime::currentMSecsSinceEpoch();
     pushPendingShotSettings({m_commandedSteamTargetC, m_commandedSteamDurationSec,
                              m_commandedHotWaterTempC, m_commandedHotWaterVolMl,
                              m_commandedGroupTargetC});

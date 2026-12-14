@@ -195,9 +195,9 @@ WebDebugLogger::~WebDebugLogger()
 {
     // Nothing should destroy the process-wide logger now that it is CppOwnership, but a
     // static left pointing at freed memory is the bug above, so do not leave one. The
-    // handler stays installed: it is not ours to restore (btlogfilter installed over us),
-    // and messageHandler() already null-checks s_instance and forwards to the previous
-    // handler, so logging keeps working without the web buffer.
+    // handler stays installed: it may not be ours to restore (ShotDebugLogger chains over
+    // us during a shot), and messageHandler() already null-checks s_instance and forwards
+    // to the previous handler, so logging keeps working without the web buffer.
     if (s_instance == this)
         s_instance = nullptr;
 }
@@ -717,25 +717,6 @@ qint64 WebDebugLogger::writtenSequence() const
 {
     QMutexLocker fileLocker(m_fileMutex.get());
     return *m_writtenSequence;
-}
-
-QStringList WebDebugLogger::getLines(int afterIndex, int* lastIndex) const
-{
-    QMutexLocker locker(&m_mutex);
-
-    if (lastIndex) {
-        *lastIndex = static_cast<int>(m_lines.size());
-    }
-
-    if (afterIndex >= m_lines.size()) {
-        return QStringList();
-    }
-
-    if (afterIndex <= 0) {
-        return m_lines;
-    }
-
-    return m_lines.mid(afterIndex);
 }
 
 QStringList WebDebugLogger::getAllLines() const

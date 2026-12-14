@@ -33,17 +33,12 @@ Item {
 
     // Authority returns to `value` the moment the consumer reports one, whether
     // that is the value we asked for or a different one it clamped to.
-    onValueChanged: {
-        _hasPending = false
-        AccessibleValueChange.notifyNumericValueChanged(root)
-    }
+    onValueChanged: _hasPending = false
 
-    // Qt connects value notifications before this Item receives its Slider role
-    // (qtdeclarative/src/quick/items/qquickaccessibleattached.cpp:349–394).
-    // Wasm resyncs its numeric DOM value only on ValueChanged
-    // (qtbase/src/plugins/platforms/wasm/qwasmaccessibility.cpp:1102–1116).
-    // Completion also covers host values bound before the role was established.
-    Component.onCompleted: AccessibleValueChange.notifyNumericValueChanged(root)
+    // Qt sends ValueChanged for `value` itself, the bound starting value included:
+    // setting the role literal connects it before bindings run
+    // (qtdeclarative/src/quick/items/qquickaccessibleattached.cpp:479, helper :383-385). A second
+    // sender makes a screen reader repeat the value.
 
     // Hand authority back to `value`. Called wherever an interaction starts or
     // ends — press, popup open, commit, and every cancel. A cancel neither
@@ -629,7 +624,7 @@ Item {
                 }
 
                 background: Rectangle {
-                    color: "#80000000"
+                    color: Theme.dialogDimColor
                 }
 
                 // Content
@@ -736,8 +731,6 @@ Item {
                                 readonly property real from: root.from
                                 readonly property real to: root.to
                                 readonly property real stepSize: root.gearToStep(popupContent.currentGear)
-                                onValueChanged: AccessibleValueChange.notifyNumericValueChanged(popupValueContainer)
-                                Component.onCompleted: AccessibleValueChange.notifyNumericValueChanged(popupValueContainer)
                                 Accessible.onIncreaseAction: { popupContent.adjust(1); root.commitValue() }
                                 Accessible.onDecreaseAction: { popupContent.adjust(-1); root.commitValue() }
 
@@ -786,8 +779,12 @@ Item {
                                     // Rename from commitValue to commitText to avoid clashing
                                     // with root.commitValue() used by release handlers above.
                                     function commitText() {
-                                        var parsed = parseFloat(text)
-                                        if (!isNaN(parsed)) {
+                                        Keyboard.commit()
+                                        // The editor displays ungrouped numbers. Accept either
+                                        // decimal key, but never commit just a numeric prefix.
+                                        const input = text.trim().replace(",", ".")
+                                        let parsed = Number(input)
+                                        if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(input) && Number.isFinite(parsed)) {
                                             if (parsed === 0 && root.snapZeroTo > 0) parsed = root.snapZeroTo
                                             parsed = Math.max(root.from, Math.min(root.to, parsed))
                                             let roundTo = root.hasFineGear ? root.fineStepSize : root.stepSize
@@ -1141,10 +1138,6 @@ Item {
     // Without fineGear: index 0 = gear 0, index 1 = gear 1, etc.
     function labelIndexToGear(index) {
         return root.hasFineGear ? index - 1 : index
-    }
-
-    function gearToLabelIndex(gear) {
-        return root.hasFineGear ? gear + 1 : gear
     }
 
     function announceGearChange(gear) {

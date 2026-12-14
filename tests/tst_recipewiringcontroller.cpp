@@ -93,7 +93,10 @@ struct FakeEffects : SideEffectPort {
 
     quint64 beginRecipeRefresh() override { return onBeginRefresh ? onBeginRefresh() : 0; }
     void finishRecipeRefresh(quint64 generation) override { if (onFinishRefresh) onFinishRefresh(generation); }
-    void emitActiveRecipeChanged() override { ++activeRecipeChangedEmits; }
+    void publishRefreshedRecipe(bool steamChanged) override {
+        ++activeRecipeChangedEmits;
+        if (steamChanged) ++steamApplies;
+    }
     void deactivate() override { ++plainDeactivates; }
     void deactivateForProfileDivergence(qint64, const QString&, const QString&) override {
         ++profileDivergenceDeactivates;
@@ -102,7 +105,6 @@ struct FakeEffects : SideEffectPort {
         ++ingredientDivergenceDeactivates;
         lastIngredientPitcherGone = pitcherGone;
     }
-    void applySteamSettings() override { ++steamApplies; }
     void applyRecipeBrewOverridesAndUpload(const QVariantMap&) override {
         if (onApplyOverrides) onApplyOverrides();
         if (overrideArmed) {
@@ -229,6 +231,22 @@ private slots:
     }
 
     // --- Non-edit reads (startup/relink/prefill): no dial push --------------
+    void onlyRestoreAndSteamEditsReapplyThePitcher() {
+        auto* c = make();
+        dial.recipeId = 7;
+        auto row = coffeeRow(7, "3.2");
+        row["steamJson"] = R"({"pitcherName":"Large","waitForShot":true})";
+        c->onRecipeReady(7, row);
+        QCOMPARE(effects.steamApplies, 1);
+        row["steamJson"] = QString();
+        deliverEdit(c, 7, row);
+        QCOMPARE(effects.steamApplies, 2);
+        row["name"] = "Weekend";
+        deliverEdit(c, 7, row);
+        QCOMPARE(effects.steamApplies, 2);
+        QCOMPARE(effects.activeRecipeChangedEmits, 3);
+    }
+
     void nonEditReadDoesNotRefreshDial() {
         auto* c = make();
         dial.recipeId = 7;
@@ -439,24 +457,19 @@ private slots:
         QVERIFY(!c->shouldDeactivateOnProfileChange("D-Flow / Q"));
     }
 
-    // The live pitcher/vessel checks are tested in tst_recipestorage; this pins
-    // that each selection watcher consults its own check, and not while
-    // activation is applying the recipe's values.
-    void pitcherAndVesselSwapsFollowTheirOwnCheck() {
+    // The live pitcher check is tested in tst_recipestorage; this pins that the
+    // pitcher watcher consults it, and not while activation is applying the
+    // recipe's values.
+    void pitcherSwapFollowsItsCheck() {
         auto* c = make();
         dial.recipeId = 7;
         c->onRecipeReady(7, coffeeRow(7, "3.0"));
         QVERIFY(!c->shouldDeactivateOnPitcherChange(false));
-        QVERIFY(!c->shouldDeactivateOnVesselChange(false));
+        state.vesselDiverges = true;
+        QVERIFY(!c->shouldDeactivateOnPitcherChange(false));
         state.steamDiverges = true;
         QVERIFY(c->shouldDeactivateOnPitcherChange(false));
-        QVERIFY(!c->shouldDeactivateOnVesselChange(false));
         QVERIFY(!c->shouldDeactivateOnPitcherChange(/*applying=*/true));
-        state.steamDiverges = false;
-        state.vesselDiverges = true;
-        QVERIFY(c->shouldDeactivateOnVesselChange(false));
-        QVERIFY(!c->shouldDeactivateOnPitcherChange(false));
-        QVERIFY(!c->shouldDeactivateOnVesselChange(/*applying=*/true));
     }
 
     // Only deleting the profile the recipe names deactivates it. A profile-less
@@ -588,6 +601,22 @@ private slots:
         c->updateActiveRecipeBagLink(42);
         QCOMPARE(c->activeRecipe().value("bagId").toLongLong(), qint64(42));
         QCOMPARE(c->activeRecipe().value("resolvedBagId").toLongLong(), qint64(42));
+    }
+
+    // Deleting the active recipe's bag unlinks it: the dial dropping that bag
+    // must not then read as a bag swap that deactivates the recipe.
+    void bagDeleteClearsTheLinkWithoutDeactivating() {
+        auto* c = make();
+        dial.recipeId = 7;
+        dial.bagId = 5;
+        QVariantMap row = coffeeRow(7, "3.0");
+        row.insert("bagId", 5);
+        c->onRecipeReady(7, row);
+        QVERIFY(!c->clearActiveRecipeBagLink(6));
+        QVERIFY(c->clearActiveRecipeBagLink(5));
+        QCOMPARE(c->activeRecipe().value("bagId").toLongLong(), qint64(0));
+        dial.bagId = -1;
+        QVERIFY(!c->shouldDeactivateOnBagChange(false));
     }
 
     void equipmentMutatorFollowsFork() {

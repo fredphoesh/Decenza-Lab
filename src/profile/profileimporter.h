@@ -3,7 +3,6 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
-#include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
 #include "profile.h"
@@ -59,12 +58,9 @@ public:
     // Scan for available profiles (both TCL and JSON)
     Q_INVOKABLE void scanProfiles();
     Q_INVOKABLE void scanProfilesFromPath(const QString& path);
-    Q_INVOKABLE void scanProfilesFromUrl(const QUrl& folderUrl);
 
     // Import a single profile
     Q_INVOKABLE void importProfile(const QString& sourcePath);
-    Q_INVOKABLE void importProfileFromUrl(const QUrl& fileUrl);
-    Q_INVOKABLE void importProfileWithName(const QString& sourcePath, const QString& newName);
     Q_INVOKABLE void forceImportProfile(const QString& sourcePath);  // Overwrite without asking
 
     // Auto-detect and import all new profiles from DE1 app folder (one-shot convenience)

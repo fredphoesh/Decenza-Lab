@@ -91,29 +91,23 @@ private slots:
 
     // ===== U8P4: 4 fractional bits, range 0-15.9375 (de1app encode_U8P4) =====
 
-    void u8p4RoundTrip_data() {
+    void u8p4Encode_data() {
         QTest::addColumn<double>("input");
-        QTest::addColumn<double>("expected");
         QTest::addColumn<uint8_t>("expectedEncoded");
 
-        QTest::newRow("zero")      << 0.0    << 0.0    << uint8_t(0x00);
-        QTest::newRow("one")       << 1.0    << 1.0    << uint8_t(0x10);
-        QTest::newRow("9bar")      << 9.0    << 9.0    << uint8_t(0x90);
-        QTest::newRow("max exact") << 15.9375 << 15.9375 << uint8_t(0xFF);
-        QTest::newRow("half step") << 0.5    << 0.5    << uint8_t(0x08);
-        QTest::newRow("quarter")   << 0.25   << 0.25   << uint8_t(0x04);
+        QTest::newRow("zero")      << 0.0    << uint8_t(0x00);
+        QTest::newRow("one")       << 1.0    << uint8_t(0x10);
+        QTest::newRow("9bar")      << 9.0    << uint8_t(0x90);
+        QTest::newRow("max exact") << 15.9375 << uint8_t(0xFF);
+        QTest::newRow("half step") << 0.5    << uint8_t(0x08);
+        QTest::newRow("quarter")   << 0.25   << uint8_t(0x04);
     }
 
-    void u8p4RoundTrip() {
+    void u8p4Encode() {
         QFETCH(double, input);
-        QFETCH(double, expected);
         QFETCH(uint8_t, expectedEncoded);
 
-        uint8_t encoded = BinaryCodec::encodeU8P4(input);
-        QCOMPARE(encoded, expectedEncoded);
-
-        double decoded = BinaryCodec::decodeU8P4(encoded);
-        QCOMPARE(decoded, expected);
+        QCOMPARE(BinaryCodec::encodeU8P4(input), expectedEncoded);
     }
 
     void u8p4Clamping() {
@@ -128,34 +122,26 @@ private slots:
 
     void u8p4Precision() {
         // 9.2 should encode within 1/16 resolution (0.0625)
-        uint8_t encoded = BinaryCodec::encodeU8P4(9.2);
-        double decoded = BinaryCodec::decodeU8P4(encoded);
-        QVERIFY(qAbs(decoded - 9.2) <= 0.0625);
+        QVERIFY(qAbs(BinaryCodec::encodeU8P4(9.2) / 16.0 - 9.2) <= 0.0625);
     }
 
     // ===== U8P1: 1 fractional bit, range 0-127.5 (de1app encode_U8P1) =====
 
-    void u8p1RoundTrip_data() {
+    void u8p1Encode_data() {
         QTest::addColumn<double>("input");
-        QTest::addColumn<double>("expected");
         QTest::addColumn<uint8_t>("expectedEncoded");
 
-        QTest::newRow("zero")   << 0.0    << 0.0    << uint8_t(0x00);
-        QTest::newRow("93C")    << 93.0   << 93.0   << uint8_t(186);  // 93*2
-        QTest::newRow("93.5C")  << 93.5   << 93.5   << uint8_t(187);  // 93.5*2
-        QTest::newRow("127.5C") << 127.5  << 127.5  << uint8_t(255);  // max
+        QTest::newRow("zero")   << 0.0    << uint8_t(0x00);
+        QTest::newRow("93C")    << 93.0   << uint8_t(186);  // 93*2
+        QTest::newRow("93.5C")  << 93.5   << uint8_t(187);  // 93.5*2
+        QTest::newRow("127.5C") << 127.5  << uint8_t(255);  // max
     }
 
-    void u8p1RoundTrip() {
+    void u8p1Encode() {
         QFETCH(double, input);
-        QFETCH(double, expected);
         QFETCH(uint8_t, expectedEncoded);
 
-        uint8_t encoded = BinaryCodec::encodeU8P1(input);
-        QCOMPARE(encoded, expectedEncoded);
-
-        double decoded = BinaryCodec::decodeU8P1(encoded);
-        QCOMPARE(decoded, expected);
+        QCOMPARE(BinaryCodec::encodeU8P1(input), expectedEncoded);
     }
 
     void u8p1Clamping() {
@@ -315,64 +301,19 @@ private slots:
 
     // ===== U10P0: 10-bit with flag bit (de1app volume limit in shot frames) =====
 
-    void u10p0FlagBit() {
-        // Encode 0 should still set bit 10 (0x0400)
-        uint16_t encoded = BinaryCodec::encodeU10P0(0.0);
-        QCOMPARE(encoded, uint16_t(0x0400));
-
-        // Decode should strip the flag bit
-        QCOMPARE(BinaryCodec::decodeU10P0(0x0400), 0.0);
-    }
-
-    void u10p0RoundTrip_data() {
+    void u10p0Encode_data() {
         QTest::addColumn<double>("input");
-        QTest::addColumn<double>("expectedDecoded");
 
-        QTest::newRow("zero") << 0.0    << 0.0;
-        QTest::newRow("100")  << 100.0  << 100.0;
-        QTest::newRow("500")  << 500.0  << 500.0;
-        QTest::newRow("1023") << 1023.0 << 1023.0;  // Max 10-bit value
+        QTest::newRow("zero") << 0.0;
+        QTest::newRow("100")  << 100.0;
+        QTest::newRow("500")  << 500.0;
+        QTest::newRow("1023") << 1023.0;  // Max 10-bit value
     }
 
-    void u10p0RoundTrip() {
+    void u10p0Encode() {
         QFETCH(double, input);
-        QFETCH(double, expectedDecoded);
-
-        uint16_t encoded = BinaryCodec::encodeU10P0(input);
-        QVERIFY(encoded & 0x0400);  // Flag bit always set
-
-        double decoded = BinaryCodec::decodeU10P0(encoded);
-        QCOMPARE(decoded, expectedDecoded);
-    }
-
-    // ===== U24P0: 24-bit big-endian integer =====
-
-    void u24p0Endianness() {
-        QByteArray encoded = BinaryCodec::encodeU24P0(0x123456);
-        QCOMPARE(encoded.size(), 3);
-        QCOMPARE(uint8_t(encoded[0]), uint8_t(0x12));
-        QCOMPARE(uint8_t(encoded[1]), uint8_t(0x34));
-        QCOMPARE(uint8_t(encoded[2]), uint8_t(0x56));
-    }
-
-    void u24p0RoundTrip() {
-        uint32_t value = 0xABCDEF;
-        QByteArray encoded = BinaryCodec::encodeU24P0(value);
-        uint32_t decoded = BinaryCodec::decodeU24P0(encoded);
-        QCOMPARE(decoded, value);
-    }
-
-    void u24p0ThreeCharOverload() {
-        uint32_t decoded = BinaryCodec::decodeU24P0(0x12, 0x34, 0x56);
-        QCOMPARE(decoded, uint32_t(0x123456));
-    }
-
-    void u24p0EmptyBuffer() {
-        QCOMPARE(BinaryCodec::decodeU24P0(QByteArray()), uint32_t(0));
-    }
-
-    void u24p0ShortBuffer() {
-        QCOMPARE(BinaryCodec::decodeU24P0(QByteArray(2, 0)), uint32_t(0));
+        // Bit 10 is the flag, set even for 0.
+        QCOMPARE(BinaryCodec::encodeU10P0(input), uint16_t(0x0400 | uint16_t(input)));
     }
 
     // ===== U32P0: 32-bit big-endian integer =====
@@ -436,33 +377,6 @@ private slots:
 
     void shortBEShortBuffer() {
         QCOMPARE(BinaryCodec::decodeShortBE(QByteArray(1, 0), 0), uint16_t(0));
-    }
-
-    // ===== SignedShortBE =====
-
-    void signedShortBENegative() {
-        // -100 in 16-bit two's complement = 0xFF9C
-        QByteArray encoded(2, 0);
-        encoded[0] = char(0xFF);
-        encoded[1] = char(0x9C);
-        int16_t decoded = BinaryCodec::decodeSignedShortBE(encoded, 0);
-        QCOMPARE(decoded, int16_t(-100));
-    }
-
-    void signedShortBEPositive() {
-        QByteArray encoded = BinaryCodec::encodeShortBE(500);
-        int16_t decoded = BinaryCodec::decodeSignedShortBE(encoded, 0);
-        QCOMPARE(decoded, int16_t(500));
-    }
-
-    void signedShortBEZero() {
-        QByteArray encoded = BinaryCodec::encodeShortBE(0);
-        int16_t decoded = BinaryCodec::decodeSignedShortBE(encoded, 0);
-        QCOMPARE(decoded, int16_t(0));
-    }
-
-    void signedShortBEShortBuffer() {
-        QCOMPARE(BinaryCodec::decodeSignedShortBE(QByteArray(1, 0), 0), int16_t(0));
     }
 
     // ===== Sensor calibration record (A012) =====

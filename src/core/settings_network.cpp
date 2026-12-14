@@ -11,9 +11,7 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QDesktopServices>
 #include <QHash>
-#include <QUrl>
 #include <QVector>
 
 #ifdef Q_OS_IOS
@@ -148,17 +146,6 @@ void SettingsNetwork::setShotServerEnabled(bool enabled) {
     if (shotServerEnabled() != enabled) {
         m_settings.setValue("shotServer/enabled", enabled);
         emit shotServerEnabledChanged();
-    }
-}
-
-QString SettingsNetwork::shotServerHostname() const {
-    return m_settings.value("shotServer/hostname", "").toString();
-}
-
-void SettingsNetwork::setShotServerHostname(const QString& hostname) {
-    if (shotServerHostname() != hostname) {
-        m_settings.setValue("shotServer/hostname", hostname);
-        emit shotServerHostnameChanged();
     }
 }
 
@@ -338,18 +325,6 @@ QString SettingsNetwork::discussShotUrl() const {
     if (app == discussAppClaudeDesktop()) return claudeRcSessionUrl();
     if (app >= 0 && app < urls.size()) return urls[app];
     return urls[0];
-}
-
-void SettingsNetwork::openDiscussUrl(const QString& url) {
-    if (url.isEmpty()) return;
-
-#ifdef Q_OS_IOS
-    if (discussShotApp() == discussAppClaudeDesktop()) {
-        if (openInSafariView(url)) return;
-    }
-#endif
-
-    QDesktopServices::openUrl(QUrl(url));
 }
 
 void SettingsNetwork::dismissDiscussOverlay() {

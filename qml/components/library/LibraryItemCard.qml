@@ -92,14 +92,6 @@ Rectangle {
         return d.items || []
     }
     readonly property string itemContent: entryItemData.content || ""
-    readonly property string itemEmoji: entryItemData.emoji || ""
-    readonly property string itemBgColor: entryItemData.backgroundColor || ""
-    readonly property bool itemHasEmoji: itemEmoji !== ""
-    readonly property bool itemEmojiIsSvg: itemHasEmoji && itemEmoji.indexOf("qrc:") === 0
-    readonly property string itemAction: entryItemData.action || ""
-    readonly property bool itemHasAction: itemAction !== "" ||
-        (entryItemData.longPressAction || "") !== "" ||
-        (entryItemData.doubleclickAction || "") !== ""
 
     // Zone name for zone entries
     readonly property string entryZoneName: {
@@ -142,34 +134,6 @@ Rectangle {
             for (let key2 in compiled) d[key2] = compiled[key2]
         }
         return d
-    }
-
-    // Resolve variables with sample/live values
-    function resolveContent(text) {
-        if (!text) return ""
-        var result = text
-        var vars = {
-            "%TEMP%": "93.2", "%STEAM_TEMP%": "155\u00B0",
-            "%PRESSURE%": "9.0", "%FLOW%": "2.1",
-            "%WATER%": "78", "%WATER_ML%": "850",
-            "%WEIGHT%": "36.2", "%SHOT_TIME%": "28.5",
-            "%TARGET_WEIGHT%": "36.0", "%VOLUME%": "42",
-            "%PROFILE%": TranslationManager.translate("layout.sample.profile", "Profile"),
-            "%STATE%": TranslationManager.translate("layout.sample.state", "Idle"),
-            "%TARGET_TEMP%": "93.0",
-            "%SCALE%": TranslationManager.translate("layout.sample.scale", "Scale"),
-            "%TIME%": Theme.clockTime(new Date()),
-            "%DATE%": Qt.formatDate(new Date(), "yyyy-MM-dd"),
-            "%RATIO%": "2.0", "%DOSE%": "18.0",
-            "%CONNECTED%": TranslationManager.translate("layout.sample.connected", "Online"),
-            "%CONNECTED_COLOR%": "",
-            "%DEVICES%": TranslationManager.translate("layout.sample.devices", "Machine")
-        }
-        for (let token in vars) {
-            if (result.indexOf(token) >= 0)
-                result = result.replace(new RegExp(token.replace(/%/g, "\\%"), "g"), vars[token])
-        }
-        return result
     }
 
     function typeBadgeColor(type) {

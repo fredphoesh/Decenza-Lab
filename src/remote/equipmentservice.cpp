@@ -146,39 +146,31 @@ void EquipmentService::requestGrindCalibration(qint64 packageId)
     requestGrindContext(QStringLiteral("calibration"), {{QStringLiteral("packageId"), packageId}});
 }
 
-void EquipmentService::requestGrindSuggestion(qint64 packageId, const QString& beanBrand,
-                                              const QString& beanType, const QString& roastDate,
-                                              const QString& profileTitle)
+QString EquipmentService::requestGrindSuggestion(qint64 packageId, const QString& beanBrand,
+                                                const QString& beanType, const QString& roastDate,
+                                                const QString& profileTitle)
 {
-    requestGrindContext(QStringLiteral("suggestion"), {
+    return requestGrindContext(QStringLiteral("suggestion"), {
         {QStringLiteral("packageId"), packageId}, {QStringLiteral("beanBrand"), beanBrand},
         {QStringLiteral("beanType"), beanType}, {QStringLiteral("roastDate"), roastDate},
         {QStringLiteral("profileTitle"), profileTitle}});
 }
 
-void EquipmentService::requestGeniusSuggestion(qint64 packageId, const QString& beanBrand,
-                                               const QString& beanType, const QString& roastDate,
-                                               const QString& profileTitle)
+QString EquipmentService::requestGrindContext(const QString& kind, const QVariantMap& query)
 {
-    requestGrindContext(QStringLiteral("genius"), {
-        {QStringLiteral("packageId"), packageId}, {QStringLiteral("beanBrand"), beanBrand},
-        {QStringLiteral("beanType"), beanType}, {QStringLiteral("roastDate"), roastDate},
-        {QStringLiteral("profileTitle"), profileTitle}});
-}
-
-void EquipmentService::requestGrindContext(const QString& kind, const QVariantMap& query)
-{
+    const QString requestId = ServiceOperation::newId();
     QVariantMap context = query;
     context.insert(QStringLiteral("kind"), kind);
+    context.insert(QStringLiteral("requestId"), requestId);
     if (!connected()) {
         QMetaObject::invokeMethod(this, [this, context] {
             reportGrindContext(context, {}, QStringLiteral("disconnected"));
         }, Qt::QueuedConnection);
-        return;
+        return requestId;
     }
-    const QString requestId = ServiceOperation::newId();
     m_grindReads.insert(requestId, context);
     m_state->requestGrindContext(requestId, kind, query);
+    return requestId;
 }
 
 void EquipmentService::reportGrindContext(const QVariantMap& query, QVariantMap result,
@@ -189,27 +181,27 @@ void EquipmentService::reportGrindContext(const QVariantMap& query, QVariantMap 
         emit grindCalibrationReady(query.value(QStringLiteral("packageId")).toLongLong(), result);
     } else {
         QVariantMap echo = query;
-        const bool genius = echo.take(QStringLiteral("kind")).toString() == QLatin1String("genius");
+        echo.remove(QStringLiteral("kind"));
         result.insert(echo);
-        if (genius) emit geniusSuggestionReady(result);
-        else emit grindSuggestionReady(result);
+        emit grindSuggestionReady(result);
     }
 }
 
 void EquipmentService::requestSetGrindAnchor(qint64 shotId, const QString& side,
-                                             qint64 expectedPackageId)
+                                             qint64 expectedPackageId, bool replacePair)
 {
     const QString requestId = newRequestId();
-    m_grindWrites.insert(requestId, side);
-    send(QStringLiteral("setGrindAnchor"), shotId,
-         {{QStringLiteral("side"), side}, {QStringLiteral("expectedPackageId"), expectedPackageId}},
-         {}, false, requestId);
+    m_grindWrites.insert(requestId, {side, replacePair, expectedPackageId});
+    QVariantMap fields{{QStringLiteral("side"), side},
+                       {QStringLiteral("expectedPackageId"), expectedPackageId}};
+    if (replacePair) fields.insert(QStringLiteral("replacePair"), true);
+    send(QStringLiteral("setGrindAnchor"), shotId, fields, {}, false, requestId);
 }
 
 void EquipmentService::requestClearGrindAnchor(qint64 packageId, const QString& side)
 {
     const QString requestId = newRequestId();
-    m_grindWrites.insert(requestId, side);
+    m_grindWrites.insert(requestId, {side});
     send(QStringLiteral("clearGrindAnchor"), packageId, {{QStringLiteral("side"), side}},
          {}, false, requestId);
 }
@@ -248,11 +240,13 @@ void EquipmentService::report(const QString& requestId, const QString& operation
         return;
     }
     if (operation == QStringLiteral("setGrindAnchor")) {
-        emit grindAnchorMarked(id, m_grindWrites.take(requestId), success ? QString() : reason);
+        const GrindWrite write = m_grindWrites.take(requestId);
+        emit grindAnchorMarked(id, write.side, success ? QString() : reason,
+                               write.replacePair, write.expectedPackageId);
         return;
     }
     if (operation == QStringLiteral("clearGrindAnchor"))
-        emit grindAnchorCleared(id, m_grindWrites.take(requestId), success);
+        emit grindAnchorCleared(id, m_grindWrites.take(requestId).side, success);
 }
 void EquipmentService::failPending()
 {

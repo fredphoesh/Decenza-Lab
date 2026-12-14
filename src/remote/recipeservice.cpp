@@ -188,7 +188,6 @@ QString RecipeService::requestActivateRecipe(qint64 id)
     send(QStringLiteral("activate"), id, {}, {}, requestId);
     return requestId;
 }
-void RecipeService::requestDeactivateRecipe() { send(QStringLiteral("deactivate"), -1); }
 QVariantMap RecipeService::snapshotFor(qint64 id) const
 {
     for (const auto& rows : {recipes(), archivedRecipes()}) {
@@ -219,7 +218,7 @@ void RecipeService::report(const QString& uiId, const QString& operation, qint64
         emit recipeDeleted(originalId, success);
     } else if (operation == QLatin1String("activate")) {
         emit recipeActivated(originalId, success);
-    } else if (operation != QLatin1String("deactivate")) {
+    } else {
         if (!success) emit recipeUpdateFailed(originalId, reason);
         if (!guard) return;
         emit recipeUpdated(originalId, success);

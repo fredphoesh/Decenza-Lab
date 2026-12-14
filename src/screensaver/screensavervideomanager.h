@@ -15,9 +15,11 @@
 #include <QHash>
 #include <QStringList>
 #include <functional>
+#include <memory>
 #include "backgroundimagecatalog.h"
 
 class Settings;
+class QTemporaryDir;
 class ProfileStorage;
 
 // Media type for catalog items
@@ -78,7 +80,6 @@ class ScreensaverVideoManager : public QObject, public BackgroundImageCatalog {
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
     Q_PROPERTY(QString catalogUrl READ catalogUrl WRITE setCatalogUrl NOTIFY catalogUrlChanged)
     Q_PROPERTY(bool isRefreshing READ isRefreshing NOTIFY isRefreshingChanged)
-    Q_PROPERTY(QDateTime lastUpdatedUtc READ lastUpdatedUtc NOTIFY catalogUpdated)
     Q_PROPERTY(int itemCount READ itemCount NOTIFY catalogUpdated)
 
     // Category state
@@ -94,21 +95,11 @@ class ScreensaverVideoManager : public QObject, public BackgroundImageCatalog {
     Q_PROPERTY(double downloadProgress READ downloadProgress NOTIFY downloadProgressChanged)
     Q_PROPERTY(bool isDownloading READ isDownloading NOTIFY isDownloadingChanged)
 
-    // Current video info (for credits display)
-    Q_PROPERTY(QString currentVideoAuthor READ currentVideoAuthor NOTIFY currentVideoChanged)
-    Q_PROPERTY(QString currentVideoSourceUrl READ currentVideoSourceUrl NOTIFY currentVideoChanged)
-    Q_PROPERTY(bool currentItemIsImage READ currentItemIsImage NOTIFY currentVideoChanged)
-    Q_PROPERTY(QString currentMediaDate READ currentMediaDate NOTIFY currentVideoChanged)
-
     // Image display settings
     Q_PROPERTY(int imageDisplayDuration READ imageDisplayDuration WRITE setImageDisplayDuration NOTIFY imageDisplayDurationChanged)
 
-    // Credits list for all videos
-    Q_PROPERTY(QVariantList creditsList READ creditsList NOTIFY catalogUpdated)
-
     // Personal media state
     Q_PROPERTY(int personalMediaCount READ personalMediaCount NOTIFY personalMediaChanged)
-    Q_PROPERTY(bool hasPersonalMedia READ hasPersonalMedia NOTIFY personalMediaChanged)
     Q_PROPERTY(bool isPersonalCategory READ isPersonalCategory NOTIFY selectedCategoryIdChanged)
     Q_PROPERTY(bool showDateOnPersonal READ showDateOnPersonal WRITE setShowDateOnPersonal NOTIFY showDateOnPersonalChanged)
 
@@ -173,7 +164,6 @@ public:
     bool enabled() const { return m_enabled; }
     QString catalogUrl() const { return m_catalogUrl; }
     bool isRefreshing() const { return m_isRefreshing; }
-    QDateTime lastUpdatedUtc() const { return m_lastUpdatedUtc; }
     int itemCount() const { return static_cast<int>(m_catalog.size()); }
 
     // Category getters
@@ -188,17 +178,10 @@ public:
     double downloadProgress() const { return m_downloadProgress; }
     bool isDownloading() const { return m_isDownloading; }
 
-    QString currentVideoAuthor() const { return m_currentVideoAuthor; }
-    QString currentVideoSourceUrl() const { return m_currentVideoSourceUrl; }
-    bool currentItemIsImage() const { return m_currentItemIsImage; }
-    QString currentMediaDate() const { return m_currentMediaDate; }
     int imageDisplayDuration() const { return m_imageDisplayDuration; }
-
-    QVariantList creditsList() const;
 
     // Personal media getters
     int personalMediaCount() const { return static_cast<int>(m_personalCatalog.size()); }
-    bool hasPersonalMedia() const { return !m_personalCatalog.isEmpty(); }
     QString personalMediaDirectory() const { return m_cacheDir + "/personal"; }
     bool isPersonalCategory() const { return m_selectedCategoryId == "personal"; }
     bool showDateOnPersonal() const { return m_showDateOnPersonal; }
@@ -321,6 +304,14 @@ public slots:
     void reloadPersonalMedia();
     bool addPersonalMedia(const QString& filePath, const QString& originalName = QString(), const QDateTime& mediaDate = QDateTime());
     static bool personalMediaTypeForFile(const QString& filePath, MediaType* type = nullptr);
+public:
+    // adoptPreparedPersonalMedia() accepts a file only from the personal root or
+    // from a subdirectory named with one of these prefixes.
+    static constexpr QLatin1StringView ImportStagePrefix{".import-"};
+    static constexpr QLatin1StringView RestoreStagePrefix{".restore-"};
+public slots:
+    // A worker's private import stage under personalRoot.
+    static std::shared_ptr<QTemporaryDir> createImportStage(const QString& personalRoot);
     // Finalizes a worker-copied file already staged in personalMediaDirectory().
     bool adoptPreparedPersonalMedia(const QString& filePath, const QString& originalName,
                                     const QDateTime& mediaDate = QDateTime(),
@@ -367,9 +358,7 @@ signals:
     void downloadProgressChanged();
     void isDownloadingChanged();
 
-    void currentVideoChanged();
     void videoReady(const QString& localPath);
-    void downloadError(const QString& message);
     void imageDisplayDurationChanged();
     void personalMediaChanged();
     void showDateOnPersonalChanged();
@@ -428,7 +417,6 @@ private:
     bool verifySha256(const QString& filePath, const QString& expectedHash) const;
 
     // Download management
-    void downloadVideo(const VideoItem& item);
     void queueAllVideosForDownload();
 
     // Video selection
@@ -440,6 +428,9 @@ private:
     QString getFallbackCachePath() const;
     void updateCacheDirectory();
     void migrateCacheToExternal();
+    // Moves fromRoot/personal into toRoot/personal, merging catalogs. Media whose
+    // name is already there, or whose file will not move, stays behind.
+    void movePersonalMedia(const QString& fromRoot, const QString& toRoot);
 
     // Personal media management
     void loadPersonalCatalog();
@@ -471,7 +462,6 @@ private:
     QString m_catalogUrl;
     QString m_lastETag;
     bool m_isRefreshing = false;
-    QDateTime m_lastUpdatedUtc;
     QList<VideoItem> m_catalog;
     QNetworkReply* m_catalogReply = nullptr;
 

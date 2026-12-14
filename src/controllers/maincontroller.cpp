@@ -2,6 +2,7 @@
 #include "core/settings_app.h"
 #include "core/appsettings.h"
 #include "maincontroller.h"
+#include "core/difluidfirmwareupdatecontroller.h"
 #include "core/wateramount.h"
 #include "history/shotwaterresult.h"
 #include <QScopeGuard>
@@ -9,6 +10,7 @@
 #include "drinksequencecontroller.h"
 #include "recipewatercontroller.h"
 #include "core/recipeeditfields.h"
+#include "core/steamcalculations.h"
 #include "ble/scaledeviceproxy.h"
 #include <QUuid>
 #include "shottimingcontroller.h"
@@ -169,19 +171,16 @@ MainController::MainController(QNetworkAccessManager* networkManager,
     // drifted copy of this rule inside uploadCurrentProfile() is what made a
     // recipe activation's heater state get silently overwritten.
     m_steamHeaterPolicy = new SteamHeaterPolicy(m_settings, this);
-    // The rule itself lives on SteamHeaterPolicy so it can be asserted without a
-    // MainController; this lambda only supplies the row it reads.
-    m_steamHeaterPolicy->setRecipeIntentProvider([this]() {
-        return SteamHeaterPolicy::intentForRecipe(m_recipeWiring.activeRecipe());
+    connect(this, &MainController::activeRecipeChanged, this, [this] {
+        m_steamHeaterPolicy->setActiveRecipe(m_recipeWiring.activeRecipe());
     });
-    // The active recipe is a resolve() input, so the readouts have to hear about
-    // it. Without this, activating a pitcher-less recipe commanded the DE1 to 0
-    // correctly while every steam readout kept showing a temperature until some
-    // unrelated setting happened to change — and deactivation had the mirror bug.
-    connect(this, &MainController::activeRecipeChanged,
-            this, &MainController::steamHeaterStateChanged);
     connect(m_steamHeaterPolicy, &SteamHeaterPolicy::resolvedChanged,
             this, &MainController::steamHeaterStateChanged);
+
+    // Reconcile before the settings sender below can resend the previous
+    // drink's pitcher when recipe control is enabled.
+    connect(m_settings->brew(), &SettingsBrew::letRecipeDecideChanged,
+            this, &MainController::reconcileRecipeHeaterOff);
 
     // Re-announce the resolved heater state whenever any of its inputs move, so
     // the steam readouts can bind to it, AND push the new target to the machine.
@@ -451,8 +450,10 @@ MainController::MainController(QNetworkAccessManager* networkManager,
                 }
                 // Event permission is for the steam session in front of you; it
                 // does not survive a sleep or a disconnect.
-                if (m_steamHeaterPolicy)
+                if (m_steamHeaterPolicy) {
                     m_steamHeaterPolicy->setEventPermission(false);
+                    m_steamHeaterPolicy->resetShotDelay();
+                }
             }
 
             // Coming BACK from dormant — waking, or connecting for the first
@@ -521,7 +522,7 @@ MainController::MainController(QNetworkAccessManager* networkManager,
     m_visualizer = new VisualizerUploader(m_networkManager, m_settings, this);
     m_visualizer->setDevice(m_device);
     m_visualizerImporter = new VisualizerImporter(m_networkManager, this, m_settings, this);
-    m_beanbase = new BeanBaseClient(m_networkManager, m_settings, this);
+    m_beanbase = new BeanBaseClient(m_networkManager, this);
     m_communitySettings = new CommunitySettingsClient(m_networkManager, m_settings, this);
     m_decentAccount = new DecentAccount(m_networkManager, m_settings->decent(), this);
 
@@ -643,9 +644,9 @@ MainController::MainController(QNetworkAccessManager* networkManager,
             m_profileManager->clearBrewOverrides();
     });
 
-    // A bean switch, or an Update Bag write (persistYieldSpecToBag), carries
-    // the bag's yield spec; a same-bag reload and a keep-fields load
-    // (historical/favorite shot, recipe activation) do not (#1960). A switch's
+    // A bean switch carries the bag's yield spec; a same-bag reload, an
+    // Update Bag write and a keep-fields load (historical/favorite shot,
+    // recipe activation) do not (#1960). A switch's
     // clear-to-profile reset has already run, so a bag with a saved anchor
     // re-establishes it (idle brew-settings widget turns yellow); a bag whose
     // mode is "none" leaves the brew at the profile default the clear set.
@@ -706,11 +707,6 @@ MainController::MainController(QNetworkAccessManager* networkManager,
         if (value > 0 && mode != QLatin1String("none"))
             m_settings->brew()->setBrewYieldAnchor(value, mode);
     });
-
-    // Unified bean search (Change Beans dialog): inventory + canonical
-    // autocomplete + shot history in one ranked model.
-    m_beanSearch = new UnifiedBeanSearchModel(this);
-    m_beanSearch->setSources(m_bagStorage, m_beanbase, m_shotHistory->databasePath());
 
     // Coffee Management sync needs the local DB to read the uploaded shot's
     // bag and persist the remote ids back onto it.
@@ -1063,6 +1059,8 @@ MainController::MainController(QNetworkAccessManager* networkManager,
     m_locationProvider = new LocationProvider(m_networkManager, this);
     m_shotReporter = new ShotReporter(m_networkManager, m_settings, m_locationProvider, this);
 
+    m_locationProvider->startPositioning();
+
     // Request location update if shot reporting is enabled
     if (m_settings && m_settings->value("shotmap/enabled", false).toBool()) {
         m_locationProvider->requestUpdate();
@@ -1072,26 +1070,21 @@ MainController::MainController(QNetworkAccessManager* networkManager,
     m_updateChecker = new UpdateChecker(m_networkManager, m_settings, this);
     m_hdsFirmwareUpdate = new HdsFirmwareUpdateController(m_networkManager, this);
 
-    // Ride the app-update checker's existing hourly timer (and its 30s
-    // post-startup kick, both gated on Settings.app().autoCheckUpdates and
-    // Qt::ApplicationActive, and both compiled out entirely on iOS — see
-    // UpdateChecker::periodicCheckTriggered()) to also refresh the HDS
-    // firmware catalog, rather than HDS inventing a second, unwatched cadence
-    // of its own. Previously HdsFirmwareUpdateController only ever re-fetched
-    // at construction and on app resume-from-suspend, so a release published
-    // while the app stayed open in the foreground was never noticed short of
-    // a restart. On iOS, resume-from-suspend remains HDS's only refresh
-    // trigger beyond construction, same as before this change.
+    // The firmware catalogs refresh on the app-update checker's cadence: its
+    // hourly timer and 30 s post-startup kick (gated on autoCheckUpdates and an
+    // active app, compiled out on iOS; see UpdateChecker::periodicCheckTriggered())
+    // plus resume (checkForSoftwareUpdates). Each controller fetches only while
+    // its device is connected.
     connect(m_updateChecker, &UpdateChecker::periodicCheckTriggered,
             m_hdsFirmwareUpdate, &HdsFirmwareUpdateController::checkForUpdates);
+    m_difluidFirmwareUpdate = new DiFluidFirmwareUpdateController(m_networkManager, this);
+    connect(m_updateChecker, &UpdateChecker::periodicCheckTriggered,
+            m_difluidFirmwareUpdate, &DiFluidFirmwareUpdateController::checkForUpdates);
 
-    // Initialize DE1 firmware update pipeline. FirmwareAssetCache shares
-    // the MainController's QNetworkAccessManager (so proxy/TLS settings
-    // apply uniformly). FirmwareUpdater is wired to DE1Device for BLE
-    // writes, to MachineState for the precondition gate, and exposes a
-    // QProperty for QML.
+    // Initialize DE1 firmware update pipeline. FirmwareUpdater is wired to
+    // DE1Device for BLE writes, to MachineState for the precondition gate,
+    // and exposes a QProperty for QML.
     m_firmwareAssetCache = new DE1::Firmware::FirmwareAssetCache(this);
-    m_firmwareAssetCache->setNetworkManager(m_networkManager);
     if (m_settings) {
         m_firmwareAssetCache->setChannel(m_settings->app()->firmwareEarlyAccess()
             ? DE1::Firmware::FirmwareAssetCache::Channel::EarlyAccess
@@ -1216,6 +1209,7 @@ void MainController::checkForSoftwareUpdates(bool userInitiated) {
     }
 #endif
     m_hdsFirmwareUpdate->checkForUpdates();
+    m_difluidFirmwareUpdate->checkForUpdates();
 }
 
 void MainController::requestRecipeTempOffsetConversion() {
@@ -1231,25 +1225,14 @@ void MainController::requestRecipeTempOffsetConversion() {
     m_recipeStorage->requestLegacyTempOffsetConversion(tempsByTitle);
 }
 
-void MainController::loadShotWithMetadata(qint64 shotId, double doseOverride) {
-    loadShotWithMetadataImpl(shotId, doseOverride, {});
-}
-
-void MainController::loadShotWithMetadataForRequest(const QString& requestId, qint64 shotId)
-{
-    loadShotWithMetadataImpl(shotId, 0.0, requestId);
-}
-
 void MainController::finishShotMetadataLoad(qint64 shotId, bool success,
                                              const QString& requestId)
 {
-    emit shotMetadataLoaded(shotId, success);
     if (!requestId.isEmpty())
         emit shotMetadataLoadRequestCompleted(requestId, shotId, success);
 }
 
-void MainController::loadShotWithMetadataImpl(qint64 shotId, double doseOverride,
-                                               const QString& requestId)
+void MainController::loadShotWithMetadataForRequest(const QString& requestId, qint64 shotId)
 {
     if (!m_shotHistory) {
         DIAG_WARN(STORAGE, "MainController") << "loadShotWithMetadata: No shot history storage";
@@ -1265,19 +1248,15 @@ void MainController::loadShotWithMetadataImpl(qint64 shotId, double doseOverride
     // event loop. The background thread captures `self` by value but MUST NOT dereference
     // it. All dereferences occur inside the QueuedConnection callback, which runs on the
     // main thread where QPointer's tracking is valid.
-    QThread* thread = QThread::create([self, dbPath, shotId, doseOverride, requestId]() {
+    QThread* thread = QThread::create([self, dbPath, shotId, requestId]() {
         ShotRecord record;
         qint64 matchedBagId = -1;
         qint64 equipmentId = 0;
         bool sameGrinder = false;
         if (!withTempDb(dbPath, "load_meta", [&](QSqlDatabase& db) {
             record = ShotHistoryStorage::loadShotRecordStatic(db, shotId, nullptr, Q_FUNC_INFO);
-            // Resolve the shot's bag (its bag_id link, or an identity match
-            // for pre-bag shots) while the connection is open — the apply
-            // step must select it BEFORE writing dye fields, or those writes
-            // would write through into whatever bag is currently active.
-            matchedBagId = CoffeeBagStorage::findBagForShotStatic(
-                db, shotId, record.summary.beanBrand, record.summary.beanType);
+            // The shot's bag is its bean values row's bag (bean-values).
+            matchedBagId = record.bagId;
             if (record.equipmentId > 0)
                 equipmentId = EquipmentStorage::currentPackageIdStatic(db, record.equipmentId);
             // A fork can change the grinder itself (burrs, or a different
@@ -1297,10 +1276,9 @@ void MainController::loadShotWithMetadataImpl(qint64 shotId, double doseOverride
         }
 
         // Apply metadata on main thread (interacts with QML state and BLE)
-        QMetaObject::invokeMethod(qApp, [self, shotId, doseOverride, matchedBagId, equipmentId,
-                                         requestId,
+        QMetaObject::invokeMethod(qApp, [self, shotId, matchedBagId, equipmentId, requestId,
                                          sameGrinder, ownedRecord = std::move(record)]() {
-            if (self) self->applyLoadedShotMetadata(shotId, ownedRecord, doseOverride, matchedBagId,
+            if (self) self->applyLoadedShotMetadata(shotId, ownedRecord, matchedBagId,
                                                     equipmentId, sameGrinder, requestId);
         }, Qt::QueuedConnection);
     });
@@ -1309,7 +1287,7 @@ void MainController::loadShotWithMetadataImpl(qint64 shotId, double doseOverride
     thread->start();
 }
 
-void MainController::applyLoadedShotMetadata(qint64 shotId, const ShotRecord& shotRecord, double doseOverride,
+void MainController::applyLoadedShotMetadata(qint64 shotId, const ShotRecord& shotRecord,
                                              qint64 matchedBagId, qint64 equipmentId, bool sameGrinder,
                                              const QString& requestId) {
     if (shotRecord.summary.id <= 0) {
@@ -1334,16 +1312,23 @@ void MainController::applyLoadedShotMetadata(qint64 shotId, const ShotRecord& sh
 
     // Copy metadata to DYE settings
     if (m_settings) {
-        // Select the shot's bag FIRST, keeping fields — the setters below
-        // write through to the active bag, so the bag must be the right one
-        // (or none) before any field is written. The shot's values win over
-        // the bag's last-used values; via write-through the bag adopts them.
-        m_settings->dye()->setActiveBagKeepFields(matchedBagId > 0 ? static_cast<int>(matchedBagId) : -1);
-
-        m_settings->dye()->setDyeBeanBrand(shotRecord.summary.beanBrand);
-        m_settings->dye()->setDyeBeanType(shotRecord.summary.beanType);
-        m_settings->dye()->setDyeRoastDate(shotRecord.roastDate);
-        m_settings->dye()->setDyeRoastLevel(shotRecord.roastLevel);
+        // bean-values "Loading a shot's settings writes no bean value": the
+        // shot's bag becomes active and its current values are the bean; a
+        // bean-less shot clears the bag and the bean. Selected FIRST, keeping
+        // the session fields, so the dial writes below land on the right bag.
+        if (matchedBagId > 0) {
+            m_settings->dye()->setActiveBagKeepFields(static_cast<int>(matchedBagId));
+        } else {
+            m_settings->dye()->setActiveBagId(-1);
+            // Already bag-less: setActiveBagId(-1) returns early, and a typed
+            // bean would survive. No bag is active, so nothing writes through.
+            m_settings->dye()->setDyeBeanBrand(QString());
+            m_settings->dye()->setDyeBeanType(QString());
+            m_settings->dye()->setDyeRoastDate(QString());
+            m_settings->dye()->setDyeRoastLevel(QString());
+            m_settings->dye()->setDyeBeanBaseId(QString());
+            m_settings->dye()->setDyeBeanBaseData(QString());
+        }
         // The grinder is the active equipment package; the dye grinder
         // identity setters are only its display cache. Switch BEFORE the dial
         // writes, which also land on the active package's last dial. The dial
@@ -1366,15 +1351,8 @@ void MainController::applyLoadedShotMetadata(qint64 shotId, const ShotRecord& sh
                                        QString::number(shotRecord.equipmentId), where));
         }
         m_settings->dye()->setDyeBarista(shotRecord.barista);
-        // Bean Base link follows the shot's snapshot — and clears when the
-        // shot was unlinked, so the previous bag's link can't leak onto a
-        // guest bean.
-        m_settings->dye()->setDyeBeanBaseData(shotRecord.beanBaseJson);
-        m_settings->dye()->setDyeBeanBaseId(BeanBaseBlob::canonicalId(shotRecord.beanBaseJson));
 
-        // Restore dose (input parameter, not a result). When loading an auto-favorite,
-        // `doseOverride` holds the bucketed dose shown on the card — apply that instead
-        // of the shot's raw saved dose so what-you-see is what-gets-loaded.
+        // Restore dose (input parameter, not a result).
         //
         // A shot replay is NOT one of the three standing dose sources, so it
         // does not CONSULT the ladder (dose-source-precedence) — it restores
@@ -1392,8 +1370,7 @@ void MainController::applyLoadedShotMetadata(qint64 shotId, const ShotRecord& sh
         // write now re-checks the ladder when it lands rather than when it was
         // armed, so this is belt-and-braces for the replay's own value rather
         // than the only thing standing between them.
-        double doseToLoad = doseOverride > 0 ? doseOverride : shotRecord.summary.doseWeight;
-        queueDoseWrite(doseToLoad);
+        queueDoseWrite(shotRecord.summary.doseWeight);
         // Note: Don't copy finalWeight/TDS/EY - those are shot results, not inputs
         // (bag selection happened above, before the field writes)
 
@@ -1496,7 +1473,7 @@ QString MainController::communityRecipeName(const QString& coffee, const QString
 // Bean Search: apply a community suggestion as a NEW recipe, then activate it —
 // recipes are the single activation path, so the user's existing recipe and bag
 // are never rewritten. `s` is the top profile row (title/doseG/ratio/grind/
-// grinderMatched, plus the card's bag/roaster/coffee/beanBaseId) and the fetched
+// grinderMatched, plus the card's bagId and coffee name) and the fetched
 // profileJson. The profile is the anchor: if it is neither installed nor fetched,
 // nothing is created. The recipe uses the profile's own temperature (the
 // suggestion's temperature IS that profile's), links the card's bag and the active
@@ -1529,9 +1506,6 @@ void MainController::applyCommunitySuggestion(const QVariantMap& s)
         {QStringLiteral("profileTitle"), title},
         {QStringLiteral("profileJson"), profileJson},
         {QStringLiteral("bagId"), bagId},
-        {QStringLiteral("beanBaseId"), fromCard ? s.value(QStringLiteral("beanBaseId")).toString() : dye->dyeBeanBaseId()},
-        {QStringLiteral("roasterName"), fromCard ? s.value(QStringLiteral("roaster")).toString() : dye->dyeBeanBrand()},
-        {QStringLiteral("coffeeName"), coffee},
         {QStringLiteral("equipmentId"), dye->activeEquipmentId() > 0 ? dye->activeEquipmentId() : 0},
         {QStringLiteral("doseG"), s.value(QStringLiteral("doseG")).toDouble()},
         {QStringLiteral("yieldMode"), ratio > 0 ? QStringLiteral("ratio") : QStringLiteral("none")},
@@ -1589,23 +1563,6 @@ void MainController::applyCommunitySuggestion(const QVariantMap& s)
 // ---------------------------------------------------------------------------
 
 namespace {
-
-// The recipe steam block's JSON shape, shared by activation, the shot-save
-// snapshot, the composer prefill, MCP, and the web UI:
-//   { "hasMilk": bool, "milkWeightG": n, "heaterOff": bool, "pitcherName": s,
-//     "durationSec": n, "flow": n, "temperatureC": n, "pitcherWeightG": n,
-//     "secondsPerGram": n }
-//
-// "heaterOff" is the built-in "Heater off" entry chosen deliberately, and is
-// mutually exclusive with the pitcher fields — it carries no values of its own.
-// It exists because ABSENT and OFF are different states: a recipe that names no
-// pitcher never had the question put to it, while one carrying this marker was
-// answered "keep the boiler cold".
-QJsonObject parseSteamBlock(const QString& json) {
-    if (json.isEmpty())
-        return QJsonObject();
-    return QJsonDocument::fromJson(json.toUtf8()).object();
-}
 
 // Fixed blocks carry volume/mode; ratio blocks carry waterToEspressoRatio.
 // Both retain the vessel snapshot and before/after order by value.
@@ -1753,6 +1710,13 @@ void MainController::setupRecipeConnections() {
             [this](qint64 bagId, const QVariantMap&) {
         if (bagId > 0)
             m_recipeStorage->requestRelinkForRestockedBag(bagId);
+    });
+    // Deleting a bag unlinked its recipes in the same transaction: follow in
+    // the active cache before any bag switch reads it, and refresh the lists.
+    connect(m_bagStorage, &CoffeeBagStorage::bagRemoved, this, [this](qint64 bagId) {
+        if (m_recipeWiring.clearActiveRecipeBagLink(bagId))
+            emit activeRecipeChanged();
+        emit m_recipeStorage->recipesChanged();
     });
     // A bag RETURNING to inventory (un-finished via MCP/web update) wakes
     // stale siblings exactly like a new bag — idempotent + dup-guarded.
@@ -2207,29 +2171,18 @@ void MainController::applyActivatedRecipe(qint64 recipeId, const QVariantMap& re
     if (m_settings) {
         auto* dye = m_settings->dye();
 
-        // Bag: select keep-fields (deterministic — no async applyActiveBag
-        // racing our values below), then apply the bag's OWN bean fields from
-        // the bundle's snapshot. Write-throughs write the bag's values back
-        // into it: no-ops. An EMPTY bag map with a positive linkedBagId is
-        // the same-id re-activation contract (see activateRecipe): the bag is
-        // already the active bag with live identity fields, so nothing must
-        // be re-applied — applying an empty map here would write empty
-        // strings THROUGH to the bag row, destroying its identity. A
-        // bean-less recipe (linkedBagId <= 0) CLEARS the active bag: the
-        // session must not stay attributed to — or write its grind into —
-        // whatever bag happened to be laying around
-        // (fix-recipe-grind-integrity). The deactivation watcher is guarded
-        // by m_applyingRecipe, so the clear can't self-deactivate us.
+        // Bag: select keep-fields. Its bagReady applies the bag's bean from
+        // the row, without writing it back, and keeps the session fields set
+        // below. Writing the bundle's snapshot here instead would write it
+        // through to the bag, reverting any edit made since the bundle was
+        // read. An already-active bag keeps its live fields. A bean-less
+        // recipe (linkedBagId <= 0) CLEARS the active bag: the session must
+        // not stay attributed to — or write its grind into — whatever bag
+        // happened to be laying around (fix-recipe-grind-integrity). The
+        // deactivation watcher is guarded by m_applyingRecipe, so the clear
+        // can't self-deactivate us.
         if (linkedBagId > 0) {
             dye->setActiveBagKeepFields(static_cast<int>(linkedBagId));
-            if (!linkedBag.isEmpty()) {
-                dye->setDyeBeanBrand(linkedBag.value("roasterName").toString());
-                dye->setDyeBeanType(linkedBag.value("coffeeName").toString());
-                dye->setDyeRoastDate(linkedBag.value("roastDate").toString());
-                dye->setDyeRoastLevel(linkedBag.value("roastLevel").toString());
-                dye->setDyeBeanBaseData(linkedBag.value("beanBaseData").toString());
-                dye->setDyeBeanBaseId(linkedBag.value("beanBaseId").toString());
-            }
         } else {
             dye->setActiveBagId(-1);
         }
@@ -2273,33 +2226,20 @@ void MainController::applyActivatedRecipe(qint64 recipeId, const QVariantMap& re
 
         // Steam block: pitcher (the pitcher preset IS the steam spec —
         // duration/flow/temperature live on it), milk weight, heater intent.
-        const QJsonObject steam = parseSteamBlock(recipe.value("steamJson").toString());
+        const QJsonObject steam = SteamHeaterPolicy::recipeSteam(recipe);
         {
             auto* brew = m_settings->brew();
-            // A recipe naming no pitcher leaves the current selection alone.
+            // In recipe mode a missing or unresolvable pitcher must not
+            // inherit the previous drink's heat.
             int overrideIndex = SettingsBrew::NoStandingPitcher;
-            const QString pitcherName = steam.value("pitcherName").toString();
-            if (steam.value("heaterOff").toBool()) {
-                // An explicit "Heater off" choice, distinct from naming no
-                // pitcher at all: the first is a decision, the second is silence.
+            const QString pitcherName = steam.value("pitcherName").toString().trimmed();
+            if (m_steamHeaterPolicy->recipeRequiresHeaterOff(recipe)) {
                 overrideIndex = SettingsBrew::HeaterOffPitcherIndex;
-            } else if (!pitcherName.isEmpty()) {
+            } else if (!profileLess && !pitcherName.isEmpty()) {
                 const QVariantList presets = brew->steamPitcherPresets();
-                // -1: the synthetic built-in is appended last, and it is not a
-                // name match candidate. Counting with steamPitcherCount() here
-                // re-parsed the whole preset blob on every iteration.
+                // The synthetic built-in is appended last and is not a name match.
                 const int realCount = static_cast<int>(presets.size()) - 1;
-                int index = -1;
-                // Trimmed, as the add's duplicate check is: an untrimmed miss
-                // here went on to an add that was then refused as a duplicate.
-                const QString wanted = pitcherName.trimmed();
-                for (int i = 0; i < realCount; ++i) {
-                    if (presets.at(i).toMap().value("name").toString().trimmed()
-                            .compare(wanted, Qt::CaseInsensitive) == 0) {
-                        index = i;
-                        break;
-                    }
-                }
+                int index = SteamCalculations::indexOfName(presets.mid(0, realCount), pitcherName);
                 if (index < 0) {
                     // The snapshotted pitcher was deleted — resurrect it from
                     // the recipe's own values so the drink steams as saved
@@ -2329,13 +2269,15 @@ void MainController::applyActivatedRecipe(qint64 recipeId, const QVariantMap& re
                     } else {
                         DIAG_WARN(RECIPES, "MainController")
                             << "applyActivatedRecipe: could not recreate pitcher" << pitcherName
-                            << "- leaving the current steam pitcher selected";
+                            << "- using the no-pitcher setting";
                     }
                 }
                 // A refused recreate names no pitcher: selecting "the last one"
                 // steamed the drink with an unrelated pitcher, or with the heater off.
                 if (index >= 0)
                     overrideIndex = index;
+                else if (brew->letRecipeDecide())
+                    overrideIndex = SettingsBrew::HeaterOffPitcherIndex;
             }
             // Selects AND applies the pitcher's own duration/flow/temperature.
             // This used to be a bare setSelectedSteamCup(), which stored the
@@ -2349,19 +2291,7 @@ void MainController::applyActivatedRecipe(qint64 recipeId, const QVariantMap& re
                 brew->setLastSteamMilkG(milkG);
         }
 
-        // Cache before the re-resolve below: the policy's intent provider reads
-        // the active recipe through SteamHeaterPolicy::intentForRecipe(). Safe —
-        // the watchers are still behind the m_applyingRecipe guard.
         m_recipeWiring.setActiveRecipeCache(recipe, linkedBagId);
-
-        // Activation does NOT grant permission — it only changes the inputs the
-        // policy resolves from (the recipe, and the pitcher selected above).
-        // Users park a recipe as the machine's resting state between drinks, so
-        // "a milk recipe is selected" is a stale signal for "milk is coming";
-        // Let the recipe decide cashes in at SHOT START instead. This used to
-        // call startSteamHeating(), which lit the boiler for a latte selected
-        // hours before anyone wanted one.
-        applySteamSettings();
 
         // Hot-water block (Americano): opt-in, vessel-carried. Re-select the
         // snapshotted vessel by name so its values become the live hot-water
@@ -2369,7 +2299,7 @@ void MainController::applyActivatedRecipe(qint64 recipeId, const QVariantMap& re
         // (snapshot-not-reference, mirroring the pitcher path above). Unlike
         // steam there is NO heater hold — hot water needs no multi-minute
         // pre-warm — so a milk-less hot-water recipe never lit the steam heater
-        // (the branch above already ran applySteamSettings for it).
+        // when recipe control is enabled.
         // Water publishes after the queued dose/yield generation completes.
 
         // Selection state last, so the watchers above never see a half-
@@ -2385,10 +2315,12 @@ void MainController::applyActivatedRecipe(qint64 recipeId, const QVariantMap& re
     }
 
     emit activeRecipeChanged();
+    // The active recipe signal installs its delay before the first heater write.
+    applySteamSettings();
     m_recipeStorage->requestTouchLastUsed(recipeId);
     m_applyingRecipe = false;
 
-    // Queued like shotMetadataLoaded: lands after the queued dose write, so
+    // Queued: lands after the queued dose write, so
     // a UI navigating on this signal shows the recipe's dose, not the
     // profile default.
     m_recipeApplyQueue.finishLater(this, applyGeneration,
@@ -2621,10 +2553,6 @@ void MainController::deactivateRecipe() {
     }
     // Leave the current pitcher selected when the recipe ends.
     setRecipeSteamPitcherOverride(SettingsBrew::NoStandingPitcher);
-    // The recipe is one of the policy's inputs in BOTH directions — leaving a
-    // milk recipe drops a permission, leaving an espresso drops a VETO — so
-    // re-resolve unconditionally. The BLE layer dedups an unchanged payload, so
-    // the redundant case costs nothing on the wire.
     applySteamSettings();
 }
 
@@ -2705,7 +2633,22 @@ void MainController::finishRecipeRefresh(quint64 generation) {
     });
 }
 
-void MainController::emitActiveRecipeChanged() { emit activeRecipeChanged(); }
+void MainController::reconcileRecipeHeaterOff() {
+    if (!m_steamHeaterPolicy->recipeRequiresHeaterOff(m_recipeWiring.activeRecipe())
+        || m_settings->brew()->selectedSteamPitcher() == SettingsBrew::HeaterOffPitcherIndex)
+        return;
+    // Restore and external edits have their own final send, just like activation.
+    const QScopedValueRollback<bool> guard(m_applyingRecipe, true);
+    setRecipeSteamPitcherOverride(SettingsBrew::HeaterOffPitcherIndex);
+}
+
+void MainController::publishRefreshedRecipe(bool steamChanged) {
+    if (steamChanged)
+        reconcileRecipeHeaterOff();
+    emit activeRecipeChanged();
+    if (steamChanged)
+        applySteamSettings();
+}
 
 void MainController::deactivate() { deactivateRecipe(); }
 
@@ -2736,10 +2679,12 @@ QString MainController::currentSteamSpecJson() const {
         return QString();
     auto* brew = m_settings->brew();
     QJsonObject o;
+    bool waitForShot = false;
     // hasMilk is declared intent (a recipe field), not derivable from live
     // settings — carry it over from the active recipe when one is set.
     if (!m_recipeWiring.activeRecipe().isEmpty()) {
-        const QJsonObject active = parseSteamBlock(m_recipeWiring.activeRecipe().value("steamJson").toString());
+        const QJsonObject active = SteamHeaterPolicy::recipeSteam(m_recipeWiring.activeRecipe());
+        waitForShot = active.value("waitForShot").toBool();
         if (active.contains("hasMilk"))
             o.insert("hasMilk", active.value("hasMilk"));
     }
@@ -2752,6 +2697,8 @@ QString MainController::currentSteamSpecJson() const {
         // reopened as one that had simply never been asked.
         o.insert("heaterOff", true);
     } else if (!pitcher.isEmpty()) {
+        if (waitForShot)
+            o.insert("waitForShot", true);
         o.insert("pitcherName", pitcher.value("name").toString());
         o.insert("durationSec", pitcher.value("duration").toInt());
         o.insert("flow", pitcher.value("flow").toInt());
@@ -2818,14 +2765,6 @@ void MainController::copyToClipboard(const QString& text) {
         cb->setText(text, QClipboard::Clipboard);
         DIAG_DEBUG(APP, "MainController") << "Copied to clipboard:" << text;
     }
-}
-
-QString MainController::pasteFromClipboard() const {
-    auto* cb = QGuiApplication::clipboard();
-    if (!cb) return {};
-    QString text = cb->text(QClipboard::Clipboard);
-    DIAG_DEBUG(APP, "MainController") << "Paste from clipboard:" << text;
-    return text;
 }
 
 void MainController::onShotSettingsReported(double deviceSteamTargetC, int deviceSteamDurationSec,
@@ -3103,12 +3042,6 @@ void MainController::selectSteamPitcher(int index) {
     // Only captured milk scales the time, never a load resting on the scale.
     const double milk = m_preparation ? m_preparation->sessionMeasuredMilkG() : 0.0;
 
-    // Selecting a pitcher never GRANTS permission — the row says what the user
-    // would steam with, not whether the boiler runs. Selecting "Heater off" IS
-    // the veto (the policy reads the effective pitcher), so it needs no
-    // transient flag; setting one here would outlive the selection and keep the
-    // heater cold after the user picked a real pitcher again. It does end any
-    // steam event in progress, which is the one thing a tap on it must do.
     // Switch, not if/else, and deliberately without a `default`: this dispatch
     // shipped as an if/else that handled two of the enum's three states, so a
     // stale index fell into the "real pitcher" branch. -Wswitch now makes a
@@ -3126,17 +3059,18 @@ void MainController::selectSteamPitcher(int index) {
         m_steamHeaterPolicy->setEventPermission(false);
         break;
     case SettingsBrew::PitcherApply::HeaterOff:
-        m_steamHeaterPolicy->setEventPermission(false);
+        // A recipe change only controls idle heat during a live pour.
+        if (!m_machineState || m_machineState->phase() != MachineState::Phase::Steaming)
+            m_steamHeaterPolicy->setEventPermission(false);
         break;
     case SettingsBrew::PitcherApply::Applied:
-        // Picking a real pitcher REMOVES the transient veto — otherwise a
-        // turnOffSteamHeater() from a previous session would keep the boiler
-        // cold through every later selection, with nothing on screen to explain
-        // it. It grants nothing: what happens next is still the policy's call.
-        brew->setSteamDisabled(false);
+        // Wake may auto-load a recipe during the descaling cooldown.
+        if (!m_descaleHeaterHold)
+            brew->setSteamDisabled(false);
         break;
     }
-    applySteamSettings();
+    if (!m_applyingRecipe)
+        applySteamSettings();
 }
 
 bool MainController::selectWaterVessel(int index) {
@@ -3340,7 +3274,7 @@ bool MainController::leaveSteamPage()
 
 void MainController::setRecipeSteamPitcherOverride(int index) {
     if (!m_settings) return;
-    // A recipe without a pitcher leaves the existing selection untouched.
+    // NoStandingPitcher leaves the existing selection untouched.
     const int select = m_settings->brew()->resolveRecipePitcherOverride(index);
     if (select != SettingsBrew::NoStandingPitcher)
         selectSteamPitcher(select);
@@ -4281,7 +4215,7 @@ void MainController::setSteamTemperatureImmediate(double temp) {
     m_settings->brew()->setSteamTemperature(temp);
 
     // Clear steamDisabled flag when user actively changes temperature
-    if (m_settings->brew()->steamDisabled()) {
+    if (!m_descaleHeaterHold && m_settings->brew()->steamDisabled()) {
         m_settings->brew()->setSteamDisabled(false);
     }
 
@@ -4597,16 +4531,6 @@ void MainController::onEspressoCycleStarted() {
     // and independent of QML/C++ signal ordering.)
     m_pendingStopReason.clear();
 
-    // Shot start is where Let the recipe decide cashes in. The user is making
-    // the drink NOW, so a recipe that steams gets its heater warming while the
-    // espresso pours. Deliberately NOT at recipe activation: users park a
-    // recipe as the machine's resting state, so a selected latte says nothing
-    // about when milk is wanted — see applyActivatedRecipe().
-    if (m_settings && m_settings->brew()->letRecipeDecide()
-        && m_steamHeaterPolicy && m_steamHeaterPolicy->activeRecipeWantsSteam()) {
-        startSteamHeating(QStringLiteral("shot-start-recipe-steams"));
-    }
-
     // Safety check: abort shot if user has a saved scale but it's not connected,
     // AND the current profile actually uses weight (stop-at-weight or frame exit weights).
     // This prevents running a shot without weight tracking when the user expects it.
@@ -4658,7 +4582,6 @@ void MainController::onEspressoCycleStarted() {
     // happen BEFORE clearing the model or resetting m_extractionStarted, otherwise
     // the previous shot's data is lost.
     if (m_timingController) {
-        m_timingController->setTargetWeight(m_profileManager->targetWeight());
         m_timingController->setCurrentProfile(m_profileManager->currentProfilePtr());
         m_timingController->startShot();
         m_timingController->tare();
@@ -4674,7 +4597,6 @@ void MainController::onEspressoCycleStarted() {
     m_extractionStarted = false;
     m_lastFrameNumber = -1;
     m_lastSampleTime = 0;  // prior shot's last sample.timer would otherwise stale-out the inter-sample delta gate
-    m_frameWeightSkipSent = -1;
     m_frameStartTime = 0;
     m_lastPressure = 0;
     m_prevPressure = 0;
@@ -4686,21 +4608,23 @@ void MainController::onEspressoCycleStarted() {
         emit goalsChanged();
     }
     m_lastFlow = 0;
-    m_tareDone = true;
     if (m_shotDataModel) {
         m_shotDataModel->clear();
     }
 
     // Reset FlowScale and set dose for puck absorption compensation
     if (m_flowScale) {
-        m_flowScale->reset();
+        m_flowScale->tare();
         double dose = m_settings ? m_settings->dye()->dyeBeanWeight() : 0.0;
         m_flowScale->setDose(dose);
     }
 
-    // Clear any pending BLE commands to prevent stale profile uploads
+    // Dispatch is queued. Drop stale profile commands before sending
+    // first-shot heat or replacing a pitcher write lost in the clear.
     if (m_device) {
         m_device->clearCommandQueue();
+        if (m_steamHeaterPolicy->espressoStarted() || m_device->shotSettingsNeedRetry())
+            pushShotSettings(m_steamHeaterPolicy->commandedTemperatureC(), QStringLiteral("espresso-start"));
     }
 
     // Start debug logging for this shot
@@ -4729,6 +4653,9 @@ void MainController::onShotEnded() {
     // Clear any mid-shot adjustment applied via bumpTargetWeight() so MachineState::targetWeight
     // matches the profile again before the next shot. Doing this at shot end (rather
     // than at next-shot start) avoids depending on signal-handler connection order.
+    // Read first: the aborted-shot verdict judges against the target the shot
+    // ended on, which a mid-shot bump moved away from the start-of-shot snapshot.
+    const double liveStopTargetG = m_machineState ? m_machineState->targetWeight() : 0.0;
     if (m_machineState && m_profileManager) {
         m_machineState->setTargetWeight(m_profileManager->targetWeight());
     }
@@ -4855,8 +4782,10 @@ void MainController::onShotEnded() {
     if (finalWeight > 0)
         finalWeight = std::round(finalWeight * 10.0) / 10.0;
 
+    const double verdictTargetG = liveStopTargetG > 0.0 ? liveStopTargetG : shotTargetWeight;
     const decenza::ShotYield shotYield = decenza::resolveShotYield(
-        duration, finalWeight, m_profileManager->currentProfile().targetWeight());
+        duration, finalWeight, m_profileManager->currentProfile().targetWeight(),
+        verdictTargetG);
     finalWeight = shotYield.recordedG;
 
     // Trim trailing zero-pressure samples from SAW settling period before saving.
@@ -4877,9 +4806,9 @@ void MainController::onShotEnded() {
     //
     // Gated on the aborted-shot verdict, which is otherwise not reached until
     // the classifier further down. A false start, or a group flush pulled with
-    // an espresso profile loaded, is under 10 s and yields under 5 g — so no
-    // window is even considered (kMinWindowStartTime) and the shot records a
-    // rejection. It is then DISCARDED and never written to history, leaving the
+    // an espresso profile loaded, is classified aborted (abortedshotclassifier.h)
+    // — so no window is even considered (kMinWindowStartTime) and the shot records
+    // a rejection. It is then DISCARDED and never written to history, leaving the
     // rejection counter pointing at shots the user cannot find anywhere. That is
     // the same wrong-place-to-look the counter exists to prevent.
     const bool shotWasAborted = shotYield.aborted;
@@ -4916,9 +4845,6 @@ void MainController::onShotEnded() {
     // value, and recording that would claim the shot ran at a multiplier it
     // produced. 0 here means the shot never latched, and saves as NULL.
     metadata.flowCalibration = shotFlowCalibration;
-
-    // Before the fallback below, so the log can say there was no weight target.
-    const double stopTargetG = shotTargetWeight;
 
     // #1161: classify why the shot ended so the dial-in advisor
     // can discount yield/duration on manually-stopped shots (their
@@ -4957,9 +4883,8 @@ void MainController::onShotEnded() {
     // Capture once so both the async callback and synchronous code use the same value
     bool showPostShot = m_settings->visualizer()->visualizerShowAfterShot();
 
-    // Aborted-shot classifier: drop shots that did not start (extraction < 10s AND yield < 5g).
-    // Always on — validated against an 882-shot corpus, 5/882 (0.57%) discarded, all genuine
-    // "did not start" cases. See openspec/specs/shot-save-filter/spec.md.
+    // Aborted-shot classifier: drop shots that did not start. Always on; the rule and its
+    // evidence are in abortedshotclassifier.h.
     {
         const bool aborted = shotWasAborted;
         // Prefix is deliberately NOT bracketed. A leading "[token]" is the
@@ -4975,7 +4900,7 @@ void MainController::onShotEnded() {
             .arg(QString::number(duration, 'f', 3),
                  // A discarded shot records nothing: report the weight that decided it.
                  QString::number(aborted ? shotYield.measuredG : finalWeight, 'f', 1),
-                 stopTargetG > 0 ? QString::number(stopTargetG, 'f', 1) : QStringLiteral("none"),
+                 verdictTargetG > 0 ? QString::number(verdictTargetG, 'f', 1) : QStringLiteral("none"),
                  stoppedBy,
                  aborted ? QStringLiteral("aborted") : QStringLiteral("kept"),
                  aborted ? QStringLiteral("discarded") : QStringLiteral("saved"));
@@ -4996,14 +4921,25 @@ void MainController::onShotEnded() {
         } else {
             m_savingShot = true;
 
-            // Capture timestamp now (before async save) so it reflects shot end time
-            QString shotDateTime = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm");
-
             // Connect to shotSavedWithUuid for completion (single-shot, auto-disconnects)
             connect(m_shotHistory, &ShotHistoryStorage::shotSavedWithUuid, this,
-                    [this, finalWeight, shotDateTime, showPostShot, duration,
-                     completedOperationId, reviewSetup,
+                    [this, finalWeight, showPostShot, duration,
+                     completedOperationId, reviewSetup, doseWeight, stampBagId = metadata.bagId,
                      waterResultIncluded = !metadata.hotWaterResultJson.isEmpty()](qint64 shotId, const QString& uuid) {
+                // Stamp the actual dose onto the active bag ("last used with
+                // this bag" — the dose may come from SAW/profile settings rather
+                // than a manual edit). Independent of save success: a failed
+                // stamp is logged inside storage and never blocks the shot save.
+                // Sent after the save so its committed row also carries the
+                // opened date the save stamped. The yield is never stamped
+                // (add-yield-ratio-anchor): it changes only through "Update Bag".
+                if (m_bagStorage && bagIdIsSet(stampBagId)) {
+                    QVariantMap stamp;
+                    if (doseWeight > 0)
+                        stamp.insert(QStringLiteral("doseWeightG"), doseWeight);
+                    stamp.insert(QStringLiteral("lastUsedEpoch"), QDateTime::currentSecsSinceEpoch());
+                    m_bagStorage->requestUpdateBag(stampBagId, stamp);
+                }
                 const auto waterWrite = m_waterResultJoin.saved(completedOperationId, shotId, uuid);
                 if (!waterResultIncluded) persistWaterResult(waterWrite);
                 if (shotId <= 0) m_drinkSequence->discardWaterForOperation(completedOperationId);
@@ -5026,9 +4962,6 @@ void MainController::onShotEnded() {
                     // Uploaded from the saved row, so only a shot that saved is uploaded.
                     m_shotUploads->shotSaved(shotId);
 
-                    // Set shot date/time for display on metadata page
-                    m_settings->dye()->setDyeShotDateTime(shotDateTime);
-
                     // Update the drink weight with actual final weight from this shot
                     m_settings->dye()->setDyeDrinkWeight(finalWeight);
 
@@ -5044,7 +4977,6 @@ void MainController::onShotEnded() {
                     // Now that we have a valid shot ID, show the metadata page
                     if (showPostShot) {
                         DIAG_DEBUG(SHOT, "MainController") << "Showing post-shot review page with shotId:" << shotId;
-                        emit shotEndedShowMetadata(shotId);
                         emit shotEndedShowMetadataForOperation(shotId, completedOperationId);
                     }
                 } else {
@@ -5059,21 +4991,14 @@ void MainController::onShotEnded() {
                     // shot via lastSavedShotId).
                     if (showPostShot) {
                         DIAG_WARN(STORAGE, "MainController") << "Shot save failed - leaving espresso page without a review target";
-                        emit shotEndedShowMetadata(0);
                         emit shotEndedShowMetadataForOperation(0, completedOperationId);
                     }
                 }
             }, static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::SingleShotConnection));
 
-            // Pulling a shot is what opens the bag, so the shot's own snapshot
-            // already carries the date it stamps below.
-            const QString openedNow = bagIdIsSet(metadata.bagId)
-                ? CoffeeBag::openedDateForShot(metadata.roastDate, metadata.frozenDate,
-                                               metadata.defrostDate, metadata.openedDate,
-                                               QDate::currentDate())
-                : QString();
-            if (!openedNow.isEmpty())
-                metadata.openedDate = openedNow;
+            // Pulling a shot is what opens the bag: the save stamps the bag's
+            // opened date before it records the bag's values.
+            metadata.stampOpenedDate = true;
 
             waterSaveDispatched = true;
             m_shotHistory->saveShot(
@@ -5082,28 +5007,6 @@ void MainController::onShotEnded() {
                 metadata, debugLog,
                 shotTemperatureOverride, shotTargetWeight, stoppedBy);
 
-            // Stamp the actual dose onto the active bag ("last used with
-            // this bag" — the dose may come from SAW/profile settings rather
-            // than a manual edit). Independent of save success: a failed
-            // stamp is logged inside storage and never blocks the shot save.
-            // No user prompt (bean-bag-inventory).
-            //
-            // The YIELD half of this stamp is gone (add-yield-ratio-anchor):
-            // a shot is a measurement, the bag's yield spec is intent — it
-            // changes only via the explicit "Update Bag" action. The old
-            // per-shot yield stamp was the second, easy-to-miss auto-writer
-            // that kept the bean silently learning its yield, and the
-            // mechanism that drifted the stored dose/yield pair into a
-            // ratio nobody chose.
-            if (m_bagStorage && bagIdIsSet(metadata.bagId)) {
-                QVariantMap stamp;
-                if (doseWeight > 0)
-                    stamp.insert(QStringLiteral("doseWeightG"), doseWeight);
-                stamp.insert(QStringLiteral("lastUsedEpoch"), QDateTime::currentSecsSinceEpoch());
-                if (!openedNow.isEmpty())
-                    stamp.insert(QStringLiteral("openedDate"), openedNow);
-                m_bagStorage->requestUpdateBag(metadata.bagId, stamp);
-            }
 
             // Pulling a shot with a recipe active bumps its MRU standing
             // (the idle pills order by last use, add-recipes).
@@ -5113,9 +5016,8 @@ void MainController::onShotEnded() {
     } else {
         DIAG_WARN(STORAGE, "MainController") << "Could not save shot - history not ready!";
 
-        // Leave the espresso page; 0 = no shot to review (see signal doc).
+        // Leave the espresso page; 0 = no shot to review (see shotEndedShowMetadataForOperation).
         if (showPostShot) {
-            emit shotEndedShowMetadata(0);
             emit shotEndedShowMetadataForOperation(0, completedOperationId);
         }
     }
@@ -5140,7 +5042,7 @@ void MainController::onShotEnded() {
     // callback above, once the row exists. Do NOT upload here — before
     // save there is no row to upload from or to link.
 
-    // Note: shotEndedShowMetadata is emitted from the shotSaved callback above,
+    // Note: shotEndedShowMetadataForOperation is emitted from the shotSaved callback above,
     // after m_lastSavedShotId is set, so PostShotReviewPage gets a valid shot ID.
     // That path logs the outcome ("Showing post-shot review page"), so nothing here.
 
@@ -5266,9 +5168,7 @@ void MainController::generateFakeShotData() {
                     m_lastSavedShotOperationId = 0;
                     m_shotReviewBaselines.saved(shotId, std::nullopt);
                     emit lastSavedShotIdChanged();
-                    if (requestId.isEmpty())
-                        emit simulatedShotSaved(shotId);
-                    else
+                    if (!requestId.isEmpty())
                         emit simulatedShotRequestCompleted(requestId, true, shotId);
 
                     // Deliberately NOT setDyeDrinkWeight() here, unlike the real

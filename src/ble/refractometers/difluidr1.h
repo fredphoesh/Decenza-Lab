@@ -53,10 +53,6 @@ public:
     void disconnectFromDevice() override;
     void requestMeasurement() override;
 
-    // BLE name matching — call before scale detection to prevent
-    // misclassification. R1 advertises with names starting `DFT_TDJ_*`.
-    static bool isR1Device(const QString& name);
-
     // Pure helpers — exposed for unit testing against the captured vectors.
     static std::array<uint8_t, 16> deriveKey(const QByteArray& salt);
     static QByteArray decryptFrame(const QByteArray& ciphertext,
@@ -64,10 +60,6 @@ public:
     static bool parsePlaintext(const QByteArray& plaintext,
                                double& outTempC, double& outBrix,
                                double& outRi, double& outRawSample);
-    // Builds the doWrite frame: 0x06 header + AES-ECB(int32 value × 100 ‖
-    // label length ‖ ASCII label ‖ zero pad).
-    static QByteArray buildDoWriteFrame(double value, const QByteArray& label,
-                                        const std::array<uint8_t, 16>& key);
 
 private slots:
     void onTransportConnected();

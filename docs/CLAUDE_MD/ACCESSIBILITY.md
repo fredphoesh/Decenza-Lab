@@ -7,6 +7,15 @@ The app has accessibility support via `AccessibilityManager` (C++) with:
 - Tick sounds for frame changes
 - `AccessibleTapHandler` and `AccessibleMouseArea` for touch handling
 - Extraction announcements (phase changes, weight milestones, periodic updates)
+
+### Live readouts (`LiveAnnouncer`)
+
+A readout whose value changes while the user listens (weight, temperature, time, pressure) adds
+`onActiveFocusChanged: LiveAnnouncer.readoutFocusChanged(<its id>)` next to its `Accessible.name`.
+Since Qt 6.12.1, TalkBack no longer re-reads a focused item's changing name (QTBUG-152907), so
+`LiveAnnouncer` does it, once a second. Periodic or milestone speech during an operation is a
+`LiveOperation`, never a page-local `Timer`: `LiveAnnouncer` is the one voice, and it keeps a
+focused readout and Extraction announcements from saying the same value twice.
 - User-configurable settings in Settings → Accessibility
 
 ### Wasm screen-reader activation
@@ -34,8 +43,6 @@ activation lasts for that document and must be repeated after a reload.
 - **TTS fallback path** — when no screen reader is detected. Speaks via `QTextToSpeech` if the user has the existing `ttsEnabled` toggle on; stays silent otherwise. This preserves the "spoken extraction progress without TalkBack" use case for sighted users who want audio feedback during a shot.
 
 There is **no user-visible delivery-mode setting**. Routing is automatic; the existing `ttsEnabled` toggle keeps its place in Settings → Language → Accessibility but only matters on the no-screen-reader fallback path.
-
-`announcePolite(text)` / `announceAssertive(text)` are convenience wrappers that map to `announce(text, false)` / `announce(text, true)`. New call sites can use them when the politeness intent is worth being explicit; existing call sites don't need to change.
 
 ### Key QML Components
 

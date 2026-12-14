@@ -5,6 +5,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Decenza
+import "DateUtils.js" as DateUtils
 
 // An equipment package's grind calibration (add-grinder-ugs-calibration): where its
 // conversion key comes from, the profile range it covers, and the optional fine and
@@ -23,6 +24,7 @@ ColumnLayout {
     onServiceReadyChanged: {
         calib = ({})
         calibrationLoaded = false
+        dropRecreate()
         if (serviceReady) refresh()
     }
 
@@ -81,9 +83,7 @@ ColumnLayout {
     function _anchorLine(a) {
         if (!a || !(a.shotId > 0))
             return TranslationManager.translate("grindcalibration.anchor.notSet", "not set")
-        var when = a.timestamp > 0
-            ? new Date(a.timestamp * 1000).toLocaleString(Qt.locale(), Settings.app.use12HourTime ? "MMM d, h:mm AP" : "MMM d, HH:mm")
-            : ""
+        var when = DateUtils.shotTimeLabel(a.timestamp, Qt.locale(), Settings.app.use12HourTime)
         return [when, a.profileName || "", a.setting || ""].filter(function(s) { return s.length > 0 }).join(" · ")
     }
 
@@ -119,17 +119,39 @@ ColumnLayout {
         return ""
     }
 
-    // The page owns saving pending edits before a mark, so it handles this.
-    // A full pair already exists and this shot is in neither side: marking would
-    // start a new pair, so ask first (shown in place, below the mark buttons).
-    readonly property bool _fullPair: !!calib.fine && !!calib.coarse
-                                      && calib.fine.shotId > 0 && calib.coarse.shotId > 0
-    property string pendingFreshSide: ""
+    // Set while asking whether to start a new pair from this shot, after the service
+    // refused a plain mark with `pendingRecreateError`. Dropped when the shot, the
+    // package or the stored anchors change, so Yes never answers for another pair.
+    property string pendingRecreateSide: ""
+    property string pendingRecreateError: ""
+    readonly property string _recreatePromptText: pendingRecreateSide === "" ? ""
+        : TranslationManager.translate("grindcalibration.recreatePrompt",
+              "Not marked: %1. Clear this equipment's anchor points and start again from this shot?")
+              .arg(reasonText(pendingRecreateError))
 
-    signal markRequested(string side)
-    function requestMark(side: string): void {
-        if (root._fullPair && !root._isAnchorShot(root.shotId)) root.pendingFreshSide = side
-        else root.markRequested(side)
+    // The page owns saving pending edits before a mark, so it handles this.
+    signal markRequested(string side, bool replacePair)
+
+    function dropRecreate() {
+        pendingRecreateSide = ""
+        pendingRecreateError = ""
+    }
+    onShotIdChanged: dropRecreate()
+
+    function requestMark(side) {
+        dropRecreate()
+        root.markRequested(side, false)
+    }
+
+    // True when `error` is a refusal a new pair would get past, and the question is now up.
+    function offerRecreate(side: string, error: string): bool {
+        if (error !== "differentCoffee" && error !== "differentRpm" && error !== "tooClose")
+            return false
+        pendingRecreateError = error
+        pendingRecreateSide = side
+        if (AccessibilityManager.enabled)
+            AccessibilityManager.announce(_recreatePromptText)
+        return true
     }
 
     ExternalUrlOpener { id: guideUrlOpener }
@@ -142,6 +164,7 @@ ColumnLayout {
     onPackageIdChanged: {
         calib = ({})
         calibrationLoaded = false
+        dropRecreate()
         refresh()
     }
     Component.onCompleted: refresh()
@@ -154,7 +177,9 @@ ColumnLayout {
             root.calibrationLoaded = true
         }
         function onGrindCalibrationChanged(pid) {
-            if (pid === root.packageId) root.refresh()
+            if (pid !== root.packageId) return
+            root.dropRecreate()
+            root.refresh()
         }
     }
 
@@ -281,7 +306,7 @@ ColumnLayout {
         AccessibleButton {
             Layout.preferredHeight: Theme.scaled(32)
             _customFontSize: Theme.captionFont.pixelSize
-            enabled: root.serviceReady && (root.calib.error || "") === ""
+            enabled: root.serviceReady && root.calibrationLoaded && (root.calib.error || "") === ""
             text: TranslationManager.translate("grindcalibration.markFine", "Mark as fine anchor")
             accessibleName: text
             onClicked: root.requestMark("fine")
@@ -289,19 +314,10 @@ ColumnLayout {
         AccessibleButton {
             Layout.preferredHeight: Theme.scaled(32)
             _customFontSize: Theme.captionFont.pixelSize
-            enabled: root.serviceReady && (root.calib.error || "") === ""
+            enabled: root.serviceReady && root.calibrationLoaded && (root.calib.error || "") === ""
             text: TranslationManager.translate("grindcalibration.markCoarse", "Mark as coarse anchor")
             accessibleName: text
             onClicked: root.requestMark("coarse")
-        }
-        AccessibleButton {
-            Layout.preferredHeight: Theme.scaled(32)
-            _customFontSize: Theme.captionFont.pixelSize
-            enabled: root.serviceReady && (root.calib.error || "") === ""
-            text: TranslationManager.translate("geniusGrind.markReference", "Use as bean reference")
-            accessibleName: TranslationManager.translate("geniusGrind.markReferenceAccessible",
-                "Use this shot as the reference for its bean in Genius Grind")
-            onClicked: root.markRequested("reference")
         }
         Item { Layout.fillWidth: true }
         AccessibleButton {
@@ -314,35 +330,39 @@ ColumnLayout {
     }
 
     ColumnLayout {
-        visible: root.pendingFreshSide !== ""
+        visible: root.pendingRecreateSide !== ""
         Layout.fillWidth: true
         spacing: Theme.scaled(6)
+
         Text {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            text: TranslationManager.translate("geniusGrind.recreateAnchors",
-                "You already have anchor points set for your grinder's range. Would you like to recreate them?")
+            text: root._recreatePromptText
+            font: Theme.captionFont
             color: Theme.textColor
-            font: Theme.bodyFont
         }
         RowLayout {
             spacing: Theme.scaled(6)
             AccessibleButton {
                 Layout.preferredHeight: Theme.scaled(32)
-                text: TranslationManager.translate("common.button.no", "No")
-                accessibleName: TranslationManager.translate("geniusGrind.recreateNo", "No, keep the current anchor points")
-                onClicked: root.pendingFreshSide = ""
+                _customFontSize: Theme.captionFont.pixelSize
+                text: TranslationManager.translate("grindcalibration.recreateNo", "No")
+                accessibleName: TranslationManager.translate("grindcalibration.recreateNoAccessible",
+                    "No, keep the current anchor points")
+                onClicked: root.dropRecreate()
             }
             AccessibleButton {
                 Layout.preferredHeight: Theme.scaled(32)
+                _customFontSize: Theme.captionFont.pixelSize
                 primary: true
-                text: TranslationManager.translate("common.button.yes", "Yes")
-                accessibleName: TranslationManager.translate("geniusGrind.recreateYes",
-                    "Yes, clear the current anchor points and start again from this shot")
+                enabled: root.serviceReady && (root.calib.error || "") === ""
+                text: TranslationManager.translate("grindcalibration.recreateYes", "Yes")
+                accessibleName: TranslationManager.translate("grindcalibration.recreateYesAccessible",
+                    "Yes, clear the anchor points and start again from this shot")
                 onClicked: {
-                    const side = root.pendingFreshSide
-                    root.pendingFreshSide = ""
-                    root.markRequested(side + "Fresh")
+                    const side = root.pendingRecreateSide
+                    root.dropRecreate()
+                    root.markRequested(side, true)
                 }
             }
         }

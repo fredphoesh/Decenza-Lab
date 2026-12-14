@@ -39,12 +39,22 @@ HdsFirmwareUpdateController::HdsFirmwareUpdateController(QNetworkAccessManager* 
     , m_network(networkManager)
 {
     Q_ASSERT(m_network);
-    checkForUpdates();
+}
+
+// Only the HDS transports report a firmware version (ScaleDevice::supportsFirmwareUpdate).
+bool HdsFirmwareUpdateController::hdsConnected() const
+{
+    return m_scale && m_scale->isConnected() && m_scale->supportsFirmwareUpdate();
 }
 
 QString HdsFirmwareUpdateController::installedVersion() const
 {
-    return m_scale ? m_scale->firmwareVersion() : QString();
+    if (!m_scale)
+        return {};
+    const QString reported = m_scale->firmwareVersion();
+    return m_catalog && m_scale->firmwareVersionIsLedPacked()
+        ? m_catalog->resolveLedPackedVersion(reported)
+        : reported;
 }
 
 QString HdsFirmwareUpdateController::availableVersion() const
@@ -82,8 +92,12 @@ void HdsFirmwareUpdateController::setScaleDevice(ScaleDevice* scale)
     emit activeScaleChanged();
 }
 
+// The hourly app-update check calls this too; with no HDS it does nothing (#2253:
+// a Skale owner's log held 19 GitHub fetches it could never use).
 void HdsFirmwareUpdateController::checkForUpdates()
 {
+    if (!hdsConnected())
+        return;
     if (m_manifestReply)
         m_manifestReply->abort();
     m_checking = true;
@@ -119,13 +133,11 @@ void HdsFirmwareUpdateController::checkForUpdates()
         }
         m_catalog = catalog;
         reevaluateAvailability();
-        if (!m_scale || !m_scale->isConnected()) {
-            reportManifest(QStringLiteral("Checked manifest: no scale connected to evaluate against"), false);
+        if (!hdsConnected()) {
+            reportManifest(QStringLiteral("Checked manifest: the HDS disconnected before it arrived"), false);
         } else if (m_updateAvailable) {
             reportManifest(QStringLiteral("Checked manifest: update available, %1 -> %2")
                                .arg(installedVersion(), availableVersion()), false);
-        } else if (installedVersion().isEmpty()) {
-            reportManifest(QStringLiteral("Checked manifest: the scale has not reported its firmware yet"), false);
         } else {
             reportManifest(QStringLiteral("Checked manifest: up to date at %1").arg(installedVersion()), false);
         }
@@ -242,9 +254,12 @@ void HdsFirmwareUpdateController::reevaluateAvailability()
 {
     const auto oldVersion = availableVersion();
     const bool wasAvailable = m_updateAvailable;
+    const QString installed = installedVersion();
+    const bool installedChanged = installed != m_shownInstalledVersion;
+    m_shownInstalledVersion = installed;
     m_availableRelease.reset();
-    if (m_catalog && m_scale && m_scale->isConnected() && m_scale->supportsFirmwareUpdate())
-        m_availableRelease = m_catalog->newestEligibleRelease(m_scale->firmwareVersion());
+    if (m_catalog && hdsConnected())
+        m_availableRelease = m_catalog->newestEligibleRelease(installed);
     setUpdateAvailable(m_availableRelease.has_value());
     if (wasAvailable != m_updateAvailable || oldVersion != availableVersion()) {
         cancelReleaseNotesRequest();
@@ -255,7 +270,12 @@ void HdsFirmwareUpdateController::reevaluateAvailability()
         emit updateStartedChanged();
         emit updateErrorChanged();
         emit availabilityChanged();
+    } else if (installedChanged) {
+        emit availabilityChanged();
     }
+    // The first HDS of the session fetches the catalog; later ones reuse it.
+    if (!m_catalog && !m_manifestReply && hdsConnected())
+        checkForUpdates();
 }
 
 void HdsFirmwareUpdateController::setUpdateAvailable(bool available)

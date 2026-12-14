@@ -5,6 +5,7 @@ import QtQuick.Controls
 import QtQuick.Templates as T
 import QtQuick.Layouts
 import Decenza
+import "../components/BagName.js" as BagName
 
 T.Page {
     id: shotHistoryPage
@@ -907,7 +908,7 @@ T.Page {
                     }
 
                     function beanText() {
-                        return (model.beanBrand || "") + (model.beanType ? " " + model.beanType : "")
+                        return BagName.shotFullName(model)
                     }
 
                     // Everything on the secondary line except the pinned grind. The
@@ -964,7 +965,7 @@ T.Page {
                         }
                         if (model.profileName) parts.push(model.profileName)
                         if (model.dateTime) parts.push(model.dateTime)
-                        var bean = (model.beanBrand || "") + (model.beanType ? " " + model.beanType : "")
+                        var bean = BagName.shotFullName(model)
                         if (bean) parts.push(bean)
                         var doseVal = model.doseWeightG || 0
                         var yieldVal = model.finalWeightG || 0
@@ -1535,22 +1536,21 @@ T.Page {
                 model: shotHistoryPage.savedSearches
                 spacing: Theme.scaled(2)
 
-                delegate: Rectangle {
+                delegate: Item {
                     id: savedSearchDelegate
 
                     required property var modelData
 
                     readonly property bool _accessibilityMode: typeof AccessibilityManager !== "undefined" && AccessibilityManager !== null && AccessibilityManager.enabled
 
+                    function deleteSearch(): void {
+                        shotHistoryPage.removeSavedSearch(savedSearchDelegate.modelData)
+                        if (shotHistoryPage.savedSearches.length === 1)
+                            savedSearchesDialog.close()
+                    }
+
                     width: savedSearchesList.width
                     height: Theme.scaled(44) + (_accessibilityMode ? Theme.scaled(40) : 0)
-                    radius: Theme.scaled(6)
-                    color: delegateTapArea.pressed ? Qt.darker(Theme.surfaceColor, 1.1) : "transparent"
-
-                    Accessible.role: Accessible.Button
-                    Accessible.name: TranslationManager.translate("shothistory.applySavedSearch", "Apply search: %1").arg(modelData)
-                    Accessible.focusable: true
-                    Accessible.onPressAction: delegateTapArea.clicked(null)
 
                     ColumnLayout {
                         anchors.fill: parent
@@ -1559,26 +1559,55 @@ T.Page {
                         RowLayout {
                             Layout.fillWidth: true
                             Layout.preferredHeight: Theme.scaled(44)
-                            Layout.leftMargin: Theme.scaled(10)
                             Layout.rightMargin: Theme.scaled(4)
                             spacing: Theme.spacingSmall
 
-                            Text {
-                                text: savedSearchDelegate.modelData
-                                font: Theme.bodyFont
-                                color: Theme.textColor
+                            // Apply and delete are sibling accessible elements with separate
+                            // bounds: nested, a screen reader finds only the outer one.
+                            Rectangle {
                                 Layout.fillWidth: true
-                                elide: Text.ElideRight
-                                Accessible.ignored: true
+                                Layout.fillHeight: true
+                                radius: Theme.scaled(6)
+                                color: applyArea.pressed ? Qt.darker(Theme.surfaceColor, 1.1) : "transparent"
+
+                                Accessible.role: Accessible.Button
+                                Accessible.name: TranslationManager.translate("shothistory.applySavedSearch", "Apply search: %1").arg(savedSearchDelegate.modelData)
+                                Accessible.focusable: true
+                                Accessible.onPressAction: applyArea.clicked(null)
+
+                                Text {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.scaled(10)
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: savedSearchDelegate.modelData
+                                    font: Theme.bodyFont
+                                    color: Theme.textColor
+                                    elide: Text.ElideRight
+                                    Accessible.ignored: true
+                                }
+
+                                MouseArea {
+                                    id: applyArea
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        searchBar.field.text = savedSearchDelegate.modelData
+                                        savedSearchesDialog.close()
+                                    }
+                                }
                             }
 
-                            // Inline delete button (hidden in accessibility mode)
+                            // Inline delete; accessibility mode shows the larger button below instead.
                             Rectangle {
                                 visible: !savedSearchDelegate._accessibilityMode
                                 Layout.preferredWidth: Theme.scaled(28)
                                 Layout.preferredHeight: Theme.scaled(28)
                                 radius: Theme.scaled(14)
                                 color: deleteArea.pressed ? Qt.darker(Theme.errorColor, 1.2) : Theme.errorColor
+
+                                Accessible.role: Accessible.Button
+                                Accessible.name: TranslationManager.translate("shothistory.deleteSavedSearch", "Delete search: %1").arg(savedSearchDelegate.modelData)
+                                Accessible.focusable: true
+                                Accessible.onPressAction: deleteArea.clicked(null)
 
                                 Image {
                                     anchors.centerIn: parent
@@ -1591,17 +1620,11 @@ T.Page {
                                 MouseArea {
                                     id: deleteArea
                                     anchors.fill: parent
-                                    onClicked: {
-                                        shotHistoryPage.removeSavedSearch(savedSearchDelegate.modelData)
-                                        if (shotHistoryPage.savedSearches.length === 1) {
-                                            savedSearchesDialog.close()
-                                        }
-                                    }
+                                    onClicked: savedSearchDelegate.deleteSearch()
                                 }
                             }
                         }
 
-                        // Separate delete button row for accessibility mode (outside row bounds)
                         AccessibleButton {
                             visible: savedSearchDelegate._accessibilityMode
                             text: TranslationManager.translate("shothistory.delete", "Delete")
@@ -1611,22 +1634,7 @@ T.Page {
                             Layout.preferredHeight: Theme.scaled(36)
                             Layout.leftMargin: Theme.scaled(10)
                             Layout.rightMargin: Theme.scaled(4)
-                            onClicked: {
-                                shotHistoryPage.removeSavedSearch(savedSearchDelegate.modelData)
-                                if (shotHistoryPage.savedSearches.length === 1) {
-                                    savedSearchesDialog.close()
-                                }
-                            }
-                        }
-                    }
-
-                    MouseArea {
-                        id: delegateTapArea
-                        anchors.fill: parent
-                        z: -1
-                        onClicked: {
-                            searchBar.field.text = savedSearchDelegate.modelData
-                            savedSearchesDialog.close()
+                            onClicked: savedSearchDelegate.deleteSearch()
                         }
                     }
                 }

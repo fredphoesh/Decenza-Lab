@@ -39,7 +39,6 @@
 #include "../history/coffeebagstorage.h"
 #include "../history/equipmentstorage.h"
 #include "../history/recipestorage.h"
-#include "../history/unifiedbeansearchmodel.h"
 #include "../history/shotimporter.h"
 #include "../profile/profileconverter.h"
 #include "../profile/profileimporter.h"
@@ -67,6 +66,7 @@
 #include "../core/databasebackupmanager.h"
 
 
+class DiFluidFirmwareUpdateController;
 class QNetworkAccessManager;
 class Settings;
 class DE1Device;
@@ -91,7 +91,6 @@ class MainController : public QObject,
                        private SideEffectPort {
     Q_OBJECT
     Q_PROPERTY(PreparationState* preparation READ preparation CONSTANT FINAL)
-    Q_PROPERTY(SteamPageEditor* steamPageEditor READ steamPageEditor CONSTANT FINAL)
 
     // Registered to QML by MainControllerForeign (core/contextsingletons_qml.h), not by macros
     // on this class. That registration is what puts the type in the module's generated
@@ -102,15 +101,11 @@ class MainController : public QObject,
     // against this one's 879 — and the 879 anchor was itself stale; the measured reduction was
     // 916).
     //
-    // Registering the type is necessary but NOT sufficient: main.cpp must also call
-    // qml_register_types_Decenza() explicitly, or no declarative type in this module reaches the
-    // runtime registry at all. See the comment at that call site.
-    //
     // This class used to carry QML_ELEMENT/QML_SINGLETON directly, and a long note here argued
     // that direct macros were fine because settings_qml.h's stated reason for the wrapper (a
     // <QtQml/...> include being "a build break" in saw_parity) was measurably false. That
     // measurement still stands, but it was never the reason that mattered: Qt tests
-    // is_default_constructible BEFORE it looks for a create() factory (qqmlprivate.h:195-198), so
+    // is_default_constructible BEFORE it looks for a create() factory (QTBUG-119369; qqmlprivate.h:195-198), so
     // a directly-registered singleton whose constructor gains a defaulted parameter silently gets
     // `new T` and its factory is never called. AccessibilityManager shipped exactly that. The
     // wrapper shape cannot reach that branch at all — see docs/CLAUDE_MD/QML_GOTCHAS.md.
@@ -210,7 +205,6 @@ class MainController : public QObject,
     // always re-converges to activeRecipeId, so the highlight never ends
     // disagreeing with the active recipe.
     Q_PROPERTY(qint64 selectedRecipeId READ selectedRecipeId NOTIFY selectedRecipeIdChanged)
-    Q_PROPERTY(UnifiedBeanSearchModel* beanSearch READ beanSearch CONSTANT FINAL)
     Q_PROPERTY(ShotImporter* shotImporter READ shotImporter CONSTANT FINAL)
     Q_PROPERTY(ProfileConverter* profileConverter READ profileConverter CONSTANT FINAL)
     Q_PROPERTY(ProfileImporter* profileImporter READ profileImporter CONSTANT FINAL)
@@ -329,7 +323,6 @@ public:
     bool temperatureIsRealOverride() const;
     bool yieldIsRealOverride() const;
     qint64 selectedRecipeId() const { return m_recipeSelection.selected(); }
-    UnifiedBeanSearchModel* beanSearch() const { return m_beanSearch; }
     ShotImporter* shotImporter() const { return m_shotImporter; }
     ProfileConverter* profileConverter() const { return m_profileConverter; }
     ProfileImporter* profileImporter() const { return m_profileImporter; }
@@ -338,6 +331,7 @@ public:
     MqttClient* mqttClient() const { return m_mqttClient; }
     UpdateChecker* updateChecker() const { return m_updateChecker; }
     HdsFirmwareUpdateController* hdsFirmwareUpdate() const { return m_hdsFirmwareUpdate; }
+    DiFluidFirmwareUpdateController* difluidFirmwareUpdate() const { return m_difluidFirmwareUpdate; }
     // Single "check for updates now" entry point covering both software kinds
     // this app tracks — the Decenza app release and the HDS scale firmware —
     // so a caller (manual button, app resume) triggers both instead of
@@ -376,19 +370,12 @@ public:
                                 const QVariantMap& committedRecipe);
     QString shotStopReasonForPresentation() const;
 
-    // For simulator integration
-    void handleShotSample(const ShotSample& sample) { onShotSampleReceived(sample); }
-
-    // Uses shot history. `doseOverride`, when > 0, overrides the shot record's dose
-    // so the loaded recipe matches the auto-favorite card (which buckets dose to
-    // the nearest 0.5 g). Pass 0 to use the shot's saved dose unchanged.
-    Q_INVOKABLE void loadShotWithMetadata(qint64 shotId, double doseOverride = 0);
     // Bean Search: save a community suggestion as a new recipe and activate it.
     Q_INVOKABLE void applyCommunitySuggestion(const QVariantMap& s);
     // The recipe name Apply gives a community suggestion (numbered on a clash).
     Q_INVOKABLE static QString communityRecipeName(const QString& coffee, const QString& profileTitle);
-    // Same native operation with an invocation-specific completion for remote
-    // service callers; legacy callers continue to receive shotMetadataLoaded.
+    // Load a history shot's profile and setup; the remote caller's completion
+    // is keyed by requestId.
     void loadShotWithMetadataForRequest(const QString& requestId, qint64 shotId);
 
     // --- Recipes (add-recipes) ---
@@ -434,7 +421,6 @@ public:
 
     // Clipboard
     Q_INVOKABLE void copyToClipboard(const QString& text);
-    Q_INVOKABLE QString pasteFromClipboard() const;
 
 
     // Wait until every storage's background DB WRITE worker has finished, or the
@@ -503,7 +489,7 @@ public slots:
     Q_INVOKABLE bool stopSteamPage(bool expectedSoftStopped);
     Q_INVOKABLE bool leaveSteamPage();
 
-    void applySteamSettings() override;  // also satisfies SideEffectPort
+    void applySteamSettings();
     void applyHotWaterSettings();
     void applySelectedWaterVessel();
     QString recipeWaterStartError();
@@ -618,15 +604,13 @@ signals:
     // Accessibility: emitted when extraction frame changes
     void frameChanged(int frameIndex, const QString& frameName, const QString& transitionReason);
 
-    // DYE: emitted when shot ends and should show metadata page
+    // DYE: emitted when shot ends and should show metadata page.
     // shotId of the just-saved shot, or 0 when the save failed / history
     // was unavailable — the navigation handler must not fall back to
     // lastSavedShotId, which still points at the PREVIOUS shot in those
     // cases (opening it would let its edits sticky-sync forward).
-    void shotEndedShowMetadata(qint64 shotId);
-    // Correlated form for shared shells. The token is captured when this shot
-    // ends, so a delayed storage callback cannot attach an old result to a new
-    // espresso cycle. Keep the legacy signal for existing native callers.
+    // The token is captured when this shot ends, so a delayed storage
+    // callback cannot attach an old result to a new espresso cycle.
     void shotEndedShowMetadataForOperation(qint64 shotId, qint64 operationId);
     // The machine-state presentation events are queued. Capture flow identity
     // at their synchronous transition edges so delayed delivery cannot attach
@@ -636,9 +620,6 @@ signals:
     void lastSavedShotIdChanged();
     void espressoOperationIdChanged();
     void reviewOperationGenerationChanged();
-    // generateFakeShotData()'s row was stored. Not emitted when that save is skipped or
-    // fails, so a listener never opens a stale shot.
-    void simulatedShotSaved(qint64 shotId);
     void simulatedShotRequestCompleted(const QString& requestId, bool success, qint64 shotId);
 
     // A real espresso shot has been persisted, carrying the SAME finalized
@@ -667,8 +648,6 @@ signals:
     // Shot aborted because saved scale is not connected
     void shotAbortedNoScale();
 
-    // Shot metadata loaded from history (for async loadShotWithMetadata)
-    void shotMetadataLoaded(qint64 shotId, bool success);
     // recipeName: the recipe Apply saved ("" when none); selected: it was activated.
     void communitySuggestionApplied(const QString& key, bool ok, const QString& recipeName, bool selected);
     void shotMetadataLoadRequestCompleted(const QString& requestId, qint64 shotId,
@@ -741,11 +720,8 @@ private:
     // the engine, which is why create() pins CppOwnership.
 
     void applyAllSettings();
-    void applyLoadedShotMetadata(qint64 shotId, const ShotRecord& shotRecord, double doseOverride = 0,
-                                 qint64 matchedBagId = -1, qint64 equipmentId = 0,
-                                 bool sameGrinder = false, const QString& requestId = {});
-    void loadShotWithMetadataImpl(qint64 shotId, double doseOverride,
-                                  const QString& requestId);
+    void applyLoadedShotMetadata(qint64 shotId, const ShotRecord& shotRecord, qint64 matchedBagId,
+                                 qint64 equipmentId, bool sameGrinder, const QString& requestId);
     void finishShotMetadataLoad(qint64 shotId, bool success, const QString& requestId);
     // Used by applyLoadedShotMetadata's tail.
     void queueDoseWrite(double grams);
@@ -857,7 +833,6 @@ private:
     int m_lastFrameNumber = -1;
     double m_filteredGoalPressure = 0.0;
     double m_filteredGoalFlow = 0.0;
-    int m_frameWeightSkipSent = -1;  // Frame number for which we've sent a weight-based skip command
     double m_frameStartTime = 0;     // Shot-relative time when current frame started
 
     // ShotSettings drift auto-heal tracking. The written values live on
@@ -901,7 +876,6 @@ private:
     double m_prevPressure = 0;
     double m_prevFlow = 0;
     bool m_prevValid = false;
-    bool m_tareDone = false;  // Track if we've tared for this shot
     QString m_pendingStopReason;  // #1161: QML-reported stop reason for the in-flight shot
 
     QString m_currentFrameName;  // For accessibility announcements
@@ -1012,7 +986,7 @@ private:
     // SideEffectPort:
     quint64 beginRecipeRefresh() override;
     void finishRecipeRefresh(quint64 generation) override;
-    void emitActiveRecipeChanged() override;
+    void publishRefreshedRecipe(bool steamChanged) override;
     void deactivate() override;
     void deactivateForProfileDivergence(qint64 recipeId, const QString& recipeProfileTitle,
                                         const QString& loadedProfileTitle) override;
@@ -1029,6 +1003,7 @@ private:
     // re-assert covers reconnect — but the log must not claim otherwise.
     bool pushShotSettings(double steamTempC, const QString& reason);
 
+    void reconcileRecipeHeaterOff();
     // Select the recipe's pitcher, if it names one.
     void setRecipeSteamPitcherOverride(int index);
     // Wire the deactivation watchers + write-through stamps (called once
@@ -1039,7 +1014,6 @@ private:
     // it to RecipeStorage to convert legacy absolute temps into offsets. Run
     // at startup and re-run after imports that can land legacy-source rows.
     void requestRecipeTempOffsetConversion();
-    UnifiedBeanSearchModel* m_beanSearch = nullptr;
     ShotImporter* m_shotImporter = nullptr;
     ProfileConverter* m_profileConverter = nullptr;
     ProfileImporter* m_profileImporter = nullptr;
@@ -1053,6 +1027,7 @@ private:
     bool m_mqttWantsMostRecentShot = false;
     UpdateChecker* m_updateChecker = nullptr;
     HdsFirmwareUpdateController* m_hdsFirmwareUpdate = nullptr;
+    DiFluidFirmwareUpdateController* m_difluidFirmwareUpdate = nullptr;
     DE1::Firmware::FirmwareAssetCache* m_firmwareAssetCache = nullptr;
     FirmwareUpdater* m_firmwareUpdater = nullptr;
     QTimer* m_firmwareCheckTimer = nullptr;   // weekly recurring check

@@ -16,7 +16,7 @@ Two buttons:
 ## What happens automatically
 
 - 30 seconds after the app starts (and at most once per 168 hours), Decenza compares the selected bundled firmware entry against the DE1's installed build. Stable is bundled build 1358; Early access, opt-in via Settings → Firmware, is bundled build 1359. No network request is needed for the check or for the firmware bytes.
-- The bundled manifest build is compared against `MMR 0x800010` (the firmware build number the DE1 reports over BLE). Strictly greater = newer.
+- The bundled manifest build is compared against `MMR 0x800010` (the firmware build number the DE1 reports over BLE). Strictly greater = newer. Except: build numbers are not one lineage. 1363 shipped in de1app in September 2023 and was withdrawn in January 2024 for a STANDBY-switch bootup-message regression; the maintained line reverted to 1333 and went on 1337 → 1341 → 1342 → 1346 → 1352 → 1358, so those carry fixes 1363 lacks. A withdrawn build (`kPulledBuilds` in `firmwareassetcache.h`) is treated as older than any bundled build and is offered a normal update, not a downgrade.
 - Persistence: `firmware/lastCheckedAt` (epoch seconds) lives in `QSettings`.
 
 ## What an update looks like
@@ -92,7 +92,7 @@ The Firmware tab shows release notes from the selected Decaid manifest entry, ti
 
 Re-flashing the same build used to short-circuit to `Succeeded` without writing anything. That made the one case that most needs a flash unreachable: a bank that verified but did not take, leaving the DE1 running the old image while reporting the new build. It is also safe for the same reason a failed update is — the write lands in the inactive bank.
 
-There is no production download cache or sidecar metadata any more; the selected resource is validated from the application bundle before flashing. Unit tests can still point `FirmwareAssetCache::setCacheRoot()` at a synthetic `bootfwupdate.dat` to exercise the flash state machine without bundling a real firmware image into every test fixture.
+There is no production download cache or sidecar metadata any more; the selected resource is validated from the application bundle before flashing. Unit tests, as a friend, point `FirmwareAssetCache::m_cacheRoot` at a synthetic `bootfwupdate.dat` to exercise the flash state machine without bundling a real firmware image into every test fixture.
 
 ## What's validated client-side
 
@@ -149,7 +149,7 @@ When the DE1 simulator is active (`DE1Device::simulationMode() == true`), the fi
 - **All platforms** Decenza supports get the same flow: Windows, macOS, Linux, Android, iOS.
 - **The post-erase wait is 10 s on every platform.** It used to be 10 s on Android and 1 s elsewhere, and this file used to justify that as "`de1app`'s historical workaround for an Android-specific race" — a rationale nothing in de1app supports. de1app branches on `$::has_bluetooth`, not on platform (`de1_comms.tcl:940-950`); its 1 s arm is the no-BLE dry run, sitting a few lines below the block that fakes the connection handles because no machine is attached. Every real flash it performs waits 10 s. We read `has_bluetooth` as "is Android" and gave iOS, macOS, Windows and Linux the no-machine timing. A captured DE1+/PCB 1.3 flash reported erase-complete at **1.31 s**, so the 1 s arm was also simply too short — the chunk pump would have started mid-erase.
 - **Android BLE throughput** is the main user-visible bottleneck. Typical ~30 ms per write-with-response ACK means 28,992 chunks ≈ 15 minutes. Not a bug, just the OS's GATT per-connection-event budget.
-- **iOS** has the strictest BLE pacing of any platform; if you see chunk-pump stalls on iOS, the chunk-pump interval (`setChunkPumpIntervalMs`) is tunable via the `FirmwareUpdater` constructor injection.
+- **iOS** has the strictest BLE pacing of any platform; if you see chunk-pump stalls on iOS, the chunk-pump interval is `FirmwareUpdater::m_chunkPumpIntervalMs` (1 ms).
 - **Computer sleep doesn't affect Android tablet uploads.** If you're debugging via `adb logcat` from a laptop and the laptop sleeps, the logcat connection drops but the tablet and the BLE session keep running. We confirmed this by accident during real-hardware testing — upload completed and DE1 rebooted to the new firmware while the PC was asleep.
 
 ## Testing without a real DE1

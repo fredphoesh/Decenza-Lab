@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QJsonDocument>
+#include <QJSEngine>
 #include <QQmlEngine>
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -15,6 +16,7 @@
 
 #include "../src/core/settings.h"
 #include "../src/core/settings_graph.h"
+#include "../src/history/coffeebagstorage.h"
 #include "../src/history/shothistorystorage.h"
 #include "../src/remote/recipecontextservice.h"
 #include "../src/remote/recipecontextservice_qml.h"
@@ -208,6 +210,16 @@ private slots:
         QCOMPARE(f.service->waterVesselSnapshot(fixed, preset), fixed);
         const QVariantMap ratio{{"amountMode", "ratio"}, {"waterToEspressoRatio", 2.7}};
         QCOMPARE(f.service->waterVesselSnapshot(ratio, preset), ratio);
+    }
+    void presetLookupMatchesTheHostDuplicateRule() {
+        Fixture f;
+        const QVariantList presets{QVariantMap{{"name", "Mug"}}, QVariantMap{{"name", " Cup "}}};
+        QCOMPARE(f.service->presetIndex(presets, QStringLiteral("cup")), 1);
+        QCOMPARE(f.service->presetIndex(presets, QStringLiteral("Glass")), -1);
+        QVERIFY(f.service->presetNamed(presets.at(0).toMap(), QStringLiteral(" mug")));
+        QVERIFY(!f.service->presetNamed(QVariantMap{{"name", ""}}, QString()));
+        QVERIFY(f.service->presetNameTaken(presets, QStringLiteral("CUP"), -1));
+        QVERIFY(!f.service->presetNameTaken(presets, QStringLiteral("CUP"), 1));
     }
     void waterPreviewUsesRecipeYieldRatherThanSession() {
         Fixture f;
@@ -1047,16 +1059,20 @@ private slots:
             QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connectionName);
             db.setDatabaseName(directory.filePath(QStringLiteral("recipe-context.db")));
             QVERIFY(db.open());
+            CoffeeBag bean;
+            bean.roasterName = QStringLiteral("Roaster");
+            bean.coffeeName = QStringLiteral("Coffee A");
+            const qint64 beanValuesId = CoffeeBagStorage::placeBeanStatic(db, bean, {});
+            QVERIFY(beanValuesId > 0);
             QSqlQuery insert(db);
             insert.prepare(QStringLiteral(
-                "INSERT INTO shots (uuid, timestamp, profile_name, duration_seconds, bean_brand, bean_type, grinder_setting) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)"));
+                "INSERT INTO shots (uuid, timestamp, profile_name, duration_seconds, bean_values_id, grinder_setting) "
+                "VALUES (?, ?, ?, ?, ?, ?)"));
             insert.addBindValue(QUuid::createUuid().toString(QUuid::WithoutBraces));
             insert.addBindValue(QDateTime::currentSecsSinceEpoch());
             insert.addBindValue(QStringLiteral("Test profile"));
             insert.addBindValue(30.0);
-            insert.addBindValue(QStringLiteral("Roaster"));
-            insert.addBindValue(QStringLiteral("Coffee A"));
+            insert.addBindValue(beanValuesId);
             insert.addBindValue(QStringLiteral("12"));
             QVERIFY2(insert.exec(), qPrintable(insert.lastError().text()));
             firstShotId = insert.lastInsertId().toLongLong();
@@ -1299,10 +1315,14 @@ private slots:
             ? QStringLiteral("DESC") : QStringLiteral("ASC");
         const quint64 beforeBagSort = service->revision();
         const QString bagSortId = service->newRequestId();
+        // A JS object from QML can reach the facade as a QJSValue (#2253); it must be
+        // accepted as the map it holds.
+        QJSEngine js;
+        QJSValue bagSortObject = js.newObject();
+        bagSortObject.setProperty(QStringLiteral("field"), bagField);
+        bagSortObject.setProperty(QStringLiteral("direction"), bagDirection);
         service->setPreference(bagSortId, QStringLiteral("bagSort"),
-                               QVariantMap{{QStringLiteral("field"), bagField},
-                                           {QStringLiteral("direction"), bagDirection}},
-                               beforeBagSort);
+                               QVariant::fromValue(bagSortObject), beforeBagSort);
         QTRY_COMPARE(preferenceSpy.count(), 7);
         QCOMPARE(preferenceSpy.last().at(0).toString(), bagSortId);
         QVERIFY(preferenceSpy.last().at(2).toBool());
@@ -1374,7 +1394,9 @@ private slots:
             db.setDatabaseName(directory.filePath(QStringLiteral("recipe-context.db")));
             QVERIFY(db.open());
             QSqlQuery query(db);
-            query.prepare(QStringLiteral("SELECT bean_type FROM shots WHERE id = ?"));
+            // A bean correction re-points the shot to a row holding it.
+            query.prepare(QStringLiteral("SELECT v.coffee_name FROM shots s "
+                                         "JOIN bean_values v ON v.id = s.bean_values_id WHERE s.id = ?"));
             query.addBindValue(firstShotId);
             QVERIFY(query.exec());
             QVERIFY(query.next());

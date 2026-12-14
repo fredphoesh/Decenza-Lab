@@ -21,6 +21,12 @@
 #include "core/accessibilitymanager.h"
 #include "core/batterymanager.h"
 #include "network/shotreporter.h"
+#include "network/locationprovider.h"
+#include "weather/weathermanager.h"
+#include "mocks/ScriptedNetworkAccessManager.h"
+#include <QGeoPositionInfo>
+#include <QLocale>
+#include <QUrlQuery>
 #include "remote/settingspreferencesservice.h"
 #include "remote/settingspreferencesservice_qml.h"
 #include "remote/settingspreferencesservicesource.h"
@@ -80,7 +86,6 @@ struct SettingsRestore final
         , communitySearchEnabled(targetSettings->visualizer()->communitySearchEnabled())
         , communityMinEnjoyment(targetSettings->visualizer()->communityMinEnjoyment())
         , communityApiBaseUrl(targetSettings->visualizer()->communityApiBaseUrl())
-        , communityRelativeGrind(targetSettings->visualizer()->communityRelativeGrind())
         , visualizerEnabled(targetSettings->visualizer()->visualizerEnabled())
         , decentEnabled(targetSettings->decent()->enabled())
         , autoUpload(targetSettings->upload()->autoUpload())
@@ -119,7 +124,6 @@ struct SettingsRestore final
         settings->visualizer()->setCommunitySearchEnabled(communitySearchEnabled);
         settings->visualizer()->setCommunityMinEnjoyment(communityMinEnjoyment);
         settings->visualizer()->setCommunityApiBaseUrl(communityApiBaseUrl);
-        settings->visualizer()->setCommunityRelativeGrind(communityRelativeGrind);
         settings->visualizer()->setVisualizerEnabled(visualizerEnabled);
         settings->decent()->setEnabled(decentEnabled);
         settings->upload()->setAutoUpload(autoUpload);
@@ -193,7 +197,6 @@ struct SettingsRestore final
     bool communitySearchEnabled;
     int communityMinEnjoyment;
     QString communityApiBaseUrl;
-    bool communityRelativeGrind;
     bool visualizerEnabled;
     bool decentEnabled;
     bool autoUpload;
@@ -1130,7 +1133,6 @@ private slots:
         QCOMPARE(initial.value(QStringLiteral("visualizer.communitySearchEnabled")).toBool(), true);
         QCOMPARE(initial.value(QStringLiteral("visualizer.communityMinEnjoyment")).toInt(), 70);
         QVERIFY(!initial.contains(QStringLiteral("visualizer.communityApiBaseUrl")));
-        QVERIFY(!initial.contains(QStringLiteral("visualizer.communityRelativeGrind")));
 
         QSignalSpy completed(f.service, &SettingsPreferencesService::preferenceCompleted);
         QVERIFY(completed.isValid());
@@ -1182,19 +1184,12 @@ private slots:
         }
 
         const QString originalBaseUrl = f.settings.visualizer()->communityApiBaseUrl();
-        const bool originalRelativeGrind = f.settings.visualizer()->communityRelativeGrind();
         revision = f.service->revisions().value(QStringLiteral("visualizer")).toULongLong();
         write(QStringLiteral("communityApiBaseUrl"), QStringLiteral("https://example.invalid"), revision);
         QTRY_COMPARE(completed.count(), 12);
         QVERIFY(!completed.last().at(3).toBool());
         QCOMPARE(completed.last().at(5).toString(), QStringLiteral("invalidPreference"));
         QCOMPARE(f.settings.visualizer()->communityApiBaseUrl(), originalBaseUrl);
-
-        write(QStringLiteral("communityRelativeGrind"), true, revision);
-        QTRY_COMPARE(completed.count(), 13);
-        QVERIFY(!completed.last().at(3).toBool());
-        QCOMPARE(completed.last().at(5).toString(), QStringLiteral("invalidPreference"));
-        QCOMPARE(f.settings.visualizer()->communityRelativeGrind(), originalRelativeGrind);
     }
 
     void accessibilityPreferencesUseCanonicalManagerAndStrictValidation()
@@ -1236,6 +1231,79 @@ private slots:
         QVERIFY(!completed.last().at(3).toBool());
         QCOMPARE(completed.last().at(5).toString(), QStringLiteral("invalidValue"));
         QCOMPARE(f.accessibility.tickEnabled(), true);
+    }
+
+    void shotMapRoundsNominatimCoordinates()
+    {
+        Settings settings;
+        SettingsRestore restore{&settings};
+        settings.setValue("shotmap/enabled", true);
+        ScriptedNam network;
+        LocationProvider location(&network);
+        ShotReporter reporter(&network, &settings, &location);
+        network.responses.append(ScriptedNam::Response{QByteArrayLiteral("{}")});
+
+#ifndef QT_NO_DEBUG_OUTPUT
+        QTest::ignoreMessage(QtDebugMsg, "[App][LocationProvider] Position updated");
+#endif
+        const QGeoPositionInfo fix(QGeoCoordinate(39.746123, -104.984567), QDateTime::currentDateTimeUtc());
+        QVERIFY(QMetaObject::invokeMethod(&location, "onPositionUpdated", Qt::DirectConnection,
+                                          Q_ARG(QGeoPositionInfo, fix)));
+        QCOMPARE(network.requests.size(), 1);
+        const QUrl lookup = network.requests.first().url();
+        QCOMPARE(lookup.host(), QStringLiteral("nominatim.openstreetmap.org"));
+        QCOMPARE(lookup.path(), QStringLiteral("/reverse"));
+        const QUrlQuery query(lookup);
+        QCOMPARE(query.queryItemValue("lat"), QStringLiteral("39.75"));
+        QCOMPARE(query.queryItemValue("lon"), QStringLiteral("-104.98"));
+    }
+
+    void shotMapOffKeepsWeatherWithoutGeocoding()
+    {
+        Settings settings;
+        SettingsRestore restore{&settings};
+        settings.setValue("shotmap/enabled", false);
+        ScriptedNam network;
+        LocationProvider location(&network); // Inject fixes without starting device positioning.
+        ShotReporter reporter(&network, &settings, &location);
+        WeatherManager weather(&network);
+        weather.setLocationProvider(&location);
+        weather.setQmlReady();
+        network.responses.append(ScriptedNam::Response{{}, QNetworkReply::NoError, 60000});
+
+        const QGeoPositionInfo fix(QGeoCoordinate(39.742, -104.984), QDateTime::currentDateTimeUtc());
+        QVERIFY(QMetaObject::invokeMethod(&location, "onPositionUpdated", Qt::DirectConnection,
+                                          Q_ARG(QGeoPositionInfo, fix)));
+        QTRY_COMPARE(network.requests.size(), 1);
+        QVERIFY(location.countryCode().isEmpty());
+        QCOMPARE(weather.useImperialUnits(),
+                 QLocale::system().measurementSystem() == QLocale::ImperialUSSystem);
+        const QUrl forecast = network.requests.first().url();
+        QCOMPARE(forecast.host(), QStringLiteral("api.open-meteo.com"));
+        QCOMPARE(QUrlQuery(forecast).queryItemValue("latitude").toDouble(), 39.7);
+        QCOMPARE(QUrlQuery(forecast).queryItemValue("longitude").toDouble(), -105.0);
+
+        reporter.setManualCity(QStringLiteral("Denver"));
+        QCOMPARE(network.requests.size(), 1);
+        network.responses.append(ScriptedNam::Response{{}, QNetworkReply::NoError, 60000});
+        reporter.setEnabled(true);
+        QCOMPARE(network.requests.size(), 2);
+        QCOMPARE(network.requests.last().url().path(), QStringLiteral("/search"));
+        const auto replies = network.findChildren<QNetworkReply*>();
+        QCOMPARE(replies.size(), 2);
+        QSignalSpy errors(&location, &LocationProvider::locationError);
+        reporter.setEnabled(false);
+        QCOMPARE(errors.count(), 0);
+        for (auto *reply : replies) {
+            if (reply->url().host() == QStringLiteral("nominatim.openstreetmap.org"))
+                QCOMPARE(reply->error(), QNetworkReply::OperationCanceledError);
+            else
+                QVERIFY(!reply->isFinished());
+        }
+        reporter.setManualCity(QString());
+        QVERIFY(QMetaObject::invokeMethod(&location, "onPositionUpdated", Qt::DirectConnection,
+                                          Q_ARG(QGeoPositionInfo, fix)));
+        QCOMPARE(network.requests.size(), 2);
     }
 
     void shotMapPreferencesPublishOnlyHostOwnedDisplayState()

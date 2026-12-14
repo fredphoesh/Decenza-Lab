@@ -10,6 +10,7 @@
 
 #include "ble/scaledevice.h"
 #include "core/hdsfirmwareupdatecontroller.h"
+#include "mocks/ScriptedNetworkAccessManager.h"
 
 namespace {
 
@@ -19,96 +20,6 @@ QByteArray manifest(const char* version)
         + QByteArray("\",\"releases\":[{\"model\":\"hds\",\"version\":\"") + version
         + QByteArray("\"}]}");
 }
-
-class ScriptedReply final : public QNetworkReply {
-public:
-    ScriptedReply(const QNetworkRequest& request, QByteArray body, QNetworkReply::NetworkError error,
-                  int delayMs, QObject* parent)
-        : QNetworkReply(parent)
-        , m_body(std::move(body))
-        , m_error(error)
-    {
-        setRequest(request);
-        setUrl(request.url());
-        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
-        QTimer::singleShot(delayMs, this, [this] { finish(); });
-    }
-
-    void abort() override
-    {
-        if (m_finished || m_aborted)
-            return;
-        m_aborted = true;
-        setError(QNetworkReply::OperationCanceledError, QStringLiteral("Request canceled"));
-        // QNetworkReply::abort() reports finished asynchronously in the paths the
-        // controller cares about. Keeping that ordering makes stale-reply handling testable.
-        QTimer::singleShot(0, this, [this] { finish(); });
-    }
-
-    qint64 bytesAvailable() const override
-    {
-        return m_body.size() - m_offset + QNetworkReply::bytesAvailable();
-    }
-
-protected:
-    qint64 readData(char* data, qint64 maxSize) override
-    {
-        const qint64 count = qMin(maxSize, qint64(m_body.size() - m_offset));
-        if (count <= 0)
-            return -1;
-        memcpy(data, m_body.constData() + m_offset, size_t(count));
-        m_offset += count;
-        return count;
-    }
-
-private:
-    void finish()
-    {
-        if (m_finished)
-            return;
-        m_finished = true;
-        if (m_aborted) {
-            emit finished();
-            return;
-        }
-        if (m_error != QNetworkReply::NoError)
-            setError(m_error, QStringLiteral("Scripted network failure"));
-        else if (!m_body.isEmpty())
-            emit readyRead();
-        setFinished(true);
-        emit finished();
-    }
-
-    QByteArray m_body;
-    QNetworkReply::NetworkError m_error = QNetworkReply::NoError;
-    qint64 m_offset = 0;
-    bool m_aborted = false;
-    bool m_finished = false;
-};
-
-class ScriptedNam final : public QNetworkAccessManager {
-public:
-    struct Response {
-        QByteArray body;
-        QNetworkReply::NetworkError error = QNetworkReply::NoError;
-        int delayMs = 0;
-    };
-
-    QList<QNetworkRequest> requests;
-    QList<Response> responses;
-
-protected:
-    QNetworkReply* createRequest(Operation operation, const QNetworkRequest& request,
-                                 QIODevice* outgoingData) override
-    {
-        Q_UNUSED(operation);
-        Q_UNUSED(outgoingData);
-        requests.append(request);
-        Q_ASSERT(!responses.isEmpty());
-        const Response response = responses.takeFirst();
-        return new ScriptedReply(request, response.body, response.error, response.delayMs, this);
-    }
-};
 
 class FakeHdsScale final : public ScaleDevice {
 public:
@@ -122,6 +33,7 @@ public:
     QString name() const override { return QStringLiteral("Half Decent Scale"); }
     QString firmwareVersion() const override { return m_version; }
     bool supportsFirmwareUpdate() const override { return !m_version.isEmpty(); }
+    bool firmwareVersionIsLedPacked() const override { return ledPacked; }
     void startFirmwareUpdate(const QString& targetVersion) override {
         ++updateRequests;
         requestedVersions.append(targetVersion);
@@ -135,6 +47,7 @@ public:
     void simulateFirmwareUpdateRejected(const QString& reason) { emit firmwareUpdateRejected(reason); }
 
     bool rejectSynchronously = false;
+    bool ledPacked = false;
 
     // WiFi reports its version on a status frame that arrives AFTER the scale is
     // selected, so the controller only ever learns it from the notification.
@@ -158,7 +71,7 @@ class tst_HdsFirmwareUpdateController : public QObject {
 private slots:
     void init() { QTest::failOnWarning(); }
 
-    void launchCheckCachesManifestAndFollowsActiveScale();
+    void firstHdsFetchesManifestAndCacheFollowsActiveScale();
     void manifestRequestUsesSharedGithubPolicy();
     void resumeRefreshesTheCatalog();
     void cancellationIgnoresTheSupersededReply();
@@ -169,9 +82,10 @@ private slots:
     void rejectionOutsideAnInFlightRequestIsIgnored();
     void synchronousRejectionDuringDispatchIsNotDropped();
     void swappingScaleClearsStaleStartedAndError();
+    void aLedPackedReadingOfTheCurrentReleaseIsUpToDate();
 };
 
-void tst_HdsFirmwareUpdateController::launchCheckCachesManifestAndFollowsActiveScale()
+void tst_HdsFirmwareUpdateController::firstHdsFetchesManifestAndCacheFollowsActiveScale()
 {
     ScriptedNam nam;
     nam.responses = {{manifest("3.1.14")}};
@@ -224,33 +138,34 @@ void tst_HdsFirmwareUpdateController::startUpdateNamesTheResolvedRelease()
     QCOMPARE(scale.updateRequests, 1);
 }
 
-// The transport that made this necessary: a WiFi scale is connected and selected
-// before it has reported a version, so availability can only come from the
-// firmwareVersionChanged notification. Nothing else in this suite covers a
-// version that is unknown at setScaleDevice() time.
+// No HDS, no fetch: a scale that reports no firmware version (a Skale, or a WiFi HDS
+// before its first status frame) costs nothing, and the hourly check is a no-op
+// (#2253). The fetch waits for the version, which is also the WiFi ordering: the
+// scale is selected first and only says what it runs afterwards.
 void tst_HdsFirmwareUpdateController::aVersionArrivingLateMakesTheScaleEligible()
 {
     ScriptedNam nam;
     nam.responses = {{manifest("3.1.14")}};
     HdsFirmwareUpdateController controller(&nam);
+    controller.checkForUpdates();
     FakeHdsScale scale({});
     scale.setTestConnected(true);
     controller.setScaleDevice(&scale);
-
-    // Wait for the catalog to be PARSED, not merely requested, so the version
-    // genuinely arrives last. Waiting on the request alone leaves the catalog
-    // in flight and the assertion below racing its arrival rather than testing
-    // the ordering this exists for.
-    QTRY_VERIFY(!controller.checking());
+    controller.checkForUpdates();
+    QCOMPARE(nam.requests.size(), 0);
     QVERIFY(!controller.updateAvailable());
 
     scale.setTestVersion(QStringLiteral("3.1.13"));
-    QVERIFY(controller.updateAvailable());
+    QTRY_VERIFY(controller.updateAvailable());
     QCOMPARE(controller.availableVersion(), QStringLiteral("3.1.14"));
 
-    // And it goes away again when the scale stops reporting one.
+    // It goes away when the scale stops reporting one, and comes back from the
+    // cached catalog rather than a second fetch.
     scale.setTestVersion({});
     QVERIFY(!controller.updateAvailable());
+    scale.setTestVersion(QStringLiteral("3.1.13"));
+    QVERIFY(controller.updateAvailable());
+    QCOMPARE(nam.requests.size(), 1);
 }
 
 // The one channel that lets Decenza tell the user "this specific request
@@ -358,6 +273,9 @@ void tst_HdsFirmwareUpdateController::manifestRequestUsesSharedGithubPolicy()
     ScriptedNam nam;
     nam.responses = {{manifest("3.1.14")}};
     HdsFirmwareUpdateController controller(&nam);
+    FakeHdsScale scale(QStringLiteral("3.1.13"));
+    scale.setTestConnected(true);
+    controller.setScaleDevice(&scale);
 
     QTRY_COMPARE(nam.requests.size(), 1);
     const QNetworkRequest request = nam.requests.first();
@@ -413,6 +331,32 @@ void tst_HdsFirmwareUpdateController::failedRefreshRetainsTheLastKnownCatalog()
     QTRY_VERIFY(!controller.checking());
     QTRY_VERIFY(controller.updateAvailable());
     QCOMPARE(controller.availableVersion(), QStringLiteral("3.1.14"));
+}
+
+// A Bluetooth HDS on 3.1.18 reads as 3.1.2 and was offered 3.1.18 forever.
+// The same string over WiFi is exact, so it must still be offered the update.
+void tst_HdsFirmwareUpdateController::aLedPackedReadingOfTheCurrentReleaseIsUpToDate()
+{
+    ScriptedNam nam;
+    nam.responses = {{manifest("3.1.18")}};
+    HdsFirmwareUpdateController controller(&nam);
+    QSignalSpy availability(&controller, &HdsFirmwareUpdateController::availabilityChanged);
+    FakeHdsScale bluetooth(QStringLiteral("3.1.2"));
+    bluetooth.ledPacked = true;
+    bluetooth.setTestConnected(true);
+    controller.setScaleDevice(&bluetooth);
+    QCOMPARE(controller.installedVersion(), QStringLiteral("3.1.2"));
+    const qsizetype beforeManifest = availability.count();
+
+    QTRY_COMPARE(controller.installedVersion(), QStringLiteral("3.1.18"));
+    QCOMPARE(availability.count(), beforeManifest + 1);   // the shown version moved
+    QVERIFY(!controller.updateAvailable());
+
+    FakeHdsScale wifi(QStringLiteral("3.1.2"));
+    wifi.setTestConnected(true);
+    controller.setScaleDevice(&wifi);
+    QCOMPARE(controller.installedVersion(), QStringLiteral("3.1.2"));
+    QVERIFY(controller.updateAvailable());
 }
 
 QTEST_GUILESS_MAIN(tst_HdsFirmwareUpdateController)

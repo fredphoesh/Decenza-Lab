@@ -1,20 +1,22 @@
 #include <QtTest>
+#include <algorithm>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QHostAddress>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QRegularExpression>
 #include <QFile>
 #include <QScopeGuard>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QImage>
 
 #include "network/beanbaseclient.h"
 #include "helpers/diagnosticcapture.h"
 #include "network/beanbase_blob.h"
-#include "core/settings.h"
 #include "mcp/mcptoolregistry.h"
 
 
@@ -92,6 +94,7 @@ public:
                     const QByteArray resp =
                         "HTTP/1.1 " + statusLine + "\r\n"
                         "Content-Type: " + m_contentType + "\r\n"
+                        + m_extraHeaders +
                         "Content-Length: " + QByteArray::number(body.size()) + "\r\n"
                         "Connection: close\r\n"
                         "\r\n" + body;
@@ -144,6 +147,9 @@ public:
     // JSON default the API-shaped tests rely on.
     void setContentType(const QByteArray& contentType) { m_contentType = contentType; }
 
+    // Extra header lines on every response, each ending in CRLF.
+    void setExtraHeaders(const QByteArray& headers) { m_extraHeaders = headers; }
+
     qsizetype requestCount() const { return m_requestLines.size(); }
     QStringList requestLines() const { return m_requestLines; }
 
@@ -151,6 +157,7 @@ private:
     QTcpServer m_server;
     QByteArray m_statusLine = "200 OK";
     QByteArray m_contentType = "application/json";
+    QByteArray m_extraHeaders;
     // NOTE: no raw string literals anywhere in this file — moc miscounts the
     // braces inside "..." and silently drops every class declared after one,
     // which breaks the test class's vtable at link time.
@@ -183,8 +190,17 @@ class tst_BeanBaseClient : public QObject {
     Q_OBJECT
 
 private:
-    Settings m_settings;
     QNetworkAccessManager m_nam;
+
+    // True while a request to `base` is still out. A reply deletes itself once
+    // its handler has run, and a handler that continues the chain starts the
+    // next request first, so "none left" means the client is done with them.
+    bool requestOut(const QString& base) const {
+        const auto replies = m_nam.findChildren<QNetworkReply*>();
+        return std::any_of(replies.begin(), replies.end(), [&base](const QNetworkReply* reply) {
+            return reply->url().toString().startsWith(base);
+        });
+    }
 
 private slots:
     void overlappingPageDiagnosticsCarryDistinctIdsAndSafeUrls()
@@ -194,8 +210,7 @@ private slots:
         server.setContentType("text/html");
         server.respondWith("200 OK", "<p>" + QByteArray(200, 'a') + "</p>");
         QNetworkAccessManager nam;
-        Settings settings;
-        BeanBaseClient client(&nam, &settings);
+        BeanBaseClient client(&nam);
         QStringList received;
         connect(&client, &BeanBaseClient::pageTextReady, &client,
                 [&](const QString&, const QString&, const QString& id) {
@@ -228,8 +243,7 @@ private slots:
         FakeBeanBaseServer server;
         server.respondWith("503 Unavailable", "sensitive upstream error body");
         QNetworkAccessManager nam;
-        Settings settings;
-        BeanBaseClient client(&nam, &settings);
+        BeanBaseClient client(&nam);
         QSignalSpy failed(&client, &BeanBaseClient::pageTextFailed);
         const auto id = client.fetchPageText(server.baseUrl() + "/bag", 51);
         QTRY_COMPARE(failed.count(), 1);
@@ -250,6 +264,20 @@ private slots:
     }
 
     void init() { QTest::failOnWarning(); }
+    // Every reply deletes itself once it finishes, whoever asked and whether
+    // or not that client is still alive: by now it is not. One still in flight
+    // is finished here: a request is sent at once
+    // (qnetworkreplyhttpimpl.cpp:245 in 6.12.1), so it can reach a test server
+    // that is then destroyed, and wait out its 15 s timeout. Leftovers are
+    // deleted so a leak fails the test that made it and not every later one.
+    void cleanup() {
+        for (QNetworkReply* reply : m_nam.findChildren<QNetworkReply*>())
+            reply->abort();
+        const bool drained = QTest::qWaitFor(
+            [this]() { return m_nam.findChildren<QNetworkReply*>().isEmpty(); }, 5000);
+        qDeleteAll(m_nam.findChildren<QNetworkReply*>());
+        QVERIFY2(drained, "a reply outlived the test that created it");
+    }
     // ====================================================
     // search(): the canonical (Visualizer) path — keyless,
     // debounced (350 ms), session-cached, official /api JSON.
@@ -261,7 +289,7 @@ private slots:
             "{\"data\":[{\"id\":\"abc-123\",\"canonical_roaster_id\":\"r1\","
             "\"canonical_roaster_name\":\"Prodigal Coffee\",\"name\":\"Milk Blend\","
             "\"country\":\"Brazil\"}]}");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
 
         QSignalSpy spy(&client, &BeanBaseClient::searchResults);
@@ -332,7 +360,7 @@ private slots:
         FakeBeanBaseServer server;
         server.respondForPath("/wayback/available", "{\"archived_snapshots\":{}}");
         server.respondForPathWithStatus("/products/gone", "404 Not Found", "gone");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(server.baseUrl());
         QSignalSpy deadSpy(&client, &BeanBaseClient::bagLinkDead);
         QSignalSpy resolvedSpy(&client, &BeanBaseClient::bagLinkResolved);
@@ -343,9 +371,11 @@ private slots:
         QCOMPARE(deadSpy.first().at(0).toString(), QString("canon-1"));
         QCOMPARE(resolvedSpy.count(), 0);  // dead, never "resolved"
 
-        // One GET per (id, url) per session: a second call is a no-op.
+        // One GET per (id, url) per session: a second call finishes at once,
+        // where one that sent a request would finish only on its reply.
+        QSignalSpy finishedSpy(&client, &BeanBaseClient::bagLinkValidationFinished);
         client.validateBagLink("canon-1", server.baseUrl() + "/products/gone");
-        QTest::qWait(200);
+        QCOMPARE(finishedSpy.count(), 1);
         QCOMPARE(deadSpy.count(), 1);
     }
 
@@ -353,7 +383,7 @@ private slots:
     void validateBagLinkResolvedOn200() {
         FakeBeanBaseServer server;
         server.respondWith("200 OK", "<html></html>");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         QSignalSpy resolvedSpy(&client, &BeanBaseClient::bagLinkResolved);
         QSignalSpy deadSpy(&client, &BeanBaseClient::bagLinkDead);
 
@@ -375,7 +405,7 @@ private slots:
         server.redirectPath("/products/old-handle",
                             server.baseUrl() + "/products/new-handle");
         server.respondWith("200 OK", "<html></html>");  // the redirect target
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         QSignalSpy resolvedSpy(&client, &BeanBaseClient::bagLinkResolved);
         QSignalSpy deadSpy(&client, &BeanBaseClient::bagLinkDead);
 
@@ -396,7 +426,7 @@ private slots:
     void validateBagLinkSilentOnTransientError() {
         FakeBeanBaseServer server;
         server.respondWith("503 Service Unavailable", "busy");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         QSignalSpy resolvedSpy(&client, &BeanBaseClient::bagLinkResolved);
         QSignalSpy deadSpy(&client, &BeanBaseClient::bagLinkDead);
         QSignalSpy finishedSpy(&client, &BeanBaseClient::bagLinkValidationFinished);
@@ -411,16 +441,14 @@ private slots:
 
     void recoverBagLinkMissEmitsTerminalCompletion() {
         FakeBeanBaseServer server;  // default {"data":[]} is a valid miss
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
-        QSignalSpy recoveredSpy(&client, &BeanBaseClient::bagLinkRecovered);
         QSignalSpy finishedSpy(&client, &BeanBaseClient::bagLinkRecoveryFinished);
 
         client.recoverBagLink("canon-miss", "No Matching Coffee");
         QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 3000);
         QCOMPARE(finishedSpy.first().at(0).toString(), QString("canon-miss"));
         QVERIFY(finishedSpy.first().at(1).toString().isEmpty());
-        QCOMPARE(recoveredSpy.count(), 0);
         QCOMPARE(server.requestCount(), 1);
     }
 
@@ -430,7 +458,7 @@ private slots:
         server.respondForPath("/api/canonical_coffee_bags",
             "{\"data\":[{\"id\":\"canon-duplicate\",\"name\":\"Milk Blend\","
             "\"canonical_roaster_name\":\"Prodigal\",\"url\":\"" + base + "/product\"}]}");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
         QSignalSpy finishedSpy(&client, &BeanBaseClient::bagLinkRecoveryFinished);
 
@@ -446,7 +474,7 @@ private slots:
     void archivedLinkMissEmitsTerminalCompletion() {
         FakeBeanBaseServer server;
         server.respondForPath("/wayback/available", "{\"archived_snapshots\":{}}");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(server.baseUrl());
         QSignalSpy archivedSpy(&client, &BeanBaseClient::bagLinkArchived);
         QSignalSpy finishedSpy(&client, &BeanBaseClient::bagArchiveLookupFinished);
@@ -508,7 +536,7 @@ private slots:
         QVERIFY(ok);
 
         // Well-formed misses. `ok` stays true: the archive ANSWERED, and the
-        // answer was "nothing" — which is what lets the caller clear the link.
+        // answer was "nothing".
         QVERIFY(BeanBaseClient::parseArchiveSnapshot("{\"archived_snapshots\":{}}", &ok).isEmpty());
         QVERIFY(ok);
         QVERIFY(BeanBaseClient::parseArchiveSnapshot(
@@ -522,8 +550,7 @@ private slots:
         QVERIFY(ok);
         // Available and 200, but the URL does not parse as a snapshot: the
         // archive has just SAID a capture exists, so this is OUR parser being
-        // out of date, not a miss. Reporting it as answered would stamp dead a
-        // bag whose capture demonstrably exists.
+        // out of date, not a miss.
         QTest::ignoreMessage(QtWarningMsg,
             QRegularExpression("Availability API reported a capture at an unparseable URL"));
         QVERIFY(BeanBaseClient::parseArchiveSnapshot(
@@ -531,8 +558,8 @@ private slots:
             "\"url\":\"https://r.example/p\"}}}", &ok).isEmpty());
         QVERIFY(!ok);
 
-        // Unparseable: `ok` false, so the caller treats it as an archive FAULT
-        // and leaves the bag alone rather than stamping it permanently dead.
+        // Unparseable: `ok` false, an archive FAULT, which is asked again
+        // rather than taken as a miss.
         QVERIFY(BeanBaseClient::parseArchiveSnapshot("not json", &ok).isEmpty());
         QVERIFY(!ok);
         QVERIFY(BeanBaseClient::parseArchiveSnapshot("[]", &ok).isEmpty());
@@ -549,47 +576,91 @@ private slots:
         QVERIFY(BeanBaseClient::parseArchiveSnapshot(
             "{\"archived_snapshots\":\"soon\"}", &ok).isEmpty());
         QVERIFY(!ok);
+
+        // The archive's own lookup timed out: the envelope, empty, plus an
+        // `error`. Read as "no capture", it hid a page that has one (#2322).
+        QVERIFY(BeanBaseClient::parseArchiveSnapshot(
+            "{\"archived_snapshots\":{},\"error\":{\"code\":\"timeout\","
+            "\"message\":\"client timeout at 5.0 seconds\"}}", &ok).isEmpty());
+        QVERIFY(!ok);
     }
 
-    // A content type that is not an image must not be cached as one: the file
-    // would exist, so resolution would never run again — across restarts.
-    // The soft-404 shapes a CDN actually returns: an S3/GCS XML error body and
-    // a RIFF container that is not WebP. Both used to pass the sniff.
-    void imageSniffRejectsXmlErrorsAndNonWebpRiff() {
-        FakeBeanBaseServer server;
-        const QByteArray base = server.baseUrl().toUtf8();
-        server.respondForPath("/product",
-            "<html><meta property=\"og:image\" content=\"" + base + "/missing.png\"></html>");
-        server.respondForPath("/missing.png",
-            "<?xml version=\"1.0\"?><Error><Code>NoSuchKey</Code></Error>");
-        server.setContentType("application/xml");
-
-        QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
-        client.setImageCacheDir(cacheDir.path());
-        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Refusing unusable image"));
-        client.ensureBagImage("canon-xml", "X", server.baseUrl() + "/product");
-        QTest::qWait(1200);
-        QVERIFY(!QFile::exists(cacheDir.path() + "/canon-xml"));
+    // A body that is not a picture must not be cached as one: the file would
+    // exist, so resolution would never run again, across restarts. These are
+    // the soft-404 shapes a CDN returns.
+    void bagImageRefusesANonImageBody_data() {
+        QTest::addColumn<QByteArray>("contentType");
+        QTest::addColumn<QByteArray>("body");
+        QTest::newRow("S3 XML error") << QByteArray("application/xml")
+            << QByteArray("<?xml version=\"1.0\"?><Error><Code>NoSuchKey</Code></Error>");
+        QTest::newRow("HTML page") << QByteArray("text/html") << QByteArray("<html>not found</html>");
+        QTest::newRow("RIFF that is not WebP") << QByteArray("application/octet-stream")
+            << QByteArray("RIFF\x24\x00\x00\x00WAVEfmt ", 16);
     }
 
     void bagImageRefusesANonImageBody() {
+        QFETCH(QByteArray, contentType);
+        QFETCH(QByteArray, body);
         FakeBeanBaseServer server;
         const QByteArray base = server.baseUrl().toUtf8();
         server.respondForPath("/product",
-            "<html><meta property=\"og:image\" content=\"" + base + "/soft404.png\"></html>");
-        server.respondForPath("/soft404.png", "<html>not found</html>");
-        server.setContentType("text/html");
+            "<html><meta property=\"og:image\" content=\"" + base + "/asset.png\"></html>");
+        server.respondForPath("/asset.png", body);
+        server.setContentType(contentType);
 
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setImageCacheDir(cacheDir.path());
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Refusing unusable image"));
+        client.ensureBagImage("canon-notimage", "X", server.baseUrl() + "/product");
+        QTRY_VERIFY_WITH_TIMEOUT(server.requestCount() >= 2, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!requestOut(server.baseUrl()), 5000);
+        QVERIFY(!QFile::exists(cacheDir.path() + "/canon-notimage"));
+    }
 
-        QTest::ignoreMessage(QtWarningMsg,
-            QRegularExpression("Refusing unusable image"));
-        client.ensureBagImage("canon-soft404", "X", server.baseUrl() + "/product");
-        QTest::qWait(1200);
-        QVERIFY(!QFile::exists(cacheDir.path() + "/canon-soft404"));
+    // LIVE CHECK, skipped unless DECENZA_LIVE_ROASTERS is set: does the app
+    // still find a photo and readable text on real roaster product pages?
+    // Rows are year-round products, so a failure is not a coffee selling
+    // out; replace a row whose page is gone.
+    void liveRoasterPageYieldsPhotoAndText_data() {
+        if (!qEnvironmentVariableIsSet("DECENZA_LIVE_ROASTERS"))
+            QSKIP("Live network check: set DECENZA_LIVE_ROASTERS=1 to run it.");
+        QTest::addColumn<QString>("url");
+        QTest::newRow("Onyx") << QStringLiteral("https://onyxcoffeelab.com/products/monarch");
+        QTest::newRow("Counter Culture") << QStringLiteral("https://counterculturecoffee.com/products/big-trouble");
+        QTest::newRow("Square Mile") << QStringLiteral("https://shop.squaremilecoffee.com/products/red-brick");
+        QTest::newRow("Heart") << QStringLiteral("https://www.heartroasters.com/products/stereo-seasonal-blend");
+        QTest::newRow("George Howell") << QStringLiteral("https://www.georgehowellcoffee.com/products/alchemy-espresso-alc-001");
+        QTest::newRow("Stumptown") << QStringLiteral("https://www.stumptowncoffee.com/products/hair-bender");
+        QTest::newRow("Intelligentsia") << QStringLiteral("https://www.intelligentsia.com/products/black-cat-classic-espresso");
+        QTest::newRow("Verve") << QStringLiteral("https://www.vervecoffee.com/products/sermon");
+        QTest::newRow("Black & White") << QStringLiteral("https://www.blackwhiteroasters.com/products/the-classic");
+        QTest::newRow("Passenger") << QStringLiteral("https://drinkpassenger.com/products/stowaway");
+        QTest::newRow("Yunnan Sourcing") << QStringLiteral("https://yunnansourcing.com/products/three-cranes-classic-0211-special-grade-liu-bao-tea");
+    }
+
+    void liveRoasterPageYieldsPhotoAndText() {
+        QFETCH(QString, url);
+        QTemporaryDir cacheDir;
+        BeanBaseClient client(&m_nam);
+        client.setImageCacheDir(cacheDir.path());
+        QSignalSpy photo(&client, &BeanBaseClient::bagImageReady);
+        QSignalSpy text(&client, &BeanBaseClient::pageTextReady);
+        QSignalSpy noText(&client, &BeanBaseClient::pageTextFailed);
+
+        client.ensureBagImage("live", QString(), url);
+        client.fetchPageText(url);
+
+        // Both are waited for before either is judged, so one run names
+        // everything a roaster's page is missing.
+        QStringList missing;
+        if (!QTest::qWaitFor([&]() { return !text.isEmpty() || !noText.isEmpty(); }, 60000))
+            missing << QStringLiteral("page text (no answer)");
+        else if (text.isEmpty())
+            missing << QStringLiteral("page text (%1)").arg(noText.first().at(1).toString());
+        if (!QTest::qWaitFor([&]() { return !photo.isEmpty(); }, 30000))
+            missing << QStringLiteral("bag photo");
+        QVERIFY2(missing.isEmpty(), qPrintable(missing.join(QStringLiteral(", "))));
     }
 
     // Every probe ANSWERS, including the one that reaches no verdict — the bag
@@ -598,7 +669,7 @@ private slots:
     void everyProbeAnswersEvenWithoutAVerdict() {
         FakeBeanBaseServer server;
         server.respondForPathWithStatus("/flaky", "503 Service Unavailable", "down");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(server.baseUrl());
         QSignalSpy spy(&client, &BeanBaseClient::linkStateResolved);
 
@@ -611,6 +682,7 @@ private slots:
         // answer, or a caller waiting on the signal waits for a request that
         // was never going to be sent.
         const qsizetype after = server.requestCount();
+        QCOMPARE(after, qsizetype(1));
         client.probeLinkState(server.baseUrl() + "/flaky");
         QVERIFY(spy.wait(2000));
         QCOMPARE(spy.count(), 2);
@@ -618,55 +690,44 @@ private slots:
         QCOMPARE(server.requestCount(), after);
     }
 
-    // A queued probe dropped when the result set changes answers too: the queue
-    // is shared with the suggestion probe, and the drop used to be silent.
+    // A queued probe that is dropped answers too: the queue is shared with the
+    // suggestion probe.
     void cancelledQueuedProbesStillAnswer() {
         FakeBeanBaseServer server;
         server.hangWithoutResponding();
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(server.baseUrl());
         QSignalSpy spy(&client, &BeanBaseClient::linkStateResolved);
 
-        // Fill the in-flight slots, then queue one more.
+        // Fill the four in-flight slots, then queue one more.
         for (int i = 0; i < 5; ++i)
             client.probeLinkState(server.baseUrl() + QStringLiteral("/p%1").arg(i));
-        QTest::qWait(200);
         client.cancelQueuedLinkProbes();
 
-        QVERIFY(spy.count() >= 1);
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.first().at(0).toString(), server.baseUrl() + "/p4");
         QCOMPARE(spy.first().at(1).toString(), QString("unknown"));
-    }
-
-    // An unresolvable probe is asked ONCE. Without the negative cache an
-    // offline device re-probes every row on every rebuild, all session.
-    void linkStateUnresolvableIsNotReProbed() {
-        FakeBeanBaseServer server;
-        server.respondForPathWithStatus("/flaky", "503 Service Unavailable", "down");
-
-        BeanBaseClient client(&m_nam, &m_settings);
-        client.setArchiveBaseUrl(server.baseUrl());
-        client.probeLinkState(server.baseUrl() + "/flaky");
-        QTest::qWait(700);
-        QCOMPARE(client.linkState(server.baseUrl() + "/flaky"), QString("unknown"));
-        const qsizetype after = server.requestCount();
-
-        client.probeLinkState(server.baseUrl() + "/flaky");
-        QTest::qWait(300);
-        QCOMPARE(server.requestCount(), after);
     }
 
     // An archive URL is terminal: validating it would churn the stored link
     // (the archive redirects to a neighbouring capture) and, on a 404, leave
     // the bag re-probing forever.
     void validateBagLinkIgnoresAnArchiveUrl() {
-        FakeBeanBaseServer server;
-        BeanBaseClient client(&m_nam, &m_settings);
+        // The stub makes a local URL archive-shaped, so a missing guard would
+        // send its request here rather than to the real archive.
+        ArchiveStub archive;
+        BeanBaseClient client(&m_nam);
         QSignalSpy resolvedSpy(&client, &BeanBaseClient::bagLinkResolved);
+        QSignalSpy finishedSpy(&client, &BeanBaseClient::bagLinkValidationFinished);
+        const qsizetype repliesBefore = m_nam.findChildren<QNetworkReply*>().size();
 
-        client.validateBagLink("canon-arch-5",
-                               "https://web.archive.org/web/20260106073238/https://r.example/p");
-        QTest::qWait(300);
-        QCOMPARE(server.requestCount(), qsizetype(0));
+        client.validateBagLink(
+            "canon-arch-5", archive.server.baseUrl() + "/web/20260106073238/https://r.example/p");
+
+        // The guard finishes before returning; a validation that went ahead
+        // would finish only when its reply came back.
+        QCOMPARE(finishedSpy.count(), 1);
+        QCOMPARE(m_nam.findChildren<QNetworkReply*>().size(), repliesBefore);
         QCOMPARE(resolvedSpy.count(), 0);
     }
 
@@ -677,7 +738,7 @@ private slots:
             "\"url\":\"http://web.archive.org/web/20260106073238/"
             "https://roaster.example/products/gone\"}}}");
         server.respondForPathWithStatus("/products/gone", "404 Not Found", "gone");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(server.baseUrl());
         QSignalSpy archivedSpy(&client, &BeanBaseClient::bagLinkArchived);
         QSignalSpy deadSpy(&client, &BeanBaseClient::bagLinkDead);
@@ -704,7 +765,7 @@ private slots:
         server.respondForPathWithStatus("/wayback/available", "503 Service Unavailable",
                                         "<html>we are down</html>");
         server.respondForPathWithStatus("/products/gone", "404 Not Found", "gone");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(server.baseUrl());
         QSignalSpy archivedSpy(&client, &BeanBaseClient::bagLinkArchived);
         QSignalSpy deadSpy(&client, &BeanBaseClient::bagLinkDead);
@@ -721,15 +782,17 @@ private slots:
     void archivedLinkIsNeverLookedUpAgain() {
         FakeBeanBaseServer server;
         server.respondForPath("/wayback/available", "{\"archived_snapshots\":{}}");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(server.baseUrl());
         QSignalSpy archivedSpy(&client, &BeanBaseClient::bagLinkArchived);
+        QSignalSpy finishedSpy(&client, &BeanBaseClient::bagArchiveLookupFinished);
 
         client.lookupArchivedLink("canon-arch-3",
                                   "https://web.archive.org/web/20260106073238/https://r.example/p");
-        QTest::qWait(300);
+        // Declined before any request: a lookup that was sent would finish
+        // only on its reply.
+        QCOMPARE(finishedSpy.count(), 1);
         QCOMPARE(archivedSpy.count(), 0);
-        QCOMPARE(server.requestCount(), qsizetype(0));
     }
 
     void lookupArchivedLinkEmitsOnHit() {
@@ -737,7 +800,7 @@ private slots:
         server.respondForPath("/wayback/available",
             "{\"archived_snapshots\":{\"closest\":{\"status\":\"200\",\"available\":true,"
             "\"url\":\"http://web.archive.org/web/20260101000000/https://r.example/p\"}}}");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(server.baseUrl());
         QSignalSpy archivedSpy(&client, &BeanBaseClient::bagLinkArchived);
 
@@ -746,9 +809,10 @@ private slots:
         QCOMPARE(archivedSpy.first().at(1).toString(),
                  QString("https://web.archive.org/web/20260101000000/https://r.example/p"));
 
-        // One query per (id, url) per session.
+        // One query per (id, url) per session: the repeat finishes at once.
+        QSignalSpy finishedSpy(&client, &BeanBaseClient::bagArchiveLookupFinished);
         client.lookupArchivedLink("canon-arch-4", "https://r.example/p");
-        QTest::qWait(200);
+        QCOMPARE(finishedSpy.count(), 1);
         QCOMPARE(archivedSpy.count(), 1);
     }
 
@@ -764,7 +828,7 @@ private slots:
         server.respondForPathWithStatus("/dead-with-capture", "404 Not Found", "gone");
         server.respondForPath("/alive", "ok");
 
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(server.baseUrl());
         QSignalSpy spy(&client, &BeanBaseClient::linkStateResolved);
 
@@ -791,7 +855,7 @@ private slots:
         server.respondForPath("/wayback/available", "{\"archived_snapshots\":{}}");
         server.respondForPathWithStatus("/dead", "404 Not Found", "gone");
 
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(server.baseUrl());
         client.probeLinkState(server.baseUrl() + "/dead");
         QTRY_COMPARE_WITH_TIMEOUT(client.linkState(server.baseUrl() + "/dead"),
@@ -801,22 +865,25 @@ private slots:
     // A storefront that refuses HEAD is not a dead page.
     void linkStateRetriesWithGetWhenHeadIsRefused() {
         FakeBeanBaseServer server;
-        server.respondForPathWithStatus("/no-head", "405 Method Not Allowed", "nope");
+        // Routes match on the request line, first match wins: HEAD is refused,
+        // the GET that follows is served.
+        server.respondForPathWithStatus("HEAD /no-head", "405 Method Not Allowed", "nope");
+        server.respondForPath("/no-head", "ok");
 
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(server.baseUrl());
-        // The 405 is served to HEAD and to GET alike by this stub, so what the
-        // assertion proves is the retry itself: two requests, and no "none".
+        QSignalSpy spy(&client, &BeanBaseClient::linkStateResolved);
         client.probeLinkState(server.baseUrl() + "/no-head");
-        QTest::qWait(900);
-        QCOMPARE(client.linkState(server.baseUrl() + "/no-head"), QString("unknown"));
+        QVERIFY(spy.wait(3000));
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.first().at(1).toString(), QString("live"));
         QCOMPARE(server.requestCount(), qsizetype(2));
     }
 
     void linkStateIsCachedForTheSession() {
         FakeBeanBaseServer server;
         server.respondForPath("/alive", "ok");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(server.baseUrl());
         QSignalSpy spy(&client, &BeanBaseClient::linkStateResolved);
 
@@ -824,48 +891,133 @@ private slots:
         QVERIFY(spy.wait(3000));
         const qsizetype after = server.requestCount();
 
-        // Re-running the same search must cost nothing.
+        // Asking again costs no request but still answers: a caller whose own
+        // copy of the states is empty (a web client that just connected) has
+        // only this signal to go on.
         client.probeLinkState(server.baseUrl() + "/alive");
-        QTest::qWait(300);
+        QVERIFY(spy.wait(2000));
+        QCOMPARE(spy.count(), 2);
+        QCOMPARE(spy.last().at(1).toString(), QString("live"));
         QCOMPARE(server.requestCount(), after);
-        QCOMPARE(spy.count(), 1);
+
+        // An archive URL is its own answer: the same, with nothing ever sent.
+        ArchiveStub archive;
+        const QString snapshot =
+            archive.server.baseUrl() + "/web/20260106073238/https://r.example/p";
+        client.probeLinkState(snapshot);
+        QVERIFY(spy.wait(2000));
+        QCOMPARE(spy.count(), 3);
+        QCOMPARE(spy.last().at(0).toString(), snapshot);
+        QCOMPARE(spy.last().at(1).toString(), QString("archived"));
+        QCOMPARE(archive.server.requestCount(), qsizetype(0));
+
+        // So is a URL this client will not request. A search counts every link
+        // it asked about as pending until the answer.
+        for (const QString& unrequestable : {QStringLiteral("https:/roaster.example/p"),
+                                             QStringLiteral("ftp://roaster.example/p")}) {
+            client.probeLinkState(unrequestable);
+            QVERIFY(m_nam.findChildren<QNetworkReply*>().isEmpty());
+            QVERIFY(spy.wait(2000));
+            QCOMPARE(spy.last().at(0).toString(), unrequestable);
+            QCOMPARE(spy.last().at(1).toString(), QString("unknown"));
+        }
     }
 
     // ====================================================
     // Bag image resolution: og:image extraction + file cache
     // ====================================================
 
-    void extractOgImageVariants() {
+    void extractProductImageVariants() {
         // Canonical attribute order.
-        QCOMPARE(BeanBaseClient::extractOgImage(
+        QCOMPARE(BeanBaseClient::extractProductImage(
             "<html><head><meta property=\"og:image\" content=\"https://cdn.x/a.jpg\"></head></html>"),
             QString("https://cdn.x/a.jpg"));
         // Reversed attribute order.
-        QCOMPARE(BeanBaseClient::extractOgImage(
+        QCOMPARE(BeanBaseClient::extractProductImage(
             "<meta content=\"https://cdn.x/b.jpg\" property=\"og:image\"/>"),
             QString("https://cdn.x/b.jpg"));
         // name= instead of property=, single quotes, secure_url variant.
-        QCOMPARE(BeanBaseClient::extractOgImage(
+        QCOMPARE(BeanBaseClient::extractProductImage(
             "<meta name='og:image:secure_url' content='https://cdn.x/c.jpg'>"),
             QString("https://cdn.x/c.jpg"));
         // Protocol-relative URL normalized to https.
-        QCOMPARE(BeanBaseClient::extractOgImage(
+        QCOMPARE(BeanBaseClient::extractProductImage(
             "<meta property=\"og:image\" content=\"//cdn.x/d.jpg\">"),
             QString("https://cdn.x/d.jpg"));
         // Absent / unrelated meta tags / relative path -> empty.
-        QCOMPARE(BeanBaseClient::extractOgImage("<html><meta charset=\"utf-8\"></html>"), QString());
-        QCOMPARE(BeanBaseClient::extractOgImage(
+        QCOMPARE(BeanBaseClient::extractProductImage("<html><meta charset=\"utf-8\"></html>"), QString());
+        QCOMPARE(BeanBaseClient::extractProductImage(
             "<meta property=\"og:image\" content=\"/relative.jpg\">"), QString());
-        QCOMPARE(BeanBaseClient::extractOgImage(""), QString());
+        QCOMPARE(BeanBaseClient::extractProductImage(""), QString());
         // Hostile schemes never pass the absolute-http filter.
-        QCOMPARE(BeanBaseClient::extractOgImage(
+        QCOMPARE(BeanBaseClient::extractProductImage(
             "<meta property=\"og:image\" content=\"file:///etc/passwd\">"), QString());
         // og:image:width (common real-world tag, listed before og:image) must
         // not match the property anchor — the real image URL still wins.
-        QCOMPARE(BeanBaseClient::extractOgImage(
+        QCOMPARE(BeanBaseClient::extractProductImage(
             "<meta property=\"og:image:width\" content=\"1200\">"
             "<meta property=\"og:image\" content=\"https://cdn.x/e.jpg\">"),
             QString("https://cdn.x/e.jpg"));
+
+        // #2322: no og:image (WooCommerce) -> the schema.org Product image in
+        // JSON-LD, found inside @graph past a non-Product node.
+        QCOMPARE(BeanBaseClient::extractProductImage(
+            "<script type=\"application/ld+json\">{\"@graph\":["
+            "{\"@type\":\"BreadcrumbList\",\"image\":\"https://cdn.x/crumb.jpg\"},"
+            "{\"@type\":\"Product\",\"image\":\"https:\\/\\/cdn.x\\/f.jpg\"}]}</script>"),
+            QString("https://cdn.x/f.jpg"));
+        // ImageObject in a list, @type given as a list.
+        QCOMPARE(BeanBaseClient::extractProductImage(
+            "<script type='application/ld+json'>[{\"@type\":[\"Product\"],"
+            "\"image\":[{\"@type\":\"ImageObject\",\"url\":\"//cdn.x/g.jpg\"}]}]</script>"),
+            QString("https://cdn.x/g.jpg"));
+        // og:image still wins over product data.
+        QCOMPARE(BeanBaseClient::extractProductImage(
+            "<meta property=\"og:image\" content=\"https://cdn.x/og.jpg\">"
+            "<script type=\"application/ld+json\">{\"@type\":\"Product\",\"image\":\"https://cdn.x/p.jpg\"}</script>"),
+            QString("https://cdn.x/og.jpg"));
+        // A non-Product image, broken JSON, or a hostile scheme is no photo.
+        QCOMPARE(BeanBaseClient::extractProductImage(
+            "<script type=\"application/ld+json\">{\"@type\":\"Organization\",\"image\":\"https://cdn.x/logo.jpg\"}</script>"
+            "<script type=\"application/ld+json\">{not json</script>"
+            "<script type=\"application/ld+json\">{\"@type\":\"Product\",\"image\":\"file:///etc/passwd\"}</script>"),
+            QString());
+    }
+
+    void storeBagImageFileScalesAndRejectsNonImages() {
+        // An imported photo is kept scaled to the long-side cap, outside the
+        // evictable cache, and a later page photo does not replace it; a file
+        // that is not an image is refused and keeps it.
+        QTemporaryDir dir;
+        QImage big(3000, 2000, QImage::Format_RGB32);
+        big.fill(Qt::darkYellow);
+        const QString photo = dir.filePath("bag.jpg");
+        QVERIFY(big.save(photo, "JPEG"));
+        const QString notPhoto = dir.filePath("bag.png");
+        { QFile f(notPhoto); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("<html>no</html>"); }
+
+        QTemporaryDir cacheDir;
+        BeanBaseClient client(&m_nam);
+        client.setImageCacheDir(cacheDir.path());
+        QSignalSpy ready(&client, &BeanBaseClient::bagImageReady);
+        QString reason = "unset";
+        client.storeBagImageFile("bag-7", photo, nullptr, [&reason](const QString& r) { reason = r; });
+        QTRY_COMPARE(reason, QString());
+        QCOMPARE(ready.size(), 1);
+        QCOMPARE(client.bagImagePath("bag-7"), cacheDir.filePath("kept/bag-7"));
+        FakeBeanBaseServer server;
+        server.respondForPath("/photo.jpg", pngBody("PAGEPHOTO"));
+        client.replaceBagImageFromUrl("bag-7", server.baseUrl() + "/photo.jpg");
+        QVERIFY(!ready.wait(300));
+        QCOMPARE(server.requestCount(), 0);
+        const QImage kept(client.bagImagePath("bag-7"));
+        QCOMPARE(kept.size(), big.size().scaled(BeanImageKey::ImportLongSidePx, BeanImageKey::ImportLongSidePx, Qt::KeepAspectRatio));
+
+        reason = "unset";
+        client.storeBagImageFile("bag-7", notPhoto, nullptr, [&reason](const QString& r) { reason = r; });
+        QTRY_COMPARE(reason, QString("invalidImage"));
+        QCOMPARE(ready.size(), 1);
+        QCOMPARE(QImage(client.bagImagePath("bag-7")).size(), kept.size());
     }
 
     void ensureBagImageResolvesAndCaches() {
@@ -881,13 +1033,18 @@ private slots:
         server.respondForPath("/photo.jpg", pngBody("JPEGBYTES"));
 
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
         client.setImageCacheDir(cacheDir.path());
 
         QCOMPARE(client.bagImagePath("canon-img-1"), QString());
 
+        // lookupBagImage is cache-only: a miss is silent and sends nothing.
         QSignalSpy spy(&client, &BeanBaseClient::bagImageReady);
+        client.lookupBagImage("canon-img-1");
+        QVERIFY(!spy.wait(200));
+        QCOMPARE(server.requestCount(), 0);
+
         client.ensureBagImage("canon-img-1", "Milk Blend", "");
         QVERIFY(spy.wait(5000));
         QCOMPARE(spy.first().at(0).toString(), QString("canon-img-1"));
@@ -907,6 +1064,13 @@ private slots:
         QCOMPARE(spy2.first().at(0).toString(), QString("canon-img-1"));
         QCOMPARE(spy2.first().at(1).toString(), path);
         QCOMPARE(server.requestCount(), requestsAfterResolve);
+
+        // ...and a lookup reports the cached file the same way.
+        QSignalSpy spy3(&client, &BeanBaseClient::bagImageReady);
+        client.lookupBagImage("canon-img-1");
+        QVERIFY(spy3.wait(1000));
+        QCOMPARE(spy3.first().at(1).toString(), path);
+        QCOMPARE(server.requestCount(), requestsAfterResolve);
     }
 
     void ensureBagImageDirectUrlSkipsResearch() {
@@ -919,7 +1083,7 @@ private slots:
         server.respondForPath("/photo.jpg", pngBody("DIRECTBYTES"));
 
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
         client.setImageCacheDir(cacheDir.path());
 
@@ -956,7 +1120,7 @@ private slots:
         server.respondForPath("/new.jpg", pngBody("NEWBYTES"));
 
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
         client.setImageCacheDir(cacheDir.path());
 
@@ -989,7 +1153,7 @@ private slots:
         server.respondForPath("/second.jpg", pngBody("SECONDBYTES"));
 
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
         client.setImageCacheDir(cacheDir.path());
 
@@ -1004,10 +1168,9 @@ private slots:
         QCOMPARE(cachedBytes(), QByteArray(pngBody("FIRSTBYTES")));
 
         // cacheBagImageFromUrl declines: the entry already exists, no request.
-        const qsizetype afterFirst = server.requestCount();
+        QTRY_VERIFY_WITH_TIMEOUT(!requestOut(server.baseUrl()), 5000);
         client.cacheBagImageFromUrl("bag-77", server.baseUrl() + "/second.jpg");
-        QTest::qWait(200);
-        QCOMPARE(server.requestCount(), afterFirst);
+        QVERIFY(!requestOut(server.baseUrl()));
         QCOMPARE(cachedBytes(), QByteArray(pngBody("FIRSTBYTES")));
 
         // replaceBagImageFromUrl overwrites it.
@@ -1016,10 +1179,13 @@ private slots:
         QVERIFY(replaced.wait(5000));
         QCOMPARE(cachedBytes(), QByteArray(pngBody("SECONDBYTES")));
 
-        // And it refuses a traversal-shaped key like every sibling entry point.
+        // Both refuse a traversal-shaped key before any request exists. (A
+        // download that started would be a new reply on the manager; replies
+        // are only deleted from the event loop, which does not run here.)
+        const qsizetype repliesBefore = m_nam.findChildren<QNetworkReply*>().size();
         client.replaceBagImageFromUrl("../escape", server.baseUrl() + "/second.jpg");
-        QTest::qWait(100);
-        QCOMPARE(client.bagImagePath(QStringLiteral("../escape")), QString());
+        client.cacheBagImageFromUrl("../escape", server.baseUrl() + "/second.jpg");
+        QCOMPARE(m_nam.findChildren<QNetworkReply*>().size(), repliesBefore);
     }
 
     void refreshBagImageKeepsTheOldPhotoWhenTheNewPageHasNone() {
@@ -1036,7 +1202,7 @@ private slots:
         server.respondForPath("/product-bare", "<html><body>no og:image here</body></html>");
 
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
         client.setImageCacheDir(cacheDir.path());
 
@@ -1051,7 +1217,7 @@ private slots:
         const qsizetype before = server.requestCount();
         client.refreshBagImage("bag-43", "Milk Blend", server.baseUrl() + "/product-bare");
         QTRY_VERIFY_WITH_TIMEOUT(server.requestCount() > before, 5000);
-        QTest::qWait(200);
+        QTRY_VERIFY_WITH_TIMEOUT(!requestOut(server.baseUrl()), 5000);
 
         QVERIFY2(QFile::exists(path), "a refresh that resolves nothing must not blank the bag");
         QFile f(path);
@@ -1076,7 +1242,7 @@ private slots:
         seeded.write("CACHED");
         seeded.close();
 
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
         client.setImageCacheDir(cacheDir.path());
 
@@ -1088,17 +1254,20 @@ private slots:
 
         // Link recovery still runs and announces the URL, without touching
         // the product page (no pending image wants it).
-        QSignalSpy linkSpy(&client, &BeanBaseClient::bagLinkRecovered);
+        QSignalSpy linkSpy(&client, &BeanBaseClient::bagLinkRecoveryFinished);
         client.recoverBagLink("canon-img-3", "Milk Blend");
         QVERIFY(linkSpy.wait(3000));
         QCOMPARE(linkSpy.first().at(0).toString(), QString("canon-img-3"));
         QCOMPARE(linkSpy.first().at(1).toString(), QString(base + "/product"));
+        // A product-page fetch chained from the search would still be out here.
+        QTRY_VERIFY_WITH_TIMEOUT(!requestOut(server.baseUrl()), 5000);
         QCOMPARE(server.requestCount(), 1);  // the search only
 
-        // Dedup: second recovery attempt is a no-op.
+        // A second attempt answers from the first, with no request.
         client.recoverBagLink("canon-img-3", "Milk Blend");
-        QVERIFY(!linkSpy.wait(300) || linkSpy.count() == 1);
-        QCOMPARE(server.requestCount(), 1);
+        QCOMPARE(linkSpy.count(), 2);
+        QCOMPARE(linkSpy.last().at(1).toString(), QString(base + "/product"));
+        QVERIFY(!requestOut(server.baseUrl()));
     }
 
     // A snapshot page is fetched in its `id_` form, whose og:image still names
@@ -1119,7 +1288,7 @@ private slots:
         server.respondForPath("/original.png", pngBody("ORIGINALBYTES"));
 
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setImageCacheDir(cacheDir.path());
 
         QSignalSpy spy(&client, &BeanBaseClient::bagImageReady);
@@ -1140,6 +1309,35 @@ private slots:
 
     // The roaster's asset host usually outlives the product page, but not
     // always. When the original is gone the archive's own copy stands in.
+    // A product page the site refuses this device still has its photo in a
+    // capture, so the photo lookup asks the archive, once per (bag, url).
+    void blockedProductPageAsksTheArchiveForItsPhoto() {
+        ArchiveStub stub;
+        stub.server.respondForPathWithStatus("/wayback/available", "200 OK", "{\"archived_snapshots\":{}}");
+        stub.server.respondForPathWithStatus("/product", "429 Too Many Requests", "slow down");
+        QTemporaryDir cacheDir;
+        BeanBaseClient client(&m_nam);
+        client.setArchiveBaseUrl(stub.server.baseUrl());
+        client.setImageCacheDir(cacheDir.path());
+        const auto asked = [&stub]() {
+            qsizetype n = 0;
+            for (const QString& line : stub.server.requestLines())
+                if (line.contains("/wayback/available"))
+                    n++;
+            return n;
+        };
+        const QString url = stub.server.baseUrl() + "/product";
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Product page refused: host=127.0.0.1 status=429 "));
+        client.ensureBagImage("bag-3", "Blend", url);
+        QTRY_COMPARE(asked(), qsizetype(1));
+        const qsizetype pageFetches = stub.server.requestCount();
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Product page refused: host=127.0.0.1 status=429 "));
+        client.refreshBagImage("bag-3", "Blend", url);
+        QTRY_COMPARE(stub.server.requestCount(), pageFetches + 1);
+        QTRY_VERIFY_WITH_TIMEOUT(!requestOut(stub.server.baseUrl()), 5000);
+        QCOMPARE(asked(), qsizetype(1));
+    }
+
     void bagImageFallsBackToArchivedAsset() {
         FakeBeanBaseServer server;
         const QString host = QStringLiteral("127.0.0.1:%1").arg(server.baseUrl().section(':', -1));
@@ -1157,7 +1355,7 @@ private slots:
         server.respondForPathWithStatus("/original-gone.png", "404 Not Found", "gone");
 
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setImageCacheDir(cacheDir.path());
 
         QSignalSpy spy(&client, &BeanBaseClient::bagImageReady);
@@ -1186,14 +1384,17 @@ private slots:
         server.respondForPath("/huge.png", pngBody(QByteArray(9 * 1024 * 1024, 'x')));
 
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setImageCacheDir(cacheDir.path());
 
         QSignalSpy spy(&client, &BeanBaseClient::bagImageReady);
         client.ensureBagImage("canon-snap-3", "Buenos Aires",
                               server.baseUrl() + "/web/20260106073238/https://r.example/p");
-        QTest::qWait(1500);
-        QCOMPARE(spy.count(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(server.requestCount() >= 2, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!requestOut(server.baseUrl()), 10000);
+        // A refusal is silent and an accepted photo is written on a worker
+        // thread, so there is no event for "nothing was written".
+        QVERIFY(!spy.wait(500));
         QVERIFY(!QFile::exists(cacheDir.path() + "/canon-snap-3"));
     }
 
@@ -1218,7 +1419,7 @@ private slots:
         server.respondForPath("/live.png", pngBody("LIVEBYTES"));
 
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setImageCacheDir(cacheDir.path());
 
         QSignalSpy spy(&client, &BeanBaseClient::bagImageReady);
@@ -1242,7 +1443,7 @@ private slots:
         // before any path use or network activity.
         FakeBeanBaseServer server;
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
         client.setImageCacheDir(cacheDir.path());
 
@@ -1271,7 +1472,7 @@ private slots:
         FakeBeanBaseServer server;
         server.respondWith("200 OK", "{\"data\":[]}");
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
         client.setImageCacheDir(cacheDir.path());
 
@@ -1293,7 +1494,7 @@ private slots:
         {
             FakeBeanBaseServer server;
             server.respondWith("429 Too Many Requests", "{\"data\":[]}");
-            BeanBaseClient client(&m_nam, &m_settings);
+            BeanBaseClient client(&m_nam);
             client.setVisualizerBaseUrl(server.baseUrl());
             QSignalSpy ok(&client, &BeanBaseClient::searchResults);
             QSignalSpy fail(&client, &BeanBaseClient::searchFailed);
@@ -1305,7 +1506,7 @@ private slots:
         {
             FakeBeanBaseServer server;
             server.respondWith("200 OK", "not json at all");
-            BeanBaseClient client(&m_nam, &m_settings);
+            BeanBaseClient client(&m_nam);
             client.setVisualizerBaseUrl(server.baseUrl());
             QSignalSpy ok(&client, &BeanBaseClient::searchResults);
             QSignalSpy fail(&client, &BeanBaseClient::searchFailed);
@@ -1317,7 +1518,7 @@ private slots:
         {
             FakeBeanBaseServer server;
             server.respondWith("200 OK", QByteArray(2 * 1024 * 1024 + 1, 'x'));
-            BeanBaseClient client(&m_nam, &m_settings);
+            BeanBaseClient client(&m_nam);
             client.setVisualizerBaseUrl(server.baseUrl());
             QSignalSpy ok(&client, &BeanBaseClient::searchResults);
             QSignalSpy fail(&client, &BeanBaseClient::searchFailed);
@@ -1335,7 +1536,7 @@ private slots:
         // spurious "network" from abort()'s synchronous finished().
         FakeBeanBaseServer server;
         server.hangWithoutResponding();  // keep reply A in flight
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
 
         QSignalSpy fail(&client, &BeanBaseClient::searchFailed);
@@ -1386,7 +1587,7 @@ private slots:
         // The search entry already carries the descriptive blob (single-call
         // API), so enrichment re-emits it locally (deferred) — zero requests.
         FakeBeanBaseServer server;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
 
         QVariantMap entry;
@@ -1397,6 +1598,7 @@ private slots:
         entry["degree"] = "Light";
         entry["origin"] = "Brazil";
         entry["process"] = "Natural";
+        entry["link"] = "https://roaster.example/p";
 
         QSignalSpy spy(&client, &BeanBaseClient::canonicalDetails);
         client.fetchCanonicalDetails(entry);
@@ -1407,14 +1609,16 @@ private slots:
         QCOMPARE(attrs["origin"].toString(), QString("Brazil"));    // country remapped
         QCOMPARE(attrs["process"].toString(), QString("Natural"));  // processing remapped
         QCOMPARE(attrs["canonicalRoasterId"].toString(), QString("roaster-uuid-1"));
+        QVERIFY(!attrs.contains("link"));
         QCOMPARE(server.requestCount(), 0);  // no enrichment round-trip
 
         // An entry with no descriptive values emits nothing (gather grace covers).
         QVariantMap bare;
         bare["id"] = "bare-1";
         bare["canonicalRoasterId"] = "roaster-uuid-1";
+        bare["link"] = "https://roaster.example/p";
         client.fetchCanonicalDetails(bare);
-        QTest::qWait(300);
+        QCoreApplication::sendPostedEvents(&client, QEvent::MetaCall);
         QCOMPARE(spy.count(), 1);  // still just the first emit
     }
 
@@ -1427,7 +1631,7 @@ private slots:
         server.respondWith("200 OK",
             "{\"data\":[{\"id\":\"abc-123\",\"canonical_roaster_id\":\"r1\","
             "\"canonical_roaster_name\":\"Prodigal Coffee\",\"name\":\"Milk Blend\"}]}");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
 
         McpToolRegistry registry;
@@ -1452,7 +1656,7 @@ private slots:
     void beanSearchToolReportsSupersededInsteadOfHanging() {
         FakeBeanBaseServer server;
         server.respondWith("200 OK", "{\"data\":[]}");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
 
         McpToolRegistry registry;
@@ -1480,7 +1684,7 @@ private slots:
         // Registered with no CommunitySettingsClient (the standalone/test wiring) →
         // the community action degrades honestly; the default search action is
         // unaffected (back-compat: {query} still searches, covered by the tests above).
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         McpToolRegistry registry;
         registerBeanSearchTool(&registry, &client);  // 2-arg → community == nullptr
 
@@ -1799,7 +2003,7 @@ private slots:
                                              "{\"archived_snapshots\":{}}");
         stub.server.respondForPathWithStatus("/dead", "404 Not Found", "gone");
 
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(stub.server.baseUrl());
         QSignalSpy failed(&client, &BeanBaseClient::pageTextFailed);
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression("terminal outcome=failed reason=pageFailed_lookup"));
@@ -1820,7 +2024,7 @@ private slots:
         const QByteArray page = "<html><body><p>" + QByteArray(200, 'a') + "</p></body></html>";
         stub.server.respondForPathWithStatus("id_/", "200 OK", page);
 
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         QSignalSpy ready(&client, &BeanBaseClient::pageTextReady);
         const QString snapshot =
             stub.server.baseUrl() + "/web/20260106073238/https://r.example/p";
@@ -1839,33 +2043,58 @@ private slots:
     }
 
 
-    // No-capture and archive fault both name the PAGE — see requestPageText.
-    void getInfoReportsThePageWhenTheArchiveHasNothingOrFaults() {
-        for (const QByteArray& archiveStatus : {QByteArray("200 OK"), QByteArray("429 Too Many Requests")}) {
-            ArchiveStub stub;
-            stub.server.respondForPathWithStatus("/wayback/available", archiveStatus,
-                                                 "{\"archived_snapshots\":{}}");
-            stub.server.respondForPathWithStatus("/dead", "404 Not Found", "gone");
+    // No capture names the PAGE's error. An archive that never answers, after
+    // its retries, says to try again later. Every lookup sends the archive's
+    // own timeout, which otherwise cuts it off at 5 s.
+    void getInfoArchiveMissOrFault_data() {
+        QTest::addColumn<QByteArray>("archiveStatus");
+        QTest::addColumn<QByteArray>("archiveBody");
+        QTest::addColumn<qsizetype>("asks");
+        QTest::addColumn<QString>("reason");
+        QTest::newRow("no capture") << QByteArray("200 OK") << QByteArray("{\"archived_snapshots\":{}}")
+                                    << qsizetype(1) << QString("pageFailed_lookupReturnedNoCapture");
+        // A rate limit is not retried at once: that only extends it.
+        QTest::newRow("archive 429") << QByteArray("429 Too Many Requests") << QByteArray("{}")
+                                     << qsizetype(1) << QString("pageFailed_lookupUnanswered");
+        QTest::newRow("archive 503") << QByteArray("503 Service Unavailable") << QByteArray("down")
+                                     << qsizetype(3) << QString("pageFailed_lookupUnanswered");
+        QTest::newRow("archive timed out")
+            << QByteArray("200 OK")
+            << QByteArray("{\"archived_snapshots\":{},\"error\":{\"code\":\"timeout\"}}")
+            << qsizetype(3) << QString("pageFailed_lookupUnanswered");
+    }
+    void getInfoArchiveMissOrFault() {
+        QFETCH(QByteArray, archiveStatus);
+        QFETCH(QByteArray, archiveBody);
+        QFETCH(qsizetype, asks);
+        QFETCH(QString, reason);
+        ArchiveStub stub;
+        stub.server.respondForPathWithStatus("/wayback/available", archiveStatus, archiveBody);
+        stub.server.respondForPathWithStatus("/dead", "404 Not Found", "gone");
 
-            BeanBaseClient client(&m_nam, &m_settings);
-            client.setArchiveBaseUrl(stub.server.baseUrl());
-            QSignalSpy failed(&client, &BeanBaseClient::pageTextFailed);
-            // The USER sees the page's error either way, but the LOG keeps the
-            // distinction: "no capture" and "the archive refused to answer"
-            // send a reader to different places, and a 429 succeeds on retry.
-            QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
-                archiveStatus == QByteArray("200 OK") ? "terminal outcome=failed reason=pageFailed_lookupReturnedNoCapture"
-                                                      : "terminal outcome=failed reason=pageFailed_lookupUnanswered"));
-            client.fetchPageText(stub.server.baseUrl() + "/dead");
-            QVERIFY(failed.wait(5000));
-            QCOMPARE(failed.last().at(0).toString(), stub.server.baseUrl() + "/dead");
-            // The page's own transport error, never "the archive said no" and
-            // never a stable code the UI would translate into a page verdict.
-            const QString reason = failed.last().at(1).toString();
-            QVERIFY(!reason.isEmpty());
-            QVERIFY(reason != QStringLiteral("emptyPage"));
-            QVERIFY(reason != QStringLiteral("notAWebPage"));
+        BeanBaseClient client(&m_nam);
+        client.setArchiveBaseUrl(stub.server.baseUrl());
+        QSignalSpy failed(&client, &BeanBaseClient::pageTextFailed);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("terminal outcome=failed reason=" + reason));
+        client.fetchPageText(stub.server.baseUrl() + "/dead");
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.last().at(0).toString(), stub.server.baseUrl() + "/dead");
+        const QString error = failed.last().at(1).toString();
+        if (reason == QStringLiteral("pageFailed_lookupReturnedNoCapture")) {
+            // The page's own transport error, never a code the UI would
+            // translate into a verdict about the archive.
+            QVERIFY(!error.isEmpty());
+            QVERIFY(error != QStringLiteral("archiveUnavailable"));
+        } else {
+            QCOMPARE(error, QStringLiteral("archiveUnavailable"));
         }
+        qsizetype asked = 0;
+        for (const QString& line : stub.server.requestLines())
+            if (line.contains("/wayback/available")) {
+                asked++;
+                QVERIFY2(line.contains("timeout=20"), qPrintable(line));
+            }
+        QCOMPARE(asked, asks);
     }
 
     // One extra fetch, never a chain: a snapshot that is itself gone is the end
@@ -1883,8 +2112,9 @@ private slots:
         QTest::newRow("410 asks")                << 410 << true  << true;
         QTest::newRow("500 does not")            << 500 << true  << false;
         QTest::newRow("503 does not")            << 503 << true  << false;
-        QTest::newRow("403 does not")            << 403 << true  << false;
-        QTest::newRow("429 does not")            << 429 << true  << false;
+        QTest::newRow("403 asks")                << 403 << true  << true;
+        QTest::newRow("429 asks")                << 429 << true  << true;
+        QTest::newRow("429 on a retry does not") << 429 << false << false;
         QTest::newRow("transport does not")      << 0   << true  << false;
         QTest::newRow("404 on a retry does not") << 404 << false << false;
     }
@@ -1900,7 +2130,7 @@ private slots:
         ArchiveStub stub;
         stub.server.respondWith("404 Not Found", "gone");
 
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setArchiveBaseUrl(stub.server.baseUrl());
         QSignalSpy failed(&client, &BeanBaseClient::pageTextFailed);
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression("terminal outcome=failed reason=pageFetchFailed"));
@@ -2046,13 +2276,10 @@ private slots:
     void theLinkCheckGuardIsPerUrlNotPerBag() {
         FakeBeanBaseServer server;
         server.respondWith("200 OK", "{}");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
 
         client.validateBagLink("canon-guard", server.baseUrl() + "/first");
         QTRY_COMPARE(server.requestCount(), qsizetype(1));
-        // Same bag, same url: already answered.
-        client.validateBagLink("canon-guard", server.baseUrl() + "/first");
-        QVERIFY(!QTest::qWaitFor([&]() { return server.requestCount() > 1; }, 300));
         // Same bag, different url: a different question.
         client.validateBagLink("canon-guard", server.baseUrl() + "/second");
         QTRY_COMPARE(server.requestCount(), qsizetype(2));
@@ -2064,7 +2291,7 @@ private slots:
         QByteArray page = "<html><body><p>" + QByteArray(200, 'a') + "</p></body></html>";
         server.respondForPath("/page", page);
         server.respondForPath("/short", "<html><body>Denied</body></html>");
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         QSignalSpy ready(&client, &BeanBaseClient::pageTextReady);
         QSignalSpy failed(&client, &BeanBaseClient::pageTextFailed);
 
@@ -2074,6 +2301,14 @@ private slots:
         QVERIFY(ready.wait(5000));
         QCOMPARE(ready.last().at(0).toString(), pageUrl);
         QVERIFY(ready.last().at(1).toString().contains(QString(200, 'a')));
+
+        // Roaster pages run to 690 KB with the description as late as 483 KB.
+        server.respondForPath("/long", "<html><head><script>" + QByteArray(600 * 1024, 'x')
+                                       + "</script></head><body><p>" + QByteArray(200, 'b')
+                                       + "</p></body></html>");
+        client.fetchPageText(server.baseUrl() + "/long");
+        QVERIFY(ready.wait(5000));
+        QVERIFY(ready.last().at(1).toString().contains(QString(200, 'b')));
 
         // Under 100 readable chars = the Visualizer "blocked or empty" gate:
         // a bot wall must be a visible failure, not AI input. Each failure
@@ -2093,11 +2328,40 @@ private slots:
         QCOMPARE(failed.last().at(1).toString(), QString("notAWebPage"));
         server.setContentType("text/html");
 
-        // HTTP errors surface Qt's error string (reply->error() covers 4xx).
-        // A 404 now asks the archive first; pointed at the same stub, which
-        // 404s the availability request too, that is a fault and the PAGE's
-        // error is what reaches the user.
+        // A site refusing the device (403/429, a bot or rate block) asks the
+        // archive first; with no capture it is the stable "blocked" code the
+        // provider fetch can take over, not Qt's transport text.
         client.setArchiveBaseUrl(server.baseUrl());
+        server.respondForPath("/wayback/available", "{\"archived_snapshots\":{}}");
+        server.respondForPathWithStatus("/refused", "429 Too Many Requests",
+                                        "<script src=\"/cdn-cgi/challenge-platform/x.js\"></script>");
+        server.respondForPathWithStatus("/forbidden", "403 Forbidden", "no bots");
+        // The log says who refused: a Cloudflare bot check, not a rate limit.
+        server.setExtraHeaders("Server: cloudflare\r\ncf-ray: 8f1\r\ncf-mitigated: challenge\r\n"
+                               "Retry-After: 30\r\n");
+        qsizetype archiveAsks = 0;
+        for (const char* path : {"/refused", "/forbidden"}) {
+            QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
+                QByteArray(path) == "/refused"
+                    ? "Page refused: host=127.0.0.1 status=429 server=cloudflare cloudflare=yes mitigated=challenge "
+                      "retryAfterSec=30 challengePage=yes http2=no transport="
+                    : "Page refused: host=127.0.0.1 status=403 .* challengePage=no "));
+            QTest::ignoreMessage(QtWarningMsg, QRegularExpression("terminal outcome=failed reason=pageBlocked_noProviderContinuation"));
+            client.fetchPageText(server.baseUrl() + path);
+            QVERIFY(failed.wait(5000));
+            QCOMPARE(failed.last().at(1).toString(), QString("blocked"));
+            qsizetype asked = 0;
+            for (const QString& line : server.requestLines())
+                if (line.contains("/wayback/available"))
+                    asked++;
+            QCOMPARE(asked, ++archiveAsks);
+        }
+
+        server.setExtraHeaders({});
+
+        // HTTP errors surface Qt's error string (reply->error() covers 4xx).
+        // A 404 asks the archive first, and with no capture the PAGE's error
+        // is what reaches the user.
         server.respondWith("404 Not Found", "gone");
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression("terminal outcome=failed reason=pageFailed_lookup"));
         client.fetchPageText(server.baseUrl() + "/nothing-here");
@@ -2106,15 +2370,15 @@ private slots:
 
         // http(s)-only gate: the URL is user-entered and the text is shipped
         // to a third-party AI — file:// must never be read. No server hit.
+        // The last two: a scheme that only starts with "http", and no host.
         const qsizetype requestsBefore = server.requestCount();
-        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("terminal outcome=rejected reason=invalidUrl"));
-        client.fetchPageText("file:///etc/hosts");
-        QVERIFY(failed.wait(1000));
-        QCOMPARE(failed.last().at(1).toString(), QString("invalidUrl"));
-        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("terminal outcome=rejected reason=invalidUrl"));
-        client.fetchPageText("not a url");
-        QVERIFY(failed.wait(1000));
-        QCOMPARE(failed.last().at(1).toString(), QString("invalidUrl"));
+        for (const char* notRequestable : {"file:///etc/hosts", "not a url", "httpx://roaster.example/p",
+                                           "https:/roaster.example/p"}) {
+            QTest::ignoreMessage(QtWarningMsg, QRegularExpression("terminal outcome=rejected reason=invalidUrl"));
+            client.fetchPageText(notRequestable);
+            QVERIFY(failed.wait(1000));
+            QCOMPARE(failed.last().at(1).toString(), QString("invalidUrl"));
+        }
         QCOMPARE(server.requestCount(), requestsBefore);
     }
 
@@ -2124,7 +2388,7 @@ private slots:
         // empty product URL means no image, no network.
         FakeBeanBaseServer server;
         QTemporaryDir cacheDir;
-        BeanBaseClient client(&m_nam, &m_settings);
+        BeanBaseClient client(&m_nam);
         client.setVisualizerBaseUrl(server.baseUrl());
         client.setImageCacheDir(cacheDir.path());
         QSignalSpy spy(&client, &BeanBaseClient::bagImageReady);

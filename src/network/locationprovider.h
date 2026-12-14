@@ -28,13 +28,13 @@ class LocationProvider : public QObject {
 public:
     explicit LocationProvider(QNetworkAccessManager* networkManager, QObject* parent = nullptr);
     ~LocationProvider();
+    void startPositioning();
+    void setGeocodingEnabled(bool enabled);
 
     bool isAvailable() const { return m_source != nullptr; }
     bool hasLocation() const { return m_currentLocation.valid || !m_manualCity.isEmpty(); }
     QString city() const;
     QString countryCode() const;
-
-    LocationInfo currentLocation() const { return m_currentLocation; }
 
     // Get rounded coordinates for privacy (1 decimal ~11km)
     double roundedLatitude() const;
@@ -58,6 +58,7 @@ public:
     Q_INVOKABLE bool isGpsEnabled() const;
 
 signals:
+    void geocodingDisabled();
     void availableChanged();
     void locationChanged();
     void locationError(const QString& error);
@@ -70,12 +71,14 @@ private slots:
     void onAppStateChanged(Qt::ApplicationState state);
 
 private:
+    void publishCoordinatesOnly();
     void reverseGeocode(double lat, double lon);
     void forwardGeocode(const QString& city);
     void onForwardGeocodeFinished(QNetworkReply* reply);
 
     QGeoPositionInfoSource* m_source = nullptr;
     QNetworkAccessManager* m_networkManager;
+    bool m_geocodingEnabled = false;
     LocationInfo m_currentLocation;
     QString m_manualCity;
 

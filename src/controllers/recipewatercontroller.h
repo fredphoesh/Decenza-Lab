@@ -3,6 +3,7 @@
 #include "recipewaterstate.h"
 #include "drinksequencecontroller.h"
 #include "core/machinecontrolpresets.h"
+#include "core/recipeeditfields.h"
 #include "core/settings.h"
 #include "machine/machinestate.h"
 #include "ble/de1device.h"
@@ -62,19 +63,19 @@ public:
     bool selectVessel(int index) {
         const auto preset = m_settings->brew()->getWaterVesselPreset(index);
         if (preset.isEmpty()) return false;
+        const QString name = preset.value(QStringLiteral("name")).toString();
         const auto& setup = m_state.setupPlan();
-        if (m_state.setupRecipeId() > 0 && setup.enabled()
-            && preset.value(QStringLiteral("name")).toString().compare(
-                setup.spec.snapshot.value(QStringLiteral("vesselName")).toString(), Qt::CaseInsensitive) == 0) {
+        const bool recipeWater = m_state.setupRecipeId() > 0 && setup.enabled();
+        if (recipeWater && !RecipeEditFields::waterVesselDiverged(setup.spec.snapshot, name)) {
             apply();
             return true;
         }
-        if (m_state.setupRecipeId() > 0 && setup.enabled() && m_differentVesselSelected)
+        if (recipeWater && m_differentVesselSelected)
             m_differentVesselSelected();
         m_settings->brew()->setSelectedWaterCup(index);
         auto water = QJsonObject::fromVariantMap(preset);
         water.insert(QStringLiteral("hasWater"), true);
-        water.insert(QStringLiteral("vesselName"), preset.value(QStringLiteral("name")).toString());
+        water.insert(QStringLiteral("vesselName"), name);
         water.insert(QStringLiteral("temperatureC"), preset.value(QStringLiteral("temperature")).toDouble());
         m_state.setup(0, water, 0);
         apply();
@@ -114,15 +115,10 @@ private:
     QJsonObject normalize(QJsonObject water) const {
         water = WaterAmount::writableSnapshot(water);
         const auto name = water.value(QStringLiteral("vesselName")).toString();
-        QJsonObject preset;
         const auto presets = m_settings->brew()->waterVesselPresets();
-        for (const auto& value : presets) {
-            const auto row = value.toMap();
-            if (row.value(QStringLiteral("name")).toString().compare(name, Qt::CaseInsensitive) == 0) {
-                preset = QJsonObject::fromVariantMap(row);
-                break;
-            }
-        }
+        const int index = SteamCalculations::indexOfName(presets, name);
+        const QJsonObject preset = index < 0 ? QJsonObject()
+                                             : QJsonObject::fromVariantMap(presets.at(index).toMap());
         water = WaterAmount::withPresetFallback(water, preset);
         if (water.value(QStringLiteral("hasWater")).toBool()) {
             if (!water.contains(QStringLiteral("temperatureC")))

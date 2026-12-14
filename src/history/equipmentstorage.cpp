@@ -389,10 +389,8 @@ void EquipmentStorage::requestRestorePackageInternal(
 {
     const QPointer<QObject> safeContext(context);
     if (m_dbPath.isEmpty()) {
-        if (emitLegacySignals) {
-            emit packageUpdateFailed(packageId, QStringLiteral("dbUnavailable"));
+        if (emitLegacySignals)
             emit packageUpdated(packageId, false);
-        }
         if (completion && safeContext)
             completion(packageId, packageId, false, QStringLiteral("dbUnavailable"));
         return;
@@ -406,11 +404,8 @@ void EquipmentStorage::requestRestorePackageInternal(
         [this, packageId, ok, failReason, safeContext,
          callback = std::move(completion), emitLegacySignals](bool dbOpened) {
             if (!dbOpened) *failReason = QStringLiteral("dbUnavailable");
-            if (emitLegacySignals) {
-                if (!*ok && !failReason->isEmpty())
-                    emit packageUpdateFailed(packageId, *failReason);
+            if (emitLegacySignals)
                 emit packageUpdated(packageId, *ok);
-            }
             if (*ok)
                 emit packagesChanged();
             if (callback && safeContext)
@@ -514,20 +509,9 @@ qint64 EquipmentStorage::createPackageStatic(QSqlDatabase& db, const QVariantMap
     return id;
 }
 
-void EquipmentStorage::requestCreatePackage(const QVariantMap& packageMap)
-{
-    requestCreatePackageImpl(packageMap, nullptr, {}, true);
-}
-
 void EquipmentStorage::requestCreatePackageWithCompletion(
-    const QVariantMap& packageMap, QObject* context, PackageCreateCompletion completion)
-{
-    requestCreatePackageImpl(packageMap, context, std::move(completion), false);
-}
-
-void EquipmentStorage::requestCreatePackageImpl(
     const QVariantMap& packageMap, QObject* completionContext,
-    PackageCreateCompletion completion, bool emitLegacyCompletionSignals)
+    PackageCreateCompletion completion)
 {
     QPointer<QObject> contextGuard(completionContext);
     auto newId = std::make_shared<qint64>(-1);
@@ -542,11 +526,8 @@ void EquipmentStorage::requestCreatePackageImpl(
             else if (!failReason.isEmpty())
                 (*created)[QStringLiteral("error")] = failReason;
         },
-        // Write: emit regardless — *newId is -1 on failure, a terminal status.
-        [this, newId, created, contextGuard, completion,
-         emitLegacyCompletionSignals](bool) {
-            if (emitLegacyCompletionSignals)
-                emit packageCreated(*newId, *created);
+        // Write: complete regardless — *newId is -1 on failure, a terminal status.
+        [this, newId, created, contextGuard, completion](bool) {
             if (*newId > 0)
                 emit packagesChanged();
             if (completion && contextGuard)
@@ -594,7 +575,7 @@ void EquipmentStorage::requestUpdatePackageImpl(
         return;
     }
     auto success = std::make_shared<bool>(false);
-    // Set when the failure has a caller-actionable cause (see packageUpdateFailed).
+    // Set when the failure has a caller-actionable cause.
     auto failReason = std::make_shared<QString>();
     // Grinder identity edits honor copy-on-write/merge and may return a DIFFERENT
     // package id (a fork or a merge target); the result is emitted so the caller
@@ -790,9 +771,6 @@ void EquipmentStorage::requestUpdatePackageImpl(
         // terminal status callers wait on.
         [this, packageId, resultId, success, failReason, contextGuard, completion,
          emitLegacyCompletionSignals](bool) {
-            // Reason first, so a listener can record it before the terminal status.
-            if (emitLegacyCompletionSignals && !*success && !failReason->isEmpty())
-                emit packageUpdateFailed(*resultId, *failReason);
             // Before packageUpdated: a surface that re-activates the result id on
             // packageUpdated must find caches already following the fork.
             if (*success && *resultId != packageId)
@@ -1028,7 +1006,7 @@ qint64 EquipmentStorage::createPackageWithGrinderStatic(QSqlDatabase& db, Equipm
     // deliberately carries no uniqueness guard: same-grinder packages that differ
     // only by basket or puck prep are distinct gear and both derive
     // "{brand} {model}". Active-name uniqueness (block-duplicate-active-names) is
-    // enforced one level up, in requestCreatePackage / requestUpdatePackage, and
+    // enforced in createPackageStatic and requestUpdatePackage, and
     // applies to a name the USER entered or changed. Direct callers here —
     // migration and device import — reproduce gear the user already owns rather
     // than accept new input, so they are correctly exempt.
@@ -1804,17 +1782,6 @@ bool EquipmentStorage::isEnrichmentOf(const PackageIdentity& before, const Packa
         && filledIn(before.basketBrand, after.basketBrand)
         && filledIn(before.basketModel, after.basketModel)
         && (before.puckPrep.isEmpty() || before.puckPrep == after.puckPrep);  // both canonical
-}
-
-qint64 EquipmentStorage::supersedeOrEditGrinderStatic(QSqlDatabase& db, qint64 packageId,
-                                                      const QString& brand, const QString& model,
-                                                      const QString& burrs)
-{
-    // Grinder-only edit: preserve the package's current basket + puck prep.
-    const EquipmentItem curBasket = loadBasketItemStatic(db, packageId);
-    const EquipmentItem curPuck = loadPuckPrepItemStatic(db, packageId);
-    return supersedeOrEditStatic(db, packageId, brand, model, burrs,
-                                 curBasket.brand, curBasket.model, curPuck.model);
 }
 
 qint64 EquipmentStorage::supersedeOrEditStatic(QSqlDatabase& db, qint64 packageId,

@@ -20,7 +20,7 @@
  *    Linux, Bonjour on macOS/iOS) and QHostInfo is the right call.
  *
  *  - browseService(): DNS-SD service enumeration. Needed on every non-Apple
- *    platform, because QHostInfo cannot browse at all — it resolves a name you
+ *    platform, because QHostInfo cannot browse at all (QTBUG-30823) — it resolves a name you
  *    already know and has no way to ask "what services are out there".
  *
  * iOS uses the system Bonjour APIs (DNSServiceBrowse), because a raw multicast
@@ -221,7 +221,6 @@ enum class BrowseBackend {
 };
 
 void setBrowseBackend(BrowseBackend backend);
-BrowseBackend browseBackend();
 
 /**
  * Which implementation resolves a ".local" HOSTNAME — the other half of the
@@ -255,7 +254,6 @@ enum class HostnameResolver {
 };
 
 void setHostnameResolver(HostnameResolver resolver);
-HostnameResolver hostnameResolver();
 
 /**
  * Which local port our own mDNS queries go out from — the third selector, and

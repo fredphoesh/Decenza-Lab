@@ -11,17 +11,17 @@ All release jobs live in `.github/workflows/release.yml`.
 | Platform | Job | Runner | Output |
 |----------|-----|--------|--------|
 | Android | `build-android` | ubuntu-24.04 | Signed APK |
-| iOS | `build-ios` | macos-26 | IPA → App Store |
-| macOS | `build-macos` | macos-26 | Signed + notarized DMG |
+| iOS | `build-ios` | xcode-27 | IPA → App Store |
+| macOS | `build-macos` | xcode-27 | Signed + notarized DMG |
 | Windows | `build-windows` | windows-latest | Inno Setup installer |
 | Linux | `build-linux` | ubuntu-24.04 | AppImage |
 | Linux ARM64 | `build-linux-arm64` | ubuntu-24.04-arm | AppImage (aarch64) |
 
-Both Apple jobs select Xcode's toolchain and install clang shims through `.github/actions/setup-xcode` (pinned to 26.4.1), while Ninja compiles the app. Every Ninja platform job snapshots QML objects before late embedding and requires their timestamps/sizes to remain unchanged afterward. iOS uses `ios/inject_widget_extension.rb` with the Ninja-built `.app` to create a small Xcode project for asset catalogs, the shared Swift widget, signing, archiving and IPA export. It compiles no Decenza C++ or QML. The archived executable and dSYM must match Ninja's UUID, and signatures and widget presence are checked. macOS additionally verifies every packaged resource under both arm64 and x86_64 before deployment/signing.
+Both Apple jobs select Xcode's toolchain and install clang shims through `.github/actions/setup-xcode` (Xcode 27.2 on the `xcode-27` image, set once as `XCODE_VERSION` in `release.yml`), while Ninja compiles the app. Every Ninja platform job snapshots QML objects before late embedding and requires their timestamps/sizes to remain unchanged afterward. iOS uses `ios/inject_widget_extension.rb` with the Ninja-built `.app` to create a small Xcode project for asset catalogs, the shared Swift widget, signing, archiving and IPA export. It compiles no Decenza C++ or QML. The archived executable and dSYM must match Ninja's UUID, and signatures and widget presence are checked. macOS additionally verifies every packaged resource under both arm64 and x86_64 before deployment/signing.
 
 `release.yml` is the single tag/manual entry point. The `platforms` input accepts `all`, `wasm` for the producer alone, or a comma/space-separated list such as `android,linux`; invalid selections fail before SDK setup. One Wasm job and the selected native jobs start in parallel after selection. Ninja native jobs compile with embedding deferred, then `.github/actions/finish-webclient` waits for that run's Wasm job, downloads `matched-wasm-bundle`, and requires manifest/hash/package verification before completing the link and packaging. The HTTP reader detects the packaged resource at runtime and bundle resources have a separate static carrier, so final embedding compiles no existing native C++ or QML units. Android performs its final deployment build after verification; iOS generates its packaging-only Xcode project after the final Ninja link.
 
-Publishing runs require the maintainer-created GitHub Release in `plan`, before parallel builds; missing releases and asset-upload failures fail the workflow. All jobs use the same commit and tag-only version-code bump. The Wasm producer uses Qt 6.12.0, Emscripten 5.0.5 and stock Multimedia/Remote Objects modules; no mutable release-name artifact lookup is used. Existing native compiler-cache keys, cold-build controls and Windows LF checkout are preserved. Cache pruning runs after each native job's post-actions, independently of other native jobs, with final gated cleanup after the release workflow completes.
+Publishing runs require the maintainer-created GitHub Release in `plan`, before parallel builds; missing releases and asset-upload failures fail the workflow. All jobs use the same commit and tag-only version-code bump. The Wasm producer uses the Qt version in `qt-version.txt`, Emscripten 5.0.5 and stock Multimedia/Remote Objects modules; no mutable release-name artifact lookup is used. Existing native compiler-cache keys, cold-build controls and Windows LF checkout are preserved. Cache pruning runs after each native job's post-actions, independently of other native jobs, with final gated cleanup after the release workflow completes.
 
 Wasm uses the shared compiler-cache action with a **512M** cap for both stock Qt module compilation and the application: a cold build with the modules occupied about 425 MB, the app alone about 50 MB. Verbose per-phase statistics expose cleanup pressure and hits. `EM_COMPILER_WRAPPER=ccache` wraps the underlying Clang invocation. Qt modules retain precompiled headers with ccache's documented Clang PCH settings; each build phase fails if ccache records no cacheable calls. The Wasm host tools install the Linux job's exact Qt (`app desktop`, `qt-linux-v4`), so both restore one entry; the Wasm SDK has its own folder with `gcc_64` symlinked to that host, so its cache holds only the SDK. macOS remains uncached.
 
@@ -31,9 +31,9 @@ The Wasm caches always save, with no repository-budget check: every native packa
 
 QML inventory validation uses each target's own generated manifest: the Wasm job checks its manifest before uploading, and native tests always check the native manifest. Local paired builds also check the adjacent Wasm manifest when present. The deployment artifact contains runtime assets only, so native CI does not require another job's build-tree metadata.
 
-This is experimental beta packaging. The configured path still needs a successful build-only dispatch on each platform and installed-package checks before it counts as CI or delivery evidence. Manual dispatch retains the existing test-only defaults and does not bump the version code.
+This is experimental beta packaging. The configured path still needs a successful build-only dispatch on each platform and installed-package checks before it counts as CI or delivery evidence. A branch dispatch keeps the test-only defaults and does not bump the version code.
 
-On tag push: the producer and all native jobs use the same bumped version code and build. All upload to the GitHub Release; iOS also uploads to App Store Connect, and its release `.ipa` is App Store-signed, so it installs only through TestFlight. On `workflow_dispatch`: build only, no version bump, no upload (unless explicitly opted in).
+On tag push: the producer and all native jobs use the same bumped version code and build. All upload to the GitHub Release; iOS also uploads to App Store Connect, and its release `.ipa` is App Store-signed, so it installs only through TestFlight. On a branch `workflow_dispatch`: build only, no version bump, no upload (unless explicitly opted in). A dispatch on a `v*` tag behaves as the tag push does.
 
 ### Nightly sanitizers (`nightly-sanitizers.yml`)
 
@@ -69,6 +69,8 @@ Do not read the cadence off the version-tag list: those land every 1-2 weeks and
 **What this means in practice:** platform-guarded code (`#ifdef Q_OS_IOS` and friends) is compiled by the next pre-release of that platform, usually the same day. If you don't want to wait, dispatch that platform build-only — commands below.
 
 **`use_cache`** is a shared `workflow_dispatch` input, default `true`, used by the five native jobs with compiler caches. macOS keeps no caches at all (compiler, Qt or OpenSSL): nobody waits on it, and its ~2.6 GB was a quarter of the 10 GB store. Passing `false` gives a genuinely cold build — useful when you want to prove a build from scratch rather than through a cache, at the cost of writing a fresh timestamped generation into a cache store already near the 10 GB cap. The guard is `github.event_name != 'workflow_dispatch' || inputs.use_cache`, so a **tag push always caches**; without the event check, `inputs` is empty on a tag push and every release would silently go cold. The Qt install cache is unaffected — it is a stable-keyed download, not a compiler cache.
+
+Do not raise a job's ccache or sccache `max-size` to buy hit rate, even when it finishes full: the store peaks near the cap during a tag build, and the LRU eviction that follows takes the Qt install caches, which cost far more to lose. Cut invalidation instead, e.g. keep version strings out of include paths so ccache's direct mode keeps hitting.
 
 **Cache pruning:** `prune-caches.yml` is called after each native job has saved its cache, and is triggered when the release or sanitizer workflow completes, with a daily fallback. Keep-one deduplication runs during builds; cleanup based on live refs waits until no build workflow is active. It:
 
@@ -122,7 +124,7 @@ git push origin vX.Y.Z
 ### Platform notes
 - iOS bundle ID: `io.github.kulitorum.decenza` (differs from Android: `io.github.kulitorum.decenza_de1`)
 - iOS signing credentials expire yearly — see `docs/IOS_CI_FOR_CLAUDE.md` for renewal
-- iOS tag-push builds upload to App Store Connect automatically (available in TestFlight). Manual `workflow_dispatch` builds default to `upload_to_appstore=false` (test only). App Store submission remains a manual step in App Store Connect. See `docs/IOS_TESTFLIGHT_SETUP.md` for setup instructions.
+- iOS tag-push builds upload to App Store Connect automatically (available in TestFlight). A branch dispatch uploads only with `upload_to_release=true` (default false). App Store submission remains a manual step in App Store Connect. See `docs/IOS_TESTFLIGHT_SETUP.md` for setup instructions.
 - Android signing is Qt's own (`QT_ANDROID_SIGN_APK` plus `QT_ANDROID_KEYSTORE_*` env vars) and the workflow renames the signed APK to `Decenza_<version>.apk` — see `PLATFORM_BUILD.md`
 
 ## Publishing Releases
@@ -133,7 +135,7 @@ git push origin vX.Y.Z
 
 ### Release Process
 
-**IMPORTANT: Always use tag pushes to build releases.** Never use `workflow_dispatch` for release builds — it skips version code bumps and causes duplicate upload errors (especially iOS App Store). The `workflow_dispatch` trigger is only for test builds that don't upload anywhere.
+**IMPORTANT: Always build releases from the tag.** Never dispatch a release build on a branch — it skips version code bumps and causes duplicate upload errors (especially iOS App Store). A branch dispatch is only for test builds that don't upload anywhere. The one release dispatch is on the tag itself, when GitHub skipped the tag push (see "Updating a pre-release with new commits").
 
 **IMPORTANT**: Release notes should only include **user-experience changes** (new features, UI changes, bug fixes users would notice). Skip internal changes like code refactoring, developer tools, translation system improvements, or debug logging changes. Use sectioned format: `### New Features`, `### Improvements`, `### Bug Fixes`.
 
@@ -248,6 +250,11 @@ git tag -f vX.Y.Z HEAD && git push origin vX.Y.Z --force
 ```
 Both steps are required — updating release notes alone does NOT trigger builds. The tag must be moved to include the new commits, and the force-push is what triggers CI.
 
+**Unless HEAD is the bot's `ci: bump version code … [skip ci]` commit**, as it is right after every release build: GitHub then skips the tag push silently. Dispatch on the tag instead. Every release step keys on `refs/tags/v…`, so this builds and publishes exactly as a push does:
+```bash
+gh workflow run release.yml --ref vX.Y.Z -f platforms=all -f upload_to_release=true
+```
+
 ### Promoting a pre-release to stable
 When promoting a pre-release to a full release, you must also set it as "latest" — GitHub does not do this automatically:
 ```bash
@@ -256,7 +263,7 @@ gh release edit vX.Y.Z --prerelease=false --latest
 Without `--latest`, the previous stable release remains the "latest" and the auto-update system won't see the new version. Note: promoting does NOT re-trigger the release builds — the artifacts from the pre-release tag push are already attached. It fires the `release: released` event, which nothing listens for any more (`warm-main-cache.yml` did, and was removed — see "Compiler caches are tag-scoped" above).
 
 ### Notes
-- **Always use tag pushes** — never `workflow_dispatch` — for release builds
+- **Always build releases from the tag**: a tag push, or a dispatch on the tag when the push was skipped — never a branch dispatch
 - **Always review `git log <prev-release>..HEAD`** to include all changes in release notes
 - `Build: XXXX` is injected automatically by CI — do not add manually
 - Always include direct APK link in release notes (old browsers can't see Assets section)

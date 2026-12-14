@@ -21,7 +21,7 @@ public:
     void refreshFinishedCount(QString requestId) override;
     void requestBag(QString requestId, qint64 bagId) override;
     void execute(QString requestId, QString operation, qint64 bagId,
-                 QVariantMap fields, bool propagateBeanBase,
+                 QVariantMap fields,
                  QVariantMap expectedEditable, qint64 expectedActiveBagId) override;
 
 private:
@@ -39,9 +39,7 @@ private:
     ServiceRequestIds m_requests;
     QStringList m_inventoryRequestIds;
     QVariantList m_inventory;
-    QVariantList m_finishedBags;
     bool m_inventoryReadInFlight = false;
     bool m_inventoryDirty = false;
-    bool m_inventoryReady = false;
     bool m_loading = false;
 };

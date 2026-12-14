@@ -370,17 +370,6 @@ The terminal console sink must never call Qt logging recursively.
 
 ## Runtime context and physical lines
 
-QML incremental-GC cross-validation reports its first 20 individual differences
-per run. It also emits a bounded summary each time the event loop receives a
-pending batch, even after that cap: local time, the most recently reported native
-page stack at the first difference, count, up to 12 types, and Qt's first object description.
-A batch is not necessarily one GC cycle; Qt does not emit a cycle boundary here.
-In an incremental run Qt's state machine re-drains the stack immediately before
-cross-validation. A difference is evidence of differing marks after that rescan;
-it does not identify the cause or prove the link to an earlier crash.
-The type and bitmap location do not identify the QML object or its retaining
-reference. The full re-mark remains enabled and supplies the marks used by sweep.
-
 `WebDebugLogger` preserves supplied category and portable file/line on WARN+
 records. Function context is retained when file/line is unavailable; it is omitted
 when it would repeat a complete source location. Source paths are portable (`src/...`, `qml/...` or a basename), without the
@@ -462,6 +451,15 @@ The main log contains bounded identifiers, URL scheme/host/path without credenti
 query or fragment, and numeric statuses. It omits prompts, page/response bodies and
 remote error prose, including untrusted error codes. Existing separate AI prompt and
 response files retain their purpose; a file-write receipt is not an operation verdict.
+
+## A temporary probe with a backtrace
+
+When a bug only happens on a user's device, a temporary probe can find its cause from one submitted log. The grind-wheel jump in #2253 was solved this way: `WheelJumpProbe` (added in #2273 as `7cdf38cb0`, removed with the fix; `git show 7cdf38cb0` has it with its QML and CMake wiring) had this shape:
+- It keeps a ring of the last 40 records: the view's public and private state (it links `Qt6::QuickPrivate` to read `QQuickItemViewPrivate`) and the pointer events reaching it.
+- The app's own moves are bracketed so they stay silent.
+- On the anomaly it logs one WARN with the ring and `CrashHandler::currentBacktrace()`, capped per session.
+
+Frames print as `module+offset`, named by `dladdr` where the function is exported; in #2253 that named every frame that mattered, Decenza's and Qt's, and left a few as bare offsets. A normal build keeps no unstripped library; the `Decenza-Android-arm64-symbols` artifact matches only the `qml_profiling` build it came from, which compiles with `QT_QML_DEBUG`. That stack (`QQuickTimeLine` → `setViewportY` → `QQuickListView::viewportMoved`), together with the ring's `contentHeight` jumping from 1101.6 to 22861, pinned the cause. Remove a probe in the same change as the fix it found.
 
 ## Enforcement
 

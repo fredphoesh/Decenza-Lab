@@ -8,6 +8,11 @@
 #include "history/coffeebagstorage.h"
 #include "ai/aimanager.h"
 #include "core/settings.h"
+#include "ai/operationlog.h"
+#include <QDir>
+#include <QFileInfo>
+#include <QTemporaryDir>
+#include <memory>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUrl>
@@ -21,6 +26,36 @@ bool validHttpUrl(const QString& text)
     const QUrl url(text);
     return text.size() <= 4096 && url.isValid() && !url.host().isEmpty()
         && (url.scheme() == QLatin1String("http") || url.scheme() == QLatin1String("https"));
+}
+
+// The argument holding a bag's user-entered product link, for the operations
+// that read it; empty for every other operation.
+QString webAddressKey(const QString& operation)
+{
+    if (operation == QLatin1String("page") || operation == QLatin1String("extractUrl")
+        || operation == QLatin1String("ensureImage") || operation == QLatin1String("refreshImage"))
+        return QStringLiteral("url");
+    if (operation == QLatin1String("researchBean")) return QStringLiteral("productUrl");
+    return {};
+}
+
+// The AIOperationLog kind a refused product link is reported under.
+QString refusedAddressKind(const QString& operation)
+{
+    if (operation == QLatin1String("page") || operation == QLatin1String("extractUrl"))
+        return QStringLiteral("bagExtraction");
+    if (operation == QLatin1String("researchBean")) return QStringLiteral("beanWebResearch");
+    return {};
+}
+
+// "roaster.com/coffee" has no host, and "roaster.com:8080/x" parses with the
+// scheme "roaster.com"; fromUserInput completes both with http://.
+// validHttpUrl still judges the result.
+QString normalizedWebAddress(const QString& text)
+{
+    if (!QUrl(text).host().isEmpty()) return text;
+    const QUrl guessed = QUrl::fromUserInput(text);
+    return guessed.isValid() ? guessed.toString(QUrl::FullyEncoded) : text;
 }
 
 bool validBagId(const QVariant& value)
@@ -269,8 +304,22 @@ void NativeBeanUiServiceSource::invoke(QString id,QString op,QVariantMap args) {
     if (start==ServiceRequestIds::Start::InvalidId) return;
     if (start==ServiceRequestIds::Start::LimitReached) { emit result(id,op,{},QStringLiteral("tooManyRequests")); return; }
     m_operations.insert(id,op);
-    if (QJsonDocument(QJsonObject::fromVariantMap(args)).toJson(QJsonDocument::Compact).size()>512*1024
-        || !validateArguments(op, args)) {
+    if (QJsonDocument(QJsonObject::fromVariantMap(args)).toJson(QJsonDocument::Compact).size()>512*1024) {
+        finish(id,{},QStringLiteral("invalidRequest")); return;
+    }
+    const QString addressKey = webAddressKey(op);
+    if (!addressKey.isEmpty() && args.value(addressKey).metaType().id() == QMetaType::QString)
+        args.insert(addressKey, normalizedWebAddress(args.value(addressKey).toString().trimmed()));
+    if (!validateArguments(op, args)) {
+        const QString address = args.value(addressKey).toString();
+        const QString refusedKind = refusedAddressKind(op);
+        if (!refusedKind.isEmpty() && !address.isEmpty() && !validHttpUrl(address)) {
+            const auto operation = AIOperationLog::begin(refusedKind, true, args.value(QStringLiteral("bagId")).toLongLong());
+            operation->stage = QStringLiteral("validation");
+            operation->service = AIOperationLog::safeUrl(address);
+            operation->finish(QStringLiteral("rejected"), QStringLiteral("invalidUrl"));
+            finish(id,{},QStringLiteral("invalidUrl")); return;
+        }
         finish(id,{},QStringLiteral("invalidRequest")); return;
     }
     const auto value=[&args](const char* key){return args.value(QLatin1String(key)).toString();};
@@ -322,9 +371,25 @@ void NativeBeanUiServiceSource::invoke(QString id,QString op,QVariantMap args) {
         return;
     }
     if (!m_beans) {finish(id,{},QStringLiteral("disconnected"));return;}
+    if (op=="importImage") {
+        // The ScreensaverService.importMedia path: the client uploaded the file
+        // through ImportService, and this takes the completed transfer.
+        if (!m_takeTransfer) { finish(id,{},QStringLiteral("disconnected")); return; }
+        auto owned = m_takeTransfer(value("transferId"), QStringLiteral("bagPhoto"));
+        if (!owned) { finish(id,{},QStringLiteral("unknownTransfer")); return; }
+        auto upload = std::shared_ptr<QTemporaryDir>(std::move(owned));
+        const QFileInfoList files = QDir(upload->path()).entryInfoList(QDir::Files | QDir::NoSymLinks);
+        if (files.size() != 1) { finish(id,{},QStringLiteral("invalidImage")); return; }
+        QPointer<NativeBeanUiServiceSource> guard(this);
+        m_beans->storeBagImageFile(value("key"), files.first().absoluteFilePath(), upload,
+            [guard, id](const QString& reason) {
+                if (guard && guard->m_operations.contains(id)) guard->finish(id, {}, reason);
+            });
+        return;
+    }
     if (op=="search") {
         if (value("query").trimmed().isEmpty()) { finish(id,{{"entries",QVariantList{}}}); return; }
-        auto* client=new BeanBaseClient(&m_network,m_settings,this);
+        auto* client=new BeanBaseClient(&m_network, this);
         m_searches.insert(id,client);
         connect(client,&BeanBaseClient::searchResults,this,[this,id](const QString&,const QVariantList& rows){finish(id,{{"entries",rows}});});
         connect(client,&BeanBaseClient::searchFailed,this,[this,id](const QString&,const QString& error){finish(id,{},error);});
@@ -332,6 +397,7 @@ void NativeBeanUiServiceSource::invoke(QString id,QString op,QVariantMap args) {
     }
     if (op=="canonical") m_beans->fetchCanonicalDetails(args.value("entry").toMap());
     else if (op=="ensureImage") m_beans->ensureBagImage(value("key"),value("name"),value("url"));
+    else if (op=="lookupImage") m_beans->lookupBagImage(value("key"));
     else if (op=="refreshImage") m_beans->refreshBagImage(value("key"),value("name"),value("url"));
     else if (op=="replaceImage") m_beans->replaceBagImageFromUrl(value("key"),value("url"));
     else if (op=="probeLink") m_beans->probeLinkState(value("url"));
@@ -377,6 +443,7 @@ bool NativeBeanUiServiceSource::validateArguments(const QString& operation, cons
     static const QHash<QString, QStringList> allowed{
         {"search", {"query"}}, {"canonical", {"entry"}},
         {"ensureImage", {"key", "name", "url"}}, {"refreshImage", {"key", "name", "url"}},
+        {"lookupImage", {"key"}}, {"importImage", {"key", "transferId"}},
         {"replaceImage", {"key", "url"}}, {"probeLink", {"url"}},
         {"page", {"url", "bagId"}}, {"extract", {"text", "kind", "operationId"}},
         {"extractUrl", {"url", "kind", "operationId"}},
@@ -412,6 +479,10 @@ bool NativeBeanUiServiceSource::validateArguments(const QString& operation, cons
     if (operation == QLatin1String("ensureImage") || operation == QLatin1String("refreshImage"))
         return validText(args, "key", 512, false) && validText(args, "name", 512)
             && validText(args, "url", 4096) && (args.value("url").toString().isEmpty() || validHttpUrl(args.value("url").toString()));
+    if (operation == QLatin1String("lookupImage"))
+        return validText(args, "key", 512, false);
+    if (operation == QLatin1String("importImage"))
+        return validText(args, "key", 512, false) && validText(args, "transferId", 64, false);
     if (operation == QLatin1String("replaceImage"))
         return validText(args, "key", 512, false) && validText(args, "url", 4096, false)
             && validHttpUrl(args.value("url").toString());

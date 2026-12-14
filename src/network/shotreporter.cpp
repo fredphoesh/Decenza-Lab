@@ -34,6 +34,8 @@ ShotReporter::ShotReporter(QNetworkAccessManager* networkManager, Settings* sett
     if (m_settings) {
         m_enabled = m_settings->value("shotmap/enabled", true).toBool();
     }
+    if (m_locationProvider)
+        m_locationProvider->setGeocodingEnabled(m_enabled);
 }
 
 void ShotReporter::setEnabled(bool enabled)
@@ -41,6 +43,8 @@ void ShotReporter::setEnabled(bool enabled)
     if (m_enabled == enabled) return;
 
     m_enabled = enabled;
+    if (m_locationProvider)
+        m_locationProvider->setGeocodingEnabled(enabled);
     emit enabledChanged();
 
     if (m_settings) {
@@ -48,7 +52,7 @@ void ShotReporter::setEnabled(bool enabled)
     }
 
     // Request location when enabled
-    if (enabled && m_locationProvider) {
+    if (enabled && m_locationProvider && !m_locationProvider->useManualCity()) {
         m_locationProvider->requestUpdate();
     }
 
@@ -176,20 +180,17 @@ void ShotReporter::onReplyFinished(QNetworkReply* reply)
             DIAG_DEBUG(APP, "ShotReporter") << "Success - event_id:" << eventId;
             m_lastError.clear();
             emit lastErrorChanged();
-            emit shotReported(eventId);
         } else {
             QString error = obj["error"].toString();
             DIAG_DEBUG(APP, "ShotReporter") << "API error -" << error;
             m_lastError = error;
             emit lastErrorChanged();
-            emit shotReportFailed(error);
         }
     } else if (statusCode == 409) {
         // Duplicate idempotency key - treat as success
         DIAG_DEBUG(APP, "ShotReporter") << "Duplicate event (409), treating as success";
         m_lastError.clear();
         emit lastErrorChanged();
-        emit shotReported("");
     } else {
         QString error;
         if (statusCode == 400) {
@@ -204,7 +205,6 @@ void ShotReporter::onReplyFinished(QNetworkReply* reply)
         DIAG_DEBUG(APP, "ShotReporter") << "Failed -" << error;
         m_lastError = error;
         emit lastErrorChanged();
-        emit shotReportFailed(error);
     }
 }
 

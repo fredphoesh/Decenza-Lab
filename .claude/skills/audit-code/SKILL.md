@@ -33,7 +33,7 @@ You are a Principal Software Engineer auditing Decenza. You **report**; you don'
 
 ## Who runs it
 
-Claude Code or Codex; both load this file (`.agents/skills/audit-code` links here), and one run satisfies the merge gate in CLAUDE.md's Git Workflow.
+Claude Code or Codex; both load this file (`.agents/skills/audit-code` links here), and either can run the merge gate in CLAUDE.md's Git Workflow.
 
 **Model floor:** Claude Opus 5.5 or a more capable Claude model, or Codex `gpt-6.1-sol` at high reasoning effort. Before step 1:
 - **Claude:** state the model you are running on; if it is below the floor, say so and stop. Launch reviewer subagents with that model explicitly: a configured default subagent model would otherwise apply.
@@ -58,7 +58,7 @@ codex exec -m gpt-6.1-sol -c model_reasoning_effort=high -s read-only -C <repo> 
 
 Say in one line what you resolved to (e.g. "Auditing `main..feat-x`: 14 files, +612/−88"). If the arguments are ambiguous, pick the likely reading and say so; don't ask.
 
-For a diff, the diff is the focus but not the boundary: read each changed function whole and check its callers. For QML, that includes the bindings that read a changed property and the delegates of a changed base type. When the diff calls an existing function from a new state, trace what that function leaves pending (running timers, queued `invokeMethod` calls, sockets still closing): their callbacks run later, outside the diff, and that is where these bugs hide.
+For a diff, the diff is the focus but not the boundary: read each changed function whole and check its callers. A merge-gate audit of one commit after a clean full audit also reads every file that commit touches in full (CLAUDE.md, Git Workflow). For QML, that includes the bindings that read a changed property and the delegates of a changed base type. When the diff calls an existing function from a new state, trace what that function leaves pending (running timers, queued `invokeMethod` calls, sockets still closing): their callbacks run later, outside the diff, and that is where these bugs hide.
 
 ## 2. Load the repo's rules
 
@@ -102,7 +102,7 @@ Get cheap ground truth before reading code: line counts with `git ls-files <path
 
 Reviewer reports are model output, not facts. They overstate severity, miss mitigations and miscount. Before writing:
 - **Re-read the code for every Critical and High, and any Medium on a high-frequency path.** Use targeted `rg -n` or line-range reads, not whole files. Drop anything that doesn't hold; fix line numbers that drifted.
-- **Claims about Qt behaviour need a source.** Check `~/Qt/6.12.0/Src` and cite file and line, or drop the claim.
+- **Claims about Qt behaviour need a source.** Check `~/Qt/<version>/Src` (`<version>` is in `qt-version.txt`) and cite file and line, or drop the claim.
 - **Calibrate severity against context**, then merge duplicates across reviewers and fold findings that share a fix.
 
 Severity:

@@ -265,9 +265,7 @@ Rectangle {
             profileTitle: root._lookupTitle(),
             profileJson: profileJson,
             bagId: root._recipeBagId,
-            beanBaseId: root.beanBaseId,
-            roasterName: root.beanBrand,
-            coffeeName: root.beanType,
+            bag: root._bagView(root._recipeBagId),
             equipmentId: EquipmentService.activePackageId > 0 ? EquipmentService.activePackageId : 0,
             doseG: Number((tp.dose || {}).median ?? 0),
             yieldMode: ratio > 0 ? "ratio" : "none",
@@ -275,6 +273,18 @@ Rectangle {
             tempOffsetC: 0,
             grindPinned: tp.grinderMatched === true ? String(tp.grindRepresentative || "") : ""
         }
+    }
+
+    // The display view of the bag a created recipe links (its bean), read from
+    // inventory: with no card bag that is the active bag, not this card's bean.
+    function _bagView(bagId) {
+        const bags = BagService.bags || []
+        for (let i = 0; i < bags.length; ++i) {
+            if (bags[i].id === bagId)
+                return { id: bagId, beanBaseId: bags[i].beanBaseId || "",
+                         roasterName: bags[i].roasterName || "", coffeeName: bags[i].coffeeName || "" }
+        }
+        return undefined
     }
 
     function _openWizard(profileJson) {
@@ -300,9 +310,12 @@ Rectangle {
 
     // Run the selected choice for the bag the new-bag window just saved. While the
     // profile it needs is still being fetched, it runs when the fetch lands.
-    function runPending(bagId, roaster, coffee, beanBaseId) {
+    // `select`: whether Apply makes the saved bag active, decided by the caller
+    // from the bag it saved (selectOnApply when omitted).
+    function runPending(bagId, roaster, coffee, beanBaseId, select) {
         if (root.pendingAction !== "" && root._applyFetching && root._fetchFor === "pending") {
-            root._queuedRun = { bagId: bagId, roaster: roaster, coffee: coffee, beanBaseId: beanBaseId }
+            root._queuedRun = { bagId: bagId, roaster: roaster, coffee: coffee, beanBaseId: beanBaseId,
+                                select: select }
             return
         }
         root._queuedRun = null
@@ -312,14 +325,12 @@ Rectangle {
             s.roaster = roaster
             s.coffee = coffee
             s.beanBaseId = beanBaseId
-            s.select = root.selectOnApply
+            s.select = select ?? root.selectOnApply
             BeanUiService.applyCommunitySuggestion(s)
         } else if (root.pendingAction === "create") {
             const p = root._prefill(root._profileInstalled() ? "" : root._applyProfileJson)
             p.bagId = bagId
-            p.roasterName = roaster
-            p.coffeeName = coffee
-            p.beanBaseId = beanBaseId
+            p.bag = { id: bagId, beanBaseId: beanBaseId, roasterName: roaster, coffeeName: coffee }
             AppShell.recipeWizardRequested("create", { prefill: p })
         }
         root.pendingAction = ""
@@ -445,7 +456,7 @@ Rectangle {
                 root._applyFetchedTitle = String(result.title || "")
                 const queued = root._queuedRun
                 if (queued)
-                    root.runPending(queued.bagId, queued.roaster, queued.coffee, queued.beanBaseId)
+                    root.runPending(queued.bagId, queued.roaster, queued.coffee, queued.beanBaseId, queued.select)
                 return
             }
             if (root._fetchFor === "create") {
@@ -475,7 +486,7 @@ Rectangle {
                 if (queued) {
                     // The bag is saved: carry on. Apply without the profile is refused
                     // and reported by the toast; Create recipe lets the user pick one.
-                    root.runPending(queued.bagId, queued.roaster, queued.coffee, queued.beanBaseId)
+                    root.runPending(queued.bagId, queued.roaster, queued.coffee, queued.beanBaseId, queued.select)
                 } else if (!root._profileInstalled()) {
                     root.pendingAction = ""
                     root._applyResult = "failed"

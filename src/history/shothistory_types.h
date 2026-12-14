@@ -73,6 +73,7 @@ struct ShotRecord {
     // Package display name, resolved at load (defaults to "{brand} {model}").
     QString equipmentName;
     double drinkTds = 0;
+    double drinkTdsTempC = 0;  // refractometer sample temperature with that TDS; 0 = none
     double drinkEy = 0;
     QString espressoNotes;
     QString beanNotes;
@@ -412,6 +413,8 @@ struct ShotSaveData {
     // ShotRecord. "" = unset.
     QString storageHint;
     QString openedDate;
+    // A real shot opens the bag: stamp its opened date before recording it.
+    bool stampOpenedDate = false;
 
     // Recipe provenance (add-recipes): see ShotRecord. <= 0 = none.
     qint64 recipeId = -1;
