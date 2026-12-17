@@ -259,7 +259,7 @@ Rectangle {
 
         LayoutBarZone {
             zoneName: "labBottomLeft"
-            items: [{ type: "machineStatus", id: "lab-status" }, { type: "sleep", id: "lab-sleep" }]
+            items: [{ type: "sleep", id: "lab-sleep" }]
             alignment: "left"
             itemSize: "compact"
             zoneScale: 0.5
