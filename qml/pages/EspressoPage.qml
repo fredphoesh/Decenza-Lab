@@ -375,7 +375,7 @@ T.Page {
                           : skipDrinkStepButton.visible ? skipDrinkStepButton.top : infoBar.top
             anchors.topMargin: portalReadout.visible
                              ? portalReadout.y + portalReadout.height + Theme.spacingSmall
-                             : Theme.scaled(50)
+                             : espressoPage.labFullScreen ? Theme.scaled(50) : 0
             sourceComponent: {
                 switch (espressoPage.extractionViewMode) {
                     case "cupFill": return cupFillComponent

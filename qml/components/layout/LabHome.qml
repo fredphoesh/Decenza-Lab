@@ -27,13 +27,52 @@ Rectangle {
 
     color: Theme.backgroundColor
 
+    component GrabBar: Rectangle {
+        id: bar
+        required property bool older
+        Layout.preferredWidth: Theme.scaled(160)
+        Layout.preferredHeight: Theme.scaled(28)
+        radius: Theme.scaled(4)
+        color: "transparent"
+        border.color: Theme.successColor
+        opacity: enabled ? 1.0 : 0.3
+        clip: true
+        Row {
+            anchors.fill: parent
+            anchors.margins: Theme.scaled(3)
+            spacing: Theme.scaled(3)
+            Repeater {
+                model: Math.floor(bar.width / Theme.scaled(6))
+                Rectangle { width: Theme.scaled(2); height: parent.height; color: Theme.successColor; opacity: 0.6 }
+            }
+        }
+        AccessibleTapHandler {
+            anchors.fill: parent
+            accessibleName: bar.older ? TranslationManager.translate("lab.home.olderShot", "Older shot")
+                                      : TranslationManager.translate("lab.home.newerShot", "Newer shot")
+            onAccessibleClicked: root.loadShotAt(root.currentIndex + (bar.older ? 1 : -1))
+        }
+        DragHandler {
+            target: null
+            xAxis.enabled: true
+            yAxis.enabled: false
+            onActiveChanged: {
+                if (active) return
+                if (activeTranslation.x < -Theme.scaled(20))
+                    root.loadShotAt(root.currentIndex + 1)
+                else if (activeTranslation.x > Theme.scaled(20))
+                    root.loadShotAt(root.currentIndex - 1)
+            }
+        }
+    }
+
     component LabButton: Rectangle {
         id: btn
         required property string icon
         required property string label
         signal activated()
         Layout.fillWidth: true
-        Layout.preferredHeight: Theme.scaled(80)
+        Layout.preferredHeight: Theme.scaled(64)
         radius: Theme.cardRadius
         color: Theme.cardBackgroundColor
         border.color: Theme.borderColor
@@ -45,7 +84,7 @@ Rectangle {
             Image {
                 anchors.horizontalCenter: parent.horizontalCenter
                 source: btn.icon
-                sourceSize.height: Theme.scaled(32)
+                sourceSize.height: Theme.scaled(26)
                 fillMode: Image.PreserveAspectFit
                 Accessible.ignored: true
                 layer.enabled: true
@@ -113,16 +152,28 @@ Rectangle {
         anchors.bottom: parent.bottom
         width: root.leftWidth
         anchors.margins: Theme.spacingMedium
+        anchors.topMargin: Theme.statusBarHeight + Theme.spacingSmall
         spacing: Theme.spacingMedium
 
-        LayoutBarZone {
-            zoneName: "labTopLeft"
-            items: [{ type: "settings", id: "lab-settings" }]
-            alignment: "left"
-            Layout.alignment: Qt.AlignLeft
+        Rectangle {
+            Layout.preferredWidth: Theme.scaled(48)
+            Layout.preferredHeight: Theme.scaled(48)
+            radius: Theme.cardRadius
+            color: Theme.cardBackgroundColor
+            Image {
+                anchors.centerIn: parent
+                source: "qrc:/icons/settings.svg"
+                sourceSize.height: Theme.scaled(28)
+                Accessible.ignored: true
+                layer.enabled: true
+                layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
+            }
+            AccessibleTapHandler {
+                anchors.fill: parent
+                accessibleName: TranslationManager.translate("lab.home.settings", "Settings")
+                onAccessibleClicked: AppShell.settingsRequested()
+            }
         }
-
-        Item { Layout.preferredHeight: Theme.spacingLarge }
 
         // Next shot's numbers, display only.
         Column {
@@ -137,23 +188,23 @@ Rectangle {
 
             Text {
                 width: parent.width; wrapMode: Text.Wrap
-                color: Theme.textColor; font: Theme.subtitleFont
+                color: Theme.textColor; font: Theme.bodyFont
                 text: TranslationManager.translate("lab.home.grind", "Grind") + " – " + parent.grind
                       + (parent.rpm > 0 ? " / " + parent.rpm : "")
             }
             Text {
                 width: parent.width; wrapMode: Text.Wrap
-                color: Theme.textColor; font: Theme.subtitleFont
+                color: Theme.textColor; font: Theme.bodyFont
                 text: TranslationManager.translate("lab.home.dose", "Dose") + " " + parent.dose.toFixed(1) + "g"
             }
             Text {
                 width: parent.width; wrapMode: Text.Wrap
-                color: Theme.textColor; font: Theme.subtitleFont
+                color: Theme.textColor; font: Theme.bodyFont
                 text: TranslationManager.translate("lab.home.yield", "Yield") + " " + ProfileManager.targetWeight.toFixed(1) + "g"
             }
             Text {
                 width: parent.width; wrapMode: Text.Wrap
-                color: Theme.textColor; font: Theme.subtitleFont
+                color: Theme.textColor; font: Theme.bodyFont
                 text: TranslationManager.translate("lab.home.tempOffset", "Temp offset") + " "
                       + (parent.tempOffset > 0 ? "+" : "") + parent.tempOffset.toFixed(1) + "°"
             }
@@ -163,7 +214,11 @@ Rectangle {
             zoneName: "labGenius"
             items: [{ type: "geniusGrind", id: "lab-genius" }]
             alignment: "left"
+            itemSize: "compact"
+            zoneScale: 0.6
             Layout.fillWidth: true
+            Layout.maximumWidth: root.leftWidth
+            clip: true
         }
 
         // The last shown shot's summary (the same lines as its Shot Summary dialog).
@@ -206,7 +261,11 @@ Rectangle {
             zoneName: "labBottomLeft"
             items: [{ type: "machineStatus", id: "lab-status" }, { type: "sleep", id: "lab-sleep" }]
             alignment: "left"
+            itemSize: "compact"
+            zoneScale: 0.5
             Layout.fillWidth: true
+            Layout.maximumWidth: root.leftWidth
+            clip: true
         }
     }
 
@@ -218,7 +277,8 @@ Rectangle {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.margins: Theme.spacingMedium
-        spacing: Theme.spacingMedium
+        anchors.topMargin: Theme.statusBarHeight + Theme.spacingSmall
+        spacing: Theme.spacingSmall
 
         RowLayout {
             Layout.fillWidth: true
@@ -228,7 +288,7 @@ Rectangle {
                 text: TranslationManager.translate("lab.home.nextShot", "Next Shot")
                 color: Theme.textColor
                 font.family: Theme.titleFont.family
-                font.pixelSize: Theme.scaled(40)
+                font.pixelSize: Theme.scaled(30)
                 font.bold: true
             }
             LayoutBarZone {
@@ -242,7 +302,7 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.spacingMedium
-            enabled: !root.liveMode
+            visible: !root.liveMode
 
             LabButton { icon: "qrc:/icons/profile.svg"; label: TranslationManager.translate("lab.home.profiles", "Profiles"); onActivated: AppShell.profileSelectorRequested() }
             LabButton { icon: "qrc:/icons/coffeebeans.svg"; label: TranslationManager.translate("lab.home.beans", "Beans"); onActivated: AppShell.beanInfoRequested() }
@@ -335,6 +395,15 @@ Rectangle {
                                 AppShell.shotDetailRequested(root.shotData.id, root.shotIds)
                         }
                     }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.spacingMedium
+
+                    GrabBar { older: false; enabled: root.currentIndex > 0 }
+                    Item { Layout.fillWidth: true }
+                    GrabBar { older: true; enabled: root.currentIndex < root.shotIds.length - 1 }
                 }
 
                 GraphChipRow {
