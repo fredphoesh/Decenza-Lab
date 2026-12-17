@@ -1667,4 +1667,10 @@ T.Page {
     ProfilePreviewPopup {
         id: profilePreviewPopup
     }
+
+    // Decenza-Lab: the redesigned home screen, drawn over the layout-editor home.
+    LabHome {
+        anchors.fill: parent
+        z: 1000
+    }
 }

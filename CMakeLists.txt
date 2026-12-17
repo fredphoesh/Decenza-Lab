@@ -1950,6 +1950,7 @@ set(QML_FILES
     qml/components/SettingsActionRow.qml
 
     qml/components/layout/LayoutItemDelegate.qml
+    qml/components/layout/LabHome.qml
     qml/components/layout/LayoutBarZone.qml
     qml/components/layout/LayoutCenterZone.qml
     qml/components/layout/LayoutPreview.qml

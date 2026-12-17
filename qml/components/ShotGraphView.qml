@@ -335,8 +335,8 @@ Item {
         conductanceColor: chart.graphStyle.conductanceColor
         darcyResistanceColor: chart.graphStyle.darcyResistanceColor
         temperatureMixColor: chart.graphStyle.temperatureMixColor
-        thickLineWidth: chart.graphStyle.scaled(3)
-        thinLineWidth: chart.graphStyle.scaled(2)
+        thickLineWidth: chart.graphStyle.scaled(1.5)
+        thinLineWidth: chart.graphStyle.scaled(1)
         showPressure: chart.graphOptions.showPressure
         showFlow: chart.graphOptions.showFlow
         showTemperature: chart.graphOptions.showTemperature
