@@ -149,6 +149,7 @@ set(shared_qml_files
     layout/ShotPlanConfig.js layout/LayoutWrite.qml
     layout/LayoutWidgetItem.qml
     layout/LayoutItemDelegate.qml
+    layout/LabHome.qml
     layout/LayoutBarZone.qml
     layout/LayoutCenterZone.qml
     layout/LayoutPreview.qml
