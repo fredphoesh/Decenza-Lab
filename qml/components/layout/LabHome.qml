@@ -339,6 +339,7 @@ Rectangle {
 
                 GraphChipRow {
                     Layout.fillWidth: true
+                    spacing: Theme.scaled(16)
                     visible: root.hasCurves
                     portalAvailable: (root.shotData.portalSamples || []).length > 0
                     phaseEntries: homeGraph.phaseEntries
