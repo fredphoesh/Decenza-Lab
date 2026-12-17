@@ -14,7 +14,8 @@
 #include <utility>
 
 namespace {
-constexpr qint64 kMaximumProfilePayloadBytes = 1024 * 1024;
+// Decenza-Lab: 1 MiB blanked the whole catalogue for a large restored collection.
+constexpr qint64 kMaximumProfilePayloadBytes = 32 * 1024 * 1024;
 
 bool variantMapWithinLimit(const QVariantMap& value)
 {
