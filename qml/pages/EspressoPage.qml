@@ -346,10 +346,10 @@ T.Page {
 
     Item {
         id: labLiveView
-        x: espressoPage.labFullScreen ? 0 : labHome.graphRect.x
-        y: espressoPage.labFullScreen ? 0 : labHome.graphRect.y
-        width: espressoPage.labFullScreen ? espressoPage.width : labHome.graphRect.width
-        height: espressoPage.labFullScreen ? espressoPage.height : labHome.graphRect.height
+        x: espressoPage.labFullScreen ? 0 : labHome.liveRect.x
+        y: espressoPage.labFullScreen ? 0 : labHome.liveRect.y
+        width: espressoPage.labFullScreen ? espressoPage.width : labHome.liveRect.width
+        height: espressoPage.labFullScreen ? espressoPage.height : labHome.liveRect.height
         clip: true
 
         PortalReadout {
@@ -370,7 +370,8 @@ T.Page {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: graphLegend.visible ? graphLegend.top
+            anchors.bottom: !espressoPage.labFullScreen ? infoBar.top
+                          : graphLegend.visible ? graphLegend.top
                           : espressoStopButton.visible ? espressoStopButton.top
                           : skipDrinkStepButton.visible ? skipDrinkStepButton.top : infoBar.top
             anchors.topMargin: portalReadout.visible
@@ -613,9 +614,11 @@ T.Page {
         // Stop button for headless machines (prominently placed above info bar)
         Rectangle {
             id: espressoStopButton
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: infoBar.top
-            anchors.bottomMargin: espressoPage.labFullScreen ? Theme.scaled(20) : Theme.scaled(4)
+            anchors.horizontalCenter: espressoPage.labFullScreen ? parent.horizontalCenter : undefined
+            anchors.right: espressoPage.labFullScreen ? undefined : parent.right
+            anchors.top: espressoPage.labFullScreen ? undefined : parent.top
+            anchors.bottom: espressoPage.labFullScreen ? infoBar.top : undefined
+            anchors.bottomMargin: Theme.scaled(20)
             width: Theme.scaled(espressoPage.labFullScreen ? 200 : 140)
             height: Theme.scaled(espressoPage.labFullScreen ? 60 : 40)
             visible: DE1Device.isHeadless
@@ -704,10 +707,11 @@ T.Page {
             anchors.bottom: parent.bottom
             anchors.left: parent.left
             anchors.right: parent.right
-            height: weightAdjustmentGrid.visible
+            height: !espressoPage.labFullScreen ? labHome.liveBarHeight
+                    : weightAdjustmentGrid.visible
                     ? weightAdjustmentGrid.implicitHeight + 2 * Theme.spacingMedium
                     : Theme.scaled(100)
-            color: Theme.glassChrome
+            color: !espressoPage.labFullScreen ? "transparent" : Theme.glassChrome
                    ? Theme.chromeFill(Theme.surfaceColor)
                    : Qt.darker(Theme.surfaceColor, 1.3)
             // opacity < 1 forces the scrim through the alpha pass — QML_GOTCHAS.md
@@ -717,7 +721,7 @@ T.Page {
             RowLayout {
                 id: infoBarRow
                 anchors.fill: parent
-                anchors.margins: Theme.spacingMedium
+                anchors.margins: espressoPage.labFullScreen ? Theme.spacingMedium : 0
                 spacing: Theme.spacingSmall
 
                 // Keep the back target's width stable when the adjustment grid is shown.
@@ -787,7 +791,7 @@ T.Page {
                     Text {
                         text: MachineState.shotTime.toFixed(1) + "s"
                         color: Theme.textColor
-                        font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
+                        font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Bold
                         Accessible.ignored: true
                     }
@@ -830,7 +834,7 @@ T.Page {
                     Text {
                         text: DE1Device.pressure.toFixed(1)
                         color: Theme.pressureColor
-                        font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
+                        font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -874,7 +878,7 @@ T.Page {
                     Text {
                         text: DE1Device.flow.toFixed(1)
                         color: Theme.flowColor
-                        font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
+                        font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -913,7 +917,7 @@ T.Page {
                     Text {
                         text: Theme.cToDisplay(DE1Device.temperature).toFixed(1)
                         color: Theme.temperatureColor
-                        font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
+                        font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -939,7 +943,7 @@ T.Page {
                     Text {
                         text: MachineState.smoothedScaleFlowRate.toFixed(1)
                         color: Theme.weightFlowColor
-                        font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
+                        font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -991,7 +995,7 @@ T.Page {
                         Text {
                             text: weightVolumeColumn.currentValue.toFixed(1)
                             color: weightVolumeColumn.displayColor
-                            font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
+                            font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
                             font.weight: Font.Medium
                             Accessible.ignored: true
                         }
@@ -1001,7 +1005,7 @@ T.Page {
                                 ? "1:" + ProfileManager.brewByRatio.toFixed(1) + " (" + MachineState.targetWeight.toFixed(0) + "g)"
                                 : "/ " + weightVolumeColumn.targetValue.toFixed(0) + " " + weightVolumeColumn.unit
                             color: Theme.textSecondaryColor
-                            font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
+                            font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
                             Accessible.ignored: true
                         }
                     }
@@ -1064,6 +1068,7 @@ T.Page {
 
                         LiveAdjustButton {
                             id: addFiveButton
+                            Layout.preferredHeight: espressoPage.labFullScreen ? Theme.touchTargetMedium : 32 * labHome.u
                             text: TranslationManager.translate("espresso.button.add5", "+5 g")
                             accessibleName: TranslationManager.translate("espresso.accessible.add5", "Add 5 grams to weight target")
                             KeyNavigation.tab: subtractTenButton
@@ -1085,6 +1090,7 @@ T.Page {
 
                         LiveAdjustButton {
                             id: addTenButton
+                            Layout.preferredHeight: espressoPage.labFullScreen ? Theme.touchTargetMedium : 32 * labHome.u
                             text: TranslationManager.translate("espresso.button.add10", "+10 g")
                             accessibleName: TranslationManager.translate("espresso.accessible.add10", "Add 10 grams to weight target")
                             KeyNavigation.tab: skipFrameButton
@@ -1096,6 +1102,7 @@ T.Page {
 
                     LiveAdjustButton {
                         id: skipFrameButton
+                        Layout.preferredHeight: espressoPage.labFullScreen ? Theme.touchTargetMedium : 32 * labHome.u
                         text: TranslationManager.translate("espresso.button.skip", "Skip")
                         accessibleName: TranslationManager.translate("espresso.accessible.skipFrame", "Skip to next frame")
                         KeyNavigation.tab: viewModeMouseArea
