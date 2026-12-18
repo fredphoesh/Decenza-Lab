@@ -477,8 +477,8 @@ Rectangle {
                                    : TranslationManager.translate("lab.home.noScale", "Machine connected, scale not connected")
                     Canvas {
                         anchors.fill: parent
-                        readonly property color leftColor: !statusDot.machineOk || !statusDot.scaleOk ? Theme.errorColor : Theme.successColor
-                        readonly property color rightColor: statusDot.machineOk ? Theme.successColor : Theme.errorColor
+                        readonly property color leftColor: !statusDot.machineOk || !statusDot.scaleOk ? "#ee5a4f" : "#00cc6d"
+                        readonly property color rightColor: statusDot.machineOk ? "#00cc6d" : "#ee5a4f"
                         onLeftColorChanged: requestPaint()
                         onRightColorChanged: requestPaint()
                         onWidthChanged: requestPaint()
@@ -534,7 +534,7 @@ Rectangle {
                     id: planColumn
                     width: parent.width
                     function part(label: string, value: string): string {
-                        return "<b>" + label + "</b> - <font color='" + root.valueColor + "'>" + value + "</font>&nbsp;&nbsp;&nbsp;&nbsp;"
+                        return "<b>" + label + "</b> - <font color='" + root.valueColor + "'>" + Theme.escapeHtml(value) + "</font>&nbsp;&nbsp;&nbsp;&nbsp;"
                     }
                     readonly property string beanName: [RecipeContext.preferences.dyeBeanBrand || "",
                                                         RecipeContext.preferences.dyeBeanType || ""]
@@ -547,9 +547,9 @@ Rectangle {
                         color: Theme.textColor
                         font.family: Theme.bodyFont.family
                         font.pixelSize: 16 * root.u
-                        text: planColumn.part(TranslationManager.translate("lab.plan.profile", "PROFILE"),
+                        text: planColumn.part(Theme.escapeHtml(TranslationManager.translate("lab.plan.profile", "PROFILE")),
                                               ProfileService.currentProfileSummary.title || "–")
-                              + planColumn.part(TranslationManager.translate("lab.plan.bean", "BEAN"), planColumn.beanName || "–")
+                              + planColumn.part(Theme.escapeHtml(TranslationManager.translate("lab.plan.bean", "BEAN")), planColumn.beanName || "–")
                     }
                     Text {
                         width: parent.width
@@ -558,14 +558,14 @@ Rectangle {
                         color: Theme.textColor
                         font.family: Theme.bodyFont.family
                         font.pixelSize: 16 * root.u
-                        text: planColumn.part(TranslationManager.translate("lab.plan.grind", "GRIND"),
+                        text: planColumn.part(Theme.escapeHtml(TranslationManager.translate("lab.plan.grind", "GRIND")),
                                               (RecipeContext.preferences.dyeGrinderSetting || "–")
                                               + (planColumn.rpm > 0 ? " + " + planColumn.rpm + "rpm" : ""))
-                              + planColumn.part(TranslationManager.translate("lab.plan.dose", "DOSE"),
+                              + planColumn.part(Theme.escapeHtml(TranslationManager.translate("lab.plan.dose", "DOSE")),
                                                 Number(RecipeContext.preferences.dyeBeanWeight || 0).toFixed(1) + "g")
-                              + planColumn.part(TranslationManager.translate("lab.plan.yield", "YIELD"),
+                              + planColumn.part(Theme.escapeHtml(TranslationManager.translate("lab.plan.yield", "YIELD")),
                                                 Number(ProfileManager.targetWeight || 0).toFixed(1) + "g")
-                              + planColumn.part(TranslationManager.translate("lab.plan.temp", "TEMP"),
+                              + planColumn.part(Theme.escapeHtml(TranslationManager.translate("lab.plan.temp", "TEMP")),
                                                 Number(root.brewTemperature()).toFixed(0) + "°C")
                     }
                 }
