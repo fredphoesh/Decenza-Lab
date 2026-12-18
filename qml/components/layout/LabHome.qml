@@ -27,6 +27,50 @@ Rectangle {
 
     color: Theme.backgroundColor
 
+    component StepButton: Rectangle {
+        id: sb
+        required property int dir
+        required property string label
+        signal stepped(int dir)
+        Layout.preferredWidth: Theme.scaled(52)
+        Layout.preferredHeight: Theme.scaled(52)
+        radius: Theme.cardRadius
+        color: Theme.cardBackgroundColor
+        border.color: Theme.borderColor
+        Text {
+            anchors.centerIn: parent
+            text: sb.dir > 0 ? "+" : "−"
+            color: Theme.textColor
+            font.pixelSize: Theme.scaled(30)
+            Accessible.ignored: true
+        }
+        AccessibleTapHandler {
+            anchors.fill: parent
+            accessibleName: sb.label + (sb.dir > 0 ? " +" : " −")
+            onAccessibleClicked: sb.stepped(sb.dir)
+        }
+    }
+
+    component AdjustRow: RowLayout {
+        id: adj
+        required property string label
+        signal step(int dir)
+        Layout.fillWidth: true
+        Layout.maximumWidth: root.leftWidth
+        spacing: Theme.spacingSmall
+        opacity: enabled ? 1.0 : 0.4
+
+        StepButton { dir: -1; label: adj.label; onStepped: d => adj.step(d) }
+        Text {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            text: adj.label
+            color: Theme.textColor
+            font: Theme.bodyFont
+        }
+        StepButton { dir: 1; label: adj.label; onStepped: d => adj.step(d) }
+    }
+
     component LabButton: Rectangle {
         id: btn
         required property string icon
@@ -76,6 +120,26 @@ Rectangle {
         currentIndex = index
         _pendingShotId = shotIds[index]
         HistoryService.requestShot(_pendingShotId)
+    }
+
+    function brewTemperature(): real {
+        return Settings.brew.hasTemperatureOverride ? Settings.brew.temperatureOverride
+                                                    : ProfileManager.profileTargetTemperature
+    }
+    function adjustBrew(doseDelta: real, yieldDelta: real): void {
+        const dose = Math.max(0, (RecipeContext.preferences.dyeBeanWeight || 0) + doseDelta)
+        const yieldG = Math.max(0, ProfileManager.targetWeight + yieldDelta)
+        ProfileManager.activateBrewWithOverrides(Math.round(dose * 10) / 10, Math.round(yieldG * 10) / 10,
+                                                 brewTemperature(),
+                                                 RecipeContext.preferences.dyeGrinderSetting || "")
+    }
+    function adjustGrind(dir: int): void {
+        const current = parseFloat(RecipeContext.preferences.dyeGrinderSetting || "0")
+        if (isNaN(current)) return
+        const next = Math.max(0, Math.round((current + 0.5 * dir) * 10) / 10)
+        ProfileManager.activateBrewWithOverrides(RecipeContext.preferences.dyeBeanWeight || 0,
+                                                 ProfileManager.targetWeight, brewTemperature(),
+                                                 String(next))
     }
 
     Component.onCompleted: refreshShots()
@@ -136,19 +200,29 @@ Rectangle {
             }
         }
 
-        // Next shot's numbers; tap one to adjust it.
-        Repeater {
-            model: ["grindQuickSelect", "doseWeight", "ratioQuickSelect", "temperatureQuickSelect"]
-            delegate: LayoutBarZone {
-                required property string modelData
-                zoneName: "labValue-" + modelData
-                items: [{ type: modelData, id: "lab-" + modelData }]
-                alignment: "left"
-                itemSize: "compact"
-                zoneScale: 0.9
-                Layout.fillWidth: true
-                Layout.maximumWidth: root.leftWidth
-            }
+        // − Name + adjusters. Values show in the shot plan next to "Next Shot".
+        // Before a shot all four change the plan; during a shot only yield can
+        // change (the machine takes the new weight target live).
+        AdjustRow {
+            label: TranslationManager.translate("lab.home.grind", "Grind")
+            enabled: !root.liveMode
+            onStep: dir => root.adjustGrind(dir)
+        }
+        AdjustRow {
+            label: TranslationManager.translate("lab.home.dose", "Dose")
+            enabled: !root.liveMode
+            onStep: dir => root.adjustBrew(0.1 * dir, 0)
+        }
+        AdjustRow {
+            label: TranslationManager.translate("lab.home.yield", "Yield")
+            onStep: dir => root.liveMode
+                    ? MachineControlService.bumpTargetWeight(MachineState.controlContextId, dir)
+                    : root.adjustBrew(0, dir)
+        }
+        AdjustRow {
+            label: TranslationManager.translate("lab.home.temp", "Temp")
+            enabled: !root.liveMode
+            onStep: dir => ProfileManager.applyTemperatureOverride(root.brewTemperature() + dir)
         }
 
         LayoutBarZone {
@@ -225,7 +299,8 @@ Rectangle {
             spacing: Theme.spacingLarge
 
             Text {
-                text: TranslationManager.translate("lab.home.nextShot", "Next Shot")
+                text: root.liveMode ? TranslationManager.translate("lab.home.currentShot", "Current Shot")
+                                     : TranslationManager.translate("lab.home.nextShot", "Next Shot")
                 color: Theme.textColor
                 font.family: Theme.titleFont.family
                 font.pixelSize: Theme.scaled(30)
