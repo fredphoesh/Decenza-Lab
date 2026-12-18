@@ -245,6 +245,7 @@ Rectangle {
         // ---- Left column ----
         ColumnLayout {
             Layout.preferredWidth: root.width * 0.22
+            Layout.minimumWidth: root.width * 0.22
             Layout.maximumWidth: root.width * 0.22
             Layout.fillHeight: true
             spacing: 8 * root.u
@@ -263,7 +264,7 @@ Rectangle {
                 Image {
                     Layout.preferredWidth: 34 * root.u
                     Layout.preferredHeight: 34 * root.u
-                    source: Theme.emojiToImage(RecipeService.activeRecipeId >= 0 ? "🧑‍🍳" : "🧭")
+                    source: RecipeService.activeRecipeId >= 0 ? "qrc:/icons/chefhat.svg" : "qrc:/icons/compass.svg"
                     sourceSize.height: 34 * root.u
                     fillMode: Image.PreserveAspectFit
                     Accessible.name: RecipeService.activeRecipeId >= 0
