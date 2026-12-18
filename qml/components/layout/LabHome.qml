@@ -126,20 +126,44 @@ Rectangle {
         return Settings.brew.hasTemperatureOverride ? Settings.brew.temperatureOverride
                                                     : ProfileManager.profileTargetTemperature
     }
-    function adjustBrew(doseDelta: real, yieldDelta: real): void {
-        const dose = Math.max(0, (RecipeContext.preferences.dyeBeanWeight || 0) + doseDelta)
-        const yieldG = Math.max(0, ProfileManager.targetWeight + yieldDelta)
-        ProfileManager.activateBrewWithOverrides(Math.round(dose * 10) / 10, Math.round(yieldG * 10) / 10,
-                                                 brewTemperature(),
-                                                 RecipeContext.preferences.dyeGrinderSetting || "")
+
+    // Dose/yield/grind go through the same read-then-apply path as Brew Settings.
+    property string _brewRequestId: ""
+    property var _brewDelta: ({})
+    function adjustBrew(doseDelta: real, yieldDelta: real): void { requestBrewChange({ dose: doseDelta, yield: yieldDelta, grind: 0 }) }
+    function adjustGrind(dir: int): void { requestBrewChange({ dose: 0, yield: 0, grind: 0.5 * dir }) }
+    function requestBrewChange(delta: var): void {
+        if (_brewRequestId !== "") return
+        _brewDelta = delta
+        _brewRequestId = MachineControlService.requestBrewSettings()
     }
-    function adjustGrind(dir: int): void {
-        const current = parseFloat(RecipeContext.preferences.dyeGrinderSetting || "0")
-        if (isNaN(current)) return
-        const next = Math.max(0, Math.round((current + 0.5 * dir) * 10) / 10)
-        ProfileManager.activateBrewWithOverrides(RecipeContext.preferences.dyeBeanWeight || 0,
-                                                 ProfileManager.targetWeight, brewTemperature(),
-                                                 String(next))
+    function applyBrewSnapshot(snapshot: var): void {
+        const d = _brewDelta
+        let grind = snapshot.grindSetting || ""
+        if (d.grind !== 0) {
+            const g = parseFloat(grind)
+            if (!isNaN(g)) grind = String(Math.max(0, Math.round((g + d.grind) * 10) / 10))
+        }
+        const dose = Math.max(0, Number(snapshot.doseG || 0) + d.dose)
+        const yieldG = Math.max(0, ProfileManager.targetWeight + d.yield)
+        MachineControlService.applyBrewSettings(snapshot.revision, {
+            doseG: Math.round(dose * 10) / 10,
+            grindSetting: grind,
+            grindRpm: Number(snapshot.grindRpm || 0),
+            yieldMode: "weight",
+            yieldValue: Math.round(yieldG * 10) / 10,
+            temperatureC: snapshot.hasTemperatureOverride ? Number(snapshot.temperatureC || 0)
+                                                          : Number(snapshot.profileTemperatureC || 0)
+        }, SteamService.state.controlContextId)
+    }
+
+    Connections {
+        target: MachineControlService
+        function onCompleted(requestId, operation, success, message, result) {
+            if (requestId !== root._brewRequestId) return
+            root._brewRequestId = ""
+            if (success && result.snapshot) root.applyBrewSnapshot(result.snapshot)
+        }
     }
 
     Component.onCompleted: refreshShots()
@@ -222,7 +246,7 @@ Rectangle {
         AdjustRow {
             label: TranslationManager.translate("lab.home.temp", "Temp")
             enabled: !root.liveMode
-            onStep: dir => ProfileManager.applyTemperatureOverride(root.brewTemperature() + dir)
+            onStep: dir => HomePresetActions.applyTemperatureOverride(root.brewTemperature() + dir)
         }
 
         LayoutBarZone {
