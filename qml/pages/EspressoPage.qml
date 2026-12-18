@@ -690,7 +690,7 @@ T.Page {
             id: graphLegend
             liveMode: true
             portalAvailable: LiveShotGraph.portalSampleCount > 0 || BelkaPortal.owned
-            visible: espressoPage.extractionViewMode === "chart"
+            visible: espressoPage.extractionViewMode === "chart" && espressoPage.labFullScreen
             width: parent.width
             anchors.bottom: espressoStopButton.visible ? espressoStopButton.top
                           : skipDrinkStepButton.visible ? skipDrinkStepButton.top : infoBar.top

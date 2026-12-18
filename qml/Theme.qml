@@ -1069,9 +1069,9 @@ QtObject {
     readonly property int graphLineWidth: Math.max(1, scaled(1))
 
     // Layout constants
-    readonly property int statusBarHeight: scaled(50)
+    readonly property int statusBarHeight: scaled(40)
     readonly property int bottomBarHeight: scaled(70)
-    readonly property int pageTopMargin: scaled(60)
+    readonly property int pageTopMargin: scaled(48)
 
     // Touch targets (44dp minimum per Apple/Google guidelines)
     readonly property int touchTargetMin: scaled(44)

@@ -27,45 +27,6 @@ Rectangle {
 
     color: Theme.backgroundColor
 
-    component GrabBar: Rectangle {
-        id: bar
-        required property bool older
-        Layout.preferredWidth: Theme.scaled(160)
-        Layout.preferredHeight: Theme.scaled(28)
-        radius: Theme.scaled(4)
-        color: "transparent"
-        border.color: Theme.successColor
-        opacity: enabled ? 1.0 : 0.3
-        clip: true
-        Row {
-            anchors.fill: parent
-            anchors.margins: Theme.scaled(3)
-            spacing: Theme.scaled(3)
-            Repeater {
-                model: Math.floor(bar.width / Theme.scaled(6))
-                Rectangle { width: Theme.scaled(2); height: parent.height; color: Theme.successColor; opacity: 0.6 }
-            }
-        }
-        AccessibleTapHandler {
-            anchors.fill: parent
-            accessibleName: bar.older ? TranslationManager.translate("lab.home.olderShot", "Older shot")
-                                      : TranslationManager.translate("lab.home.newerShot", "Newer shot")
-            onAccessibleClicked: root.loadShotAt(root.currentIndex + (bar.older ? 1 : -1))
-        }
-        DragHandler {
-            target: null
-            xAxis.enabled: true
-            yAxis.enabled: false
-            onActiveChanged: {
-                if (active) return
-                if (activeTranslation.x < -Theme.scaled(20))
-                    root.loadShotAt(root.currentIndex + 1)
-                else if (activeTranslation.x > Theme.scaled(20))
-                    root.loadShotAt(root.currentIndex - 1)
-            }
-        }
-    }
-
     component LabButton: Rectangle {
         id: btn
         required property string icon
@@ -171,42 +132,22 @@ Rectangle {
             AccessibleTapHandler {
                 anchors.fill: parent
                 accessibleName: TranslationManager.translate("lab.home.settings", "Settings")
-                onAccessibleClicked: AppShell.settingsRequested()
+                onAccessibleClicked: AppShell.settingsRequested("")
             }
         }
 
-        // Next shot's numbers, display only.
-        Column {
-            Layout.fillWidth: true
-            spacing: Theme.spacingSmall
-
-            readonly property string grind: RecipeContext.preferences.dyeGrinderSetting || "–"
-            readonly property int rpm: RecipeContext.preferences.dyeGrinderRpm || 0
-            readonly property double dose: RecipeContext.preferences.dyeBeanWeight || 0
-            readonly property double tempOffset: Settings.brew.hasTemperatureOverride
-                ? Settings.brew.temperatureOverride - ProfileManager.profileTargetTemperature : 0
-
-            Text {
-                width: parent.width; wrapMode: Text.Wrap
-                color: Theme.textColor; font: Theme.bodyFont
-                text: TranslationManager.translate("lab.home.grind", "Grind") + " – " + parent.grind
-                      + (parent.rpm > 0 ? " / " + parent.rpm : "")
-            }
-            Text {
-                width: parent.width; wrapMode: Text.Wrap
-                color: Theme.textColor; font: Theme.bodyFont
-                text: TranslationManager.translate("lab.home.dose", "Dose") + " " + parent.dose.toFixed(1) + "g"
-            }
-            Text {
-                width: parent.width; wrapMode: Text.Wrap
-                color: Theme.textColor; font: Theme.bodyFont
-                text: TranslationManager.translate("lab.home.yield", "Yield") + " " + ProfileManager.targetWeight.toFixed(1) + "g"
-            }
-            Text {
-                width: parent.width; wrapMode: Text.Wrap
-                color: Theme.textColor; font: Theme.bodyFont
-                text: TranslationManager.translate("lab.home.tempOffset", "Temp offset") + " "
-                      + (parent.tempOffset > 0 ? "+" : "") + parent.tempOffset.toFixed(1) + "°"
+        // Next shot's numbers; tap one to adjust it.
+        Repeater {
+            model: ["grindQuickSelect", "doseWeight", "ratioQuickSelect", "temperatureQuickSelect"]
+            delegate: LayoutBarZone {
+                required property string modelData
+                zoneName: "labValue-" + modelData
+                items: [{ type: modelData, id: "lab-" + modelData }]
+                alignment: "left"
+                itemSize: "compact"
+                zoneScale: 0.9
+                Layout.fillWidth: true
+                Layout.maximumWidth: root.leftWidth
             }
         }
 
@@ -261,8 +202,7 @@ Rectangle {
             zoneName: "labBottomLeft"
             items: [{ type: "sleep", id: "lab-sleep" }]
             alignment: "left"
-            itemSize: "compact"
-            zoneScale: 0.5
+            zoneScale: 0.85
             Layout.fillWidth: true
             Layout.maximumWidth: root.leftWidth
             clip: true
@@ -302,7 +242,7 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.spacingMedium
-            visible: !root.liveMode
+            enabled: !root.liveMode
 
             LabButton { icon: "qrc:/icons/profile.svg"; label: TranslationManager.translate("lab.home.profiles", "Profiles"); onActivated: AppShell.profileSelectorRequested() }
             LabButton { icon: "qrc:/icons/coffeebeans.svg"; label: TranslationManager.translate("lab.home.beans", "Beans"); onActivated: AppShell.beanInfoRequested() }
@@ -332,14 +272,16 @@ Rectangle {
                     Text {
                         text: (root.shotData.profileName || "")
                         color: Theme.textColor
-                        font: Theme.subtitleFont
+                        font.family: Theme.bodyFont.family
+                        font.pixelSize: Theme.bodyFont.pixelSize
+                        font.bold: true
                         elide: Text.ElideRight
                         Layout.fillWidth: true
                     }
                     Text {
                         text: root.shotData.dateTime || ""
-                        color: Theme.textSecondaryColor
-                        font: Theme.captionFont
+                        color: Theme.textColor
+                        font: Theme.bodyFont
                     }
                     Text {
                         visible: root.shotIds.length > 1
@@ -349,71 +291,122 @@ Rectangle {
                     }
                 }
 
+                // Swipe like photos: the graph follows the finger; past a quarter of
+                // the width it slides off and the next shot slides in from the other side.
                 Item {
+                    id: swipeArea
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    clip: true
 
-                    HistoryShotGraph {
-                        id: homeGraph
-                        anchors.fill: parent
-                        visible: root.hasCurves
-                        pressureData: root.shotData.pressure || []
-                        flowData: root.shotData.flow || []
-                        temperatureData: root.shotData.temperature || []
-                        weightData: root.shotData.weight || []
-                        weightFlowRateData: root.shotData.weightFlowRate || []
-                        resistanceData: root.shotData.resistance || []
-                        conductanceData: root.shotData.conductance || []
-                        darcyResistanceData: root.shotData.darcyResistance || []
-                        conductanceDerivativeData: root.shotData.conductanceDerivative || []
-                        temperatureMixData: root.shotData.temperatureMix || []
-                        portalSamples: root.shotData.portalSamples || []
-                        pressureGoalData: root.shotData.pressureGoal || []
-                        flowGoalData: root.shotData.flowGoal || []
-                        temperatureGoalData: root.shotData.temperatureGoal || []
-                        temperatureMixGoalData: root.shotData.temperatureMixGoal || []
-                        phaseMarkers: root.shotData.phases || []
-                        maxTime: root.shotData.durationSec || 60
-                    }
-                    Text {
-                        anchors.centerIn: parent
-                        visible: !root.hasCurves
-                        text: TranslationManager.translate("lastShot.noShots", "No shots")
-                        color: Theme.textSecondaryColor
-                        font: Theme.bodyFont
-                    }
+                    property int pendingDirection: 0   // +1 older (slid left), -1 newer
 
-                    // Swipe left for an older shot, right for a newer one; a tap opens the shot.
-                    SwipeableArea {
-                        anchors.fill: parent
-                        canSwipeLeft: root.currentIndex < root.shotIds.length - 1
-                        canSwipeRight: root.currentIndex > 0
-                        onSwipedLeft: root.loadShotAt(root.currentIndex + 1)
-                        onSwipedRight: root.loadShotAt(root.currentIndex - 1)
-                        onTapped: function(x, y) {
-                            if (root.shotData && root.shotData.id)
-                                AppShell.shotDetailRequested(root.shotData.id, root.shotIds)
+                    function finishDrag(dx: real): void {
+                        const older = dx < 0 && root.currentIndex < root.shotIds.length - 1
+                        const newer = dx > 0 && root.currentIndex > 0
+                        if (Math.abs(dx) > width / 4 && (older || newer)) {
+                            pendingDirection = older ? 1 : -1
+                            slideOut.to = older ? -width : width
+                            slideOut.start()
+                        } else {
+                            settle.from = slide.x
+                            settle.to = 0
+                            settle.start()
                         }
+                    }
+
+                    Item {
+                        id: slide
+                        width: swipeArea.width
+                        height: swipeArea.height
+
+                        HistoryShotGraph {
+                            id: homeGraph
+                                anchors.fill: parent
+                            visible: root.hasCurves
+                            pressureData: root.shotData.pressure || []
+                            flowData: root.shotData.flow || []
+                            temperatureData: root.shotData.temperature || []
+                            weightData: root.shotData.weight || []
+                            weightFlowRateData: root.shotData.weightFlowRate || []
+                            resistanceData: root.shotData.resistance || []
+                            conductanceData: root.shotData.conductance || []
+                            darcyResistanceData: root.shotData.darcyResistance || []
+                            conductanceDerivativeData: root.shotData.conductanceDerivative || []
+                            temperatureMixData: root.shotData.temperatureMix || []
+                            portalSamples: root.shotData.portalSamples || []
+                            pressureGoalData: root.shotData.pressureGoal || []
+                            flowGoalData: root.shotData.flowGoal || []
+                            temperatureGoalData: root.shotData.temperatureGoal || []
+                            temperatureMixGoalData: root.shotData.temperatureMixGoal || []
+                            phaseMarkers: root.shotData.phases || []
+                            maxTime: root.shotData.durationSec || 60
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            visible: !root.hasCurves
+                            text: TranslationManager.translate("lastShot.noShots", "No shots")
+                            color: Theme.textSecondaryColor
+                            font: Theme.bodyFont
+                        }
+                    }
+
+                    NumberAnimation {
+                        id: slideOut
+                        target: slide; property: "x"; duration: 180; easing.type: Easing.InQuad
+                        onFinished: {
+                            root.loadShotAt(root.currentIndex + swipeArea.pendingDirection)
+                            slide.x = -slideOut.to
+                        }
+                    }
+                    NumberAnimation {
+                        id: settle
+                        target: slide; property: "x"; duration: 220; easing.type: Easing.OutCubic
+                    }
+                    Connections {
+                        target: root
+                        function onShotDataChanged() {
+                            if (swipeArea.pendingDirection === 0) return
+                            swipeArea.pendingDirection = 0
+                            settle.from = slide.x
+                            settle.to = 0
+                            settle.start()
+                        }
+                    }
+
+                    DragHandler {
+                        id: swipeDrag
+                        target: null
+                        xAxis.enabled: true
+                        yAxis.enabled: false
+                        grabPermissions: PointerHandler.CanTakeOverFromAnything
+                        onActiveTranslationChanged: if (active) slide.x = activeTranslation.x
+                        onActiveChanged: if (!active) swipeArea.finishDrag(slide.x)
+                    }
+                    TapHandler {
+                        onTapped: if (root.shotData && root.shotData.id)
+                                      AppShell.shotDetailRequested(root.shotData.id, root.shotIds)
                     }
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.spacingMedium
-
-                    GrabBar { older: false; enabled: root.currentIndex > 0 }
-                    Item { Layout.fillWidth: true }
-                    GrabBar { older: true; enabled: root.currentIndex < root.shotIds.length - 1 }
+                // A subtle grip showing the graph can be swiped.
+                Rectangle {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: Theme.scaled(60)
+                    Layout.preferredHeight: Theme.scaled(4)
+                    radius: height / 2
+                    color: Theme.textSecondaryColor
+                    opacity: 0.4
+                    visible: root.shotIds.length > 1
                 }
 
                 GraphChipRow {
                     Layout.fillWidth: true
                     spacing: Theme.scaled(16)
                     visible: root.hasCurves
+                    fullLabels: true
+                    alwaysShowAll: true
                     portalAvailable: (root.shotData.portalSamples || []).length > 0
-                    phaseEntries: homeGraph.phaseEntries
-                    hiddenPhaseLabels: homeGraph.hiddenPhaseLabels
-                    onPhaseToggled: label => homeGraph.togglePhaseLabel(label)
                 }
             }
         }

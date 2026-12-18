@@ -44,6 +44,10 @@ Flow {
         return n
     }
 
+    // Decenza-Lab: show every curve chip with its full name, no "+N" chip.
+    property bool fullLabels: false
+    property bool alwaysShowAll: false
+
     signal phaseToggled(string label)
     signal alignToggled()
 
@@ -53,8 +57,8 @@ Flow {
         model: root.curveEntries
         delegate: GraphChip {
             required property var modelData
-            visible: active || root.showAllCurves
-            label: modelData.shortLabel
+            visible: active || root.showAllCurves || root.alwaysShowAll
+            label: root.fullLabels ? modelData.label : modelData.shortLabel
             tip: modelData.label + (modelData.tip ? ": " + modelData.tip : "")
             dotColor: modelData.sColor
             active: RecipeContext.preferences[modelData.key] ?? false
@@ -63,7 +67,7 @@ Flow {
         }
     }
     GraphChip {
-        visible: root.hiddenCurveCount > 0
+        visible: root.hiddenCurveCount > 0 && !root.alwaysShowAll
         checkable: false
         active: false
         tip: root.showAllCurves ? ComparisonText.txt("tip.fewerCurves") : ComparisonText.txt("tip.moreCurves")
