@@ -172,6 +172,13 @@ Rectangle {
                                                key: b.id, selected: Number(b.id) === Number(BagService.activeBagId) }))
         if (openList === "recipes")
             return RecipeService.recipes.map(r => ({ label: r.name || "", key: r.id, selected: r.id === RecipeService.activeRecipeId }))
+        if (openList === "steam") {
+            const sel = SteamService.state.selectedSteamPitcherDisplayIndex
+            return SteamLabels.steamRow(SteamService.state.steamPitcherPresets).map((p, i) => ({
+                label: SteamLabels.pitcherPillLabel(p, SteamLabels.pitcherName(p) || p.name || "")
+                       + (i === sel ? SteamLabels.pitcherPillSuffix(p) : ""),
+                key: i, selected: i === sel }))
+        }
         if (openList === "hotwater")
             return (RecipeContext.preferences.waterVesselPresets || []).map((v, i) => ({ label: v.name || "", key: i,
                                                               selected: i === RecipeContext.preferences.selectedWaterVessel }))
@@ -186,6 +193,10 @@ Rectangle {
         if (openList === "profiles") HomePresetActions.tapProfile(String(key))
         else if (openList === "beans") BagService.requestActivateBag(key)
         else if (openList === "recipes") HomePresetActions.tapRecipe(Number(key))
+        else if (openList === "steam") {
+            if (HomePresetActions.tapSteamRowEntry(Number(key)) === "selected")
+                HomePresetActions.offerMilkSample("idlePopup")
+        }
         else if (openList === "hotwater") HomePresetActions.tapWaterVessel(Number(key))
         else if (openList === "flush") HomePresetActions.tapFlushPreset(Number(key))
     }
@@ -664,7 +675,7 @@ Rectangle {
             ListView {
                 id: choiceRow
                 Layout.fillWidth: true
-                Layout.preferredHeight: root.openList !== "" && root.openList !== "steam" && !root.liveMode ? 40 * root.u : 0
+                Layout.preferredHeight: root.openList !== "" && !root.liveMode ? 40 * root.u : 0
                 Behavior on Layout.preferredHeight { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
                 clip: true
                 orientation: ListView.Horizontal
@@ -706,20 +717,6 @@ Rectangle {
                         GradientStop { position: 0.0; color: "transparent" }
                         GradientStop { position: 1.0; color: Theme.backgroundColor }
                     }
-                }
-            }
-
-            // Steam: the app's own jug row, with the live milk weight beside each name.
-            Item {
-                Layout.fillWidth: true
-                Layout.preferredHeight: root.openList === "steam" && !root.liveMode ? steamPicker.implicitHeight : 0
-                Behavior on Layout.preferredHeight { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
-                clip: true
-                SteamPitcherPicker {
-                    id: steamPicker
-                    width: parent.width
-                    maxWidth: parent.width
-                    milkSurface: "idlePopup"
                 }
             }
 
