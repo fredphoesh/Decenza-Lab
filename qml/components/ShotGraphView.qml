@@ -123,8 +123,13 @@ Item {
         // Reserve room on the right for the manual temperature/weight labels and
         // on top for the legend. Qt Graphs doesn't carve out a right margin the
         // way Qt Charts' margins.right did.
-        anchors.rightMargin: chart.graphStyle.scaled(55) + chart.portalLabelWidth
-        anchors.topMargin: chart.graphStyle.scaled(10)
+        anchors.rightMargin: chart.graphStyle.scaled(40) + chart.portalLabelWidth
+        anchors.topMargin: chart.graphStyle.scaled(4)
+        // Decenza-Lab: use the room around the plot.
+        marginLeft: 2
+        marginRight: 2
+        marginTop: 2
+        marginBottom: 2
         theme: GraphsTheme {
             colorScheme: chart.graphStyle.darkMode ? GraphsTheme.ColorScheme.Dark
                                                    : GraphsTheme.ColorScheme.Light
@@ -178,6 +183,7 @@ Item {
         // tickInterval 3 reproduces the original tickCount: 5 (labels at 0, 3, 6, 9, 12).
         ValueAxis {
             id: pressureAxis
+            lineVisible: false  // Decenza-Lab
             min: 0
             max: 12
             tickInterval: 3

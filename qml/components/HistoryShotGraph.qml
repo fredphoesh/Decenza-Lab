@@ -475,6 +475,11 @@ Item {
         anchors.fill: parent
         anchors.rightMargin: portalOverlay.labelWidth + (chart.showLabels ? Theme.scaled(portalOverlay.hasVisibleData ? 55 : 35) : 0)
         theme: DecenzaGraphsTheme {}
+        // Decenza-Lab: use the room around the plot.
+        marginLeft: Theme.scaled(2)
+        marginRight: Theme.scaled(2)
+        marginTop: Theme.scaled(2)
+        marginBottom: Theme.scaled(2)
 
         axisX: timeAxis
         axisY: pressureAxis
@@ -500,6 +505,7 @@ Item {
 
         ValueAxis {
             id: pressureAxis
+            lineVisible: false  // Decenza-Lab
             min: 0
             max: chart.pressureAxisMax
             tickInterval: Math.max(1, Math.round(chart.pressureAxisMax / 4))

@@ -50,6 +50,7 @@ Item {
     }
 
     Text {
+        visible: false  // Decenza-Lab: no axis unit titles
         text: axisLabels.unitLabel
         font: axisLabels.style.captionFont
         color: axisLabels.labelColor

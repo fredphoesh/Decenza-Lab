@@ -1724,6 +1724,19 @@ jobs:
           cd build
           ninja -j"$(nproc)"
 
+      - name: Lab layout screenshot
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get install -y -qq xvfb > /dev/null
+          mkdir -p labshots
+          DECENZA_LAB_SCREENSHOT="$PWD/labshots/home.png" timeout 180 \
+            xvfb-run -a -s "-screen 0 2000x1200x24" build/bin/Decenza > labshots/run.log 2>&1 || true
+          cd labshots
+          git init -q && git add -A
+          git -c user.name=lab-ci -c user.email=lab-ci@users.noreply.github.com commit -qm "Lab screenshot ${GITHUB_SHA::8}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:refs/heads/labshots
       - name: Add the verified Wasm bundle before packaging
         uses: ./.github/actions/finish-webclient
         with:

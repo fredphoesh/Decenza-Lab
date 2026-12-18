@@ -4323,6 +4323,19 @@ int main(int argc, char *argv[])
         }
     }
 
+    // Decenza-Lab layout check: with DECENZA_LAB_SCREENSHOT=<png> the window is sized
+    // like the tablet, grabbed after start-up, and the app quits. CI tooling only.
+    if (const QByteArray shotPath = qgetenv("DECENZA_LAB_SCREENSHOT"); !shotPath.isEmpty()
+        && !engine.rootObjects().isEmpty()) {
+        if (auto* shotWindow = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst())) {
+            shotWindow->resize(2000, 1200);
+            QTimer::singleShot(20000, shotWindow, [shotWindow, shotPath]() {
+                shotWindow->grabWindow().save(QString::fromLocal8Bit(shotPath));
+                QCoreApplication::exit(0);
+            });
+        }
+    }
+
     // Simulator engine (desktop in every configuration, tablets in debug only —
     // see DECENZA_SIMULATOR in CMakeLists.txt) and GHC window (desktop debug only).
 #ifdef DECENZA_SIMULATOR

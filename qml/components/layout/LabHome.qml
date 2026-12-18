@@ -27,6 +27,15 @@ Rectangle {
 
     color: Theme.backgroundColor
 
+    component ValueLine: Text {
+        required property string label
+        required property string value
+        textFormat: Text.StyledText
+        font: Theme.subtitleFont
+        color: root.planLabelColor
+        text: "<b>" + label + "</b>  <font color='" + root.planValueColor + "'>" + value + "</font>"
+    }
+
     component LabButton: Rectangle {
         id: btn
         required property string icon
@@ -92,7 +101,25 @@ Rectangle {
                               shotData.profileName || "", shotData.id)
     }
 
-    Component.onCompleted: refreshShots()
+    // Same suggestion the Genius Grind widget shows.
+    readonly property var _activeBag: {
+        const bags = BagService.bags
+        const activeId = Number(BagService.activeBagId)
+        for (let i = 0; i < bags.length; ++i) {
+            if (Number(bags[i].id) === activeId) return bags[i]
+        }
+        return null
+    }
+    readonly property GrindSuggestionRequest geniusRequest: GrindSuggestionRequest {
+        active: root._activeBag !== null
+        packageId: EquipmentService.activePackageId
+        roaster: String(root._activeBag ? root._activeBag.roasterName || "" : "")
+        coffee: String(root._activeBag ? root._activeBag.coffeeName || "" : "")
+        roastDate: String(root._activeBag ? root._activeBag.roastDate || "" : "")
+        profileTitle: String(ProfileService.currentProfileSummary.title || "")
+    }
+
+    Component.onCompleted: { BagService.requestInventory(); refreshShots() }
 
     Connections {
         target: HistoryService
@@ -117,7 +144,7 @@ Rectangle {
     // Blocks the idle page's own layout underneath from taking touches.
     MouseArea { anchors.fill: parent }
 
-    readonly property real leftWidth: width * 0.2
+    readonly property real leftWidth: width * 0.22
 
     // ---------------- Left column ----------------
     readonly property color planLabelColor: Theme.textColor
@@ -131,7 +158,8 @@ Rectangle {
         width: root.leftWidth
         anchors.margins: Theme.spacingMedium
         anchors.topMargin: Theme.statusBarHeight + Theme.spacingSmall
-        spacing: Theme.spacingMedium
+        spacing: Theme.spacingSmall
+        clip: true
 
         // "Next Shot" / "Current Shot", with a chef's hat when following a recipe
         // and a compass when not.
@@ -161,14 +189,9 @@ Rectangle {
         }
 
         // Scale readout: tap to tare.
-        Text {
-            id: scaleText
-            textFormat: Text.StyledText
-            font: Theme.subtitleFont
-            color: root.planLabelColor
-            text: "<b>" + TranslationManager.translate("lab.home.scale", "SCALE") + "</b>  <font color='"
-                  + root.planValueColor + "'>" + (ScaleDevice && ScaleDevice.connected
-                      ? Number(MachineState.scaleWeight || 0).toFixed(1) + "g" : "--") + "</font>"
+        ValueLine {
+            label: TranslationManager.translate("lab.home.scale", "SCALE")
+            value: ScaleDevice && ScaleDevice.connected ? Number(MachineState.scaleWeight || 0).toFixed(1) + "g" : "--"
             AccessibleTapHandler {
                 anchors.fill: parent
                 accessibleName: TranslationManager.translate("lab.home.tare", "Tare scale")
@@ -176,26 +199,24 @@ Rectangle {
             }
         }
 
-        // Grind for the next shot: tap opens the existing grind picker.
-        LayoutBarZone {
-            zoneName: "labGrind"
-            items: [{ type: "grindQuickSelect", id: "lab-grind" }]
-            alignment: "left"
-            itemSize: "compact"
-            zoneScale: 0.9
-            Layout.fillWidth: true
-            Layout.maximumWidth: root.leftWidth
+        // Grind for the next shot. The existing grind control sits invisibly on top,
+        // so a tap opens its usual picker.
+        ValueLine {
+            label: TranslationManager.translate("lab.home.grind", "GRIND")
+            value: RecipeContext.preferences.dyeGrinderSetting || "–"
+            LayoutBarZone {
+                anchors.fill: parent
+                opacity: 0.001
+                zoneName: "labGrind"
+                items: [{ type: "grindQuickSelect", id: "lab-grind" }]
+                alignment: "left"
+                itemSize: "compact"
+            }
         }
 
-        LayoutBarZone {
-            zoneName: "labGenius"
-            items: [{ type: "geniusGrind", id: "lab-genius" }]
-            alignment: "left"
-            itemSize: "compact"
-            zoneScale: 0.9
-            Layout.fillWidth: true
-            Layout.maximumWidth: root.leftWidth
-            clip: true
+        ValueLine {
+            label: TranslationManager.translate("lab.home.genius", "GENIUS GRIND")
+            value: String(root.geniusRequest.suggestion.setting || "") || "—"
         }
 
         // The shown shot's summary, with the AI microphone.
@@ -276,41 +297,55 @@ Rectangle {
                                : scaleOk ? TranslationManager.translate("lab.home.connected", "Machine and scale connected")
                                : TranslationManager.translate("lab.home.noScale", "Machine connected, scale not connected")
 
+                Canvas {
+                    anchors.fill: parent
+                    readonly property color leftColor: !statusDot.machineOk || !statusDot.scaleOk ? Theme.errorColor : Theme.successColor
+                    readonly property color rightColor: statusDot.machineOk ? Theme.successColor : Theme.errorColor
+                    onLeftColorChanged: requestPaint()
+                    onRightColorChanged: requestPaint()
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        const r = Math.min(width, height) / 2
+                        ctx.reset()
+                        ctx.fillStyle = leftColor
+                        ctx.beginPath(); ctx.moveTo(r, r); ctx.arc(r, r, r - 1, Math.PI / 2, Math.PI * 1.5); ctx.closePath(); ctx.fill()
+                        ctx.fillStyle = rightColor
+                        ctx.beginPath(); ctx.moveTo(r, r); ctx.arc(r, r, r - 1, -Math.PI / 2, Math.PI / 2); ctx.closePath(); ctx.fill()
+                    }
+                }
+                // Blue flash for low water.
                 Rectangle {
                     anchors.fill: parent
                     radius: width / 2
-                    border.color: Theme.textColor
-                    border.width: Theme.scaled(2)
-                    clip: true
-                    color: !statusDot.machineOk ? Theme.errorColor : Theme.successColor
-                    // Left half red while the scale is missing.
-                    Rectangle {
-                        visible: statusDot.machineOk && !statusDot.scaleOk && !statusDot.waterLow
-                        anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
-                        width: parent.width / 2
-                        color: Theme.errorColor
-                    }
-                    // Blue flash for low water.
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: width / 2
-                        color: Theme.waterLevelColor
-                        visible: statusDot.waterLow
-                        SequentialAnimation on opacity {
-                            running: statusDot.waterLow
-                            loops: Animation.Infinite
-                            NumberAnimation { to: 0.2; duration: 500 }
-                            NumberAnimation { to: 1.0; duration: 500 }
-                        }
+                    color: Theme.waterLevelColor
+                    visible: statusDot.waterLow
+                    SequentialAnimation on opacity {
+                        running: statusDot.waterLow
+                        loops: Animation.Infinite
+                        NumberAnimation { to: 0.2; duration: 500 }
+                        NumberAnimation { to: 1.0; duration: 500 }
                     }
                 }
             }
 
-            LayoutBarZone {
-                zoneName: "labBottomLeft"
-                items: [{ type: "sleep", id: "lab-sleep" }]
-                alignment: "left"
-                zoneScale: 0.7
+            Rectangle {
+                Layout.preferredWidth: Theme.scaled(44)
+                Layout.preferredHeight: Theme.scaled(44)
+                radius: width / 2
+                color: Theme.cardBackgroundColor
+                Image {
+                    anchors.centerIn: parent
+                    source: "qrc:/icons/sleep.svg"
+                    sourceSize.height: Theme.scaled(26)
+                    Accessible.ignored: true
+                    layer.enabled: true
+                    layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
+                }
+                AccessibleTapHandler {
+                    anchors.fill: parent
+                    accessibleName: TranslationManager.translate("lab.home.sleep", "Sleep")
+                    onAccessibleClicked: LayoutActions.execute(LayoutActions.sleepButtonAction(), {})
+                }
             }
 
             Item { Layout.fillWidth: true }
@@ -340,18 +375,25 @@ Rectangle {
     // ---------------- Main column ----------------
     ColumnLayout {
         id: mainColumn
-        anchors.left: leftColumn.right
+        anchors.left: parent.left
+        anchors.leftMargin: root.leftWidth + Theme.spacingMedium * 2
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.margins: Theme.spacingMedium
+        anchors.rightMargin: Theme.spacingMedium
+        anchors.bottomMargin: Theme.spacingMedium
         anchors.topMargin: Theme.statusBarHeight + Theme.spacingSmall
         spacing: Theme.spacingSmall
 
         // Shot plan: profile and bean, then grind, dose, yield and temperature.
         // Tap to change them in Brew Settings.
-        Column {
+        Item {
             Layout.fillWidth: true
+            Layout.preferredHeight: planColumn.implicitHeight
+
+        Column {
+            id: planColumn
+            width: parent.width
             spacing: Theme.scaled(2)
 
             function part(label: string, value: string): string {
@@ -393,6 +435,7 @@ Rectangle {
                                     Number(root.brewTemperature()).toFixed(1) + "°C")
             }
 
+        }
             AccessibleTapHandler {
                 anchors.fill: parent
                 accessibleName: TranslationManager.translate("lab.plan.edit", "Edit shot plan")
@@ -414,8 +457,6 @@ Rectangle {
             LabButton { icon: "qrc:/icons/flush.svg"; label: TranslationManager.translate("lab.home.flush", "Flush"); onActivated: AppShell.flushRequested() }
         }
 
-        Item { Layout.preferredHeight: Theme.spacingSmall }
-
         // Graph area: history when idle; EspressoPage draws the live shot over it.
         Rectangle {
             id: graphArea
@@ -426,8 +467,8 @@ Rectangle {
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: Theme.spacingSmall
-                spacing: Theme.spacingSmall
+                anchors.margins: Theme.scaled(4)
+                spacing: 0
                 visible: !root.liveMode
 
                 Text {
@@ -525,6 +566,26 @@ Rectangle {
                         }
                     }
 
+                    // Grey oval grips between the time numbers: drag the graph to change shot.
+                    Row {
+                        visible: root.shotIds.length > 1
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: Theme.scaled(4)
+                        x: homeGraph.plotArea.x + homeGraph.plotArea.width * 0.03
+                        width: homeGraph.plotArea.width * 0.94
+                        spacing: width * 0.08
+                        Repeater {
+                            model: 5
+                            Rectangle {
+                                width: parent.width * 0.12
+                                height: Theme.scaled(14)
+                                radius: height / 2
+                                color: Theme.textSecondaryColor
+                                opacity: 0.35
+                            }
+                        }
+                    }
+
                     DragHandler {
                         id: swipeDrag
                         target: null
@@ -538,17 +599,6 @@ Rectangle {
                         onTapped: if (root.shotData && root.shotData.id)
                                       AppShell.shotDetailRequested(root.shotData.id, root.shotIds)
                     }
-                }
-
-                // A subtle grip showing the graph can be swiped.
-                Rectangle {
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: Theme.scaled(60)
-                    Layout.preferredHeight: Theme.scaled(4)
-                    radius: height / 2
-                    color: Theme.textSecondaryColor
-                    opacity: 0.4
-                    visible: root.shotIds.length > 1
                 }
 
                 GraphChipRow {
