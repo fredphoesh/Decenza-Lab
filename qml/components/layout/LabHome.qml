@@ -9,6 +9,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Effects
 import Decenza
+import QtCore as QC
 
 Rectangle {
     id: root
@@ -197,12 +198,44 @@ Rectangle {
     property string _aiOpenRequest: ""
     property bool aiAsking: false
     property bool aiTyping: false
+    property int _aiShotId: 0
+    QC.Settings {
+        id: aiStore
+        category: "labAi"
+        property string answers: "{}"
+    }
+    function storedAnswer(id: int): string {
+        try { return JSON.parse(aiStore.answers)[String(id)] || "" } catch (e) { return "" }
+    }
+    function storeAnswer(id: int, text: string): void {
+        let map = {}
+        try { map = JSON.parse(aiStore.answers) } catch (e) {}
+        map[String(id)] = text
+        aiStore.answers = JSON.stringify(map)
+    }
+    // Shown as plain text: drop code blocks and markdown emphasis.
+    function cleanAnswer(text: string): string {
+        return text.replace(/```[\s\S]*?```/g, "").replace(/\*\*/g, "").replace(/\n{3,}/g, "\n\n").trim()
+    }
+    function closeQuestion(): void {
+        aiTyping = false
+        questionField.focus = false
+        Keyboard.hide()
+    }
+    TapHandler {
+        enabled: root.aiTyping
+        onTapped: (eventPoint, button) => {
+            const p = questionBox.mapFromItem(root, eventPoint.position)
+            if (!questionBox.contains(p)) root.closeQuestion()
+        }
+    }
     function askAi(question: string): void {
         if (!ShotReviewActions.aiConfigured) { AppShell.aiSettingsRequested(); return }
         if (!shotData || !shotData.id || question.trim() === "") return
-        aiTyping = false
+        closeQuestion()
         aiAnswer = ""
         aiAsking = true
+        _aiShotId = shotData.id
         aiPendingQuestion = question
         _aiOpenRequest = ConversationSession.request("openShot", {
             shot: { tasteBalance: shotData.tasteBalance || "", tasteBody: shotData.tasteBody || "",
@@ -216,6 +249,7 @@ Rectangle {
         aiTyping = true
         questionField.text = ""
         questionField.forceActiveFocus()
+        Keyboard.show()
     }
     Connections {
         target: ConversationSession
@@ -229,8 +263,10 @@ Rectangle {
         function onStateChanged() {
             const reply = ConversationSession.state.lastResponse || ""
             if (root.aiAsking && reply !== "" && !ConversationSession.busy) {
-                root.aiAnswer = reply
                 root.aiAsking = false
+                root.storeAnswer(root._aiShotId, root.cleanAnswer(reply))
+                if (root.shotData && root.shotData.id === root._aiShotId)
+                    root.aiAnswer = root.cleanAnswer(reply)
             }
         }
     }
@@ -273,8 +309,8 @@ Rectangle {
             if (shotId === root._neighbourShotId) { root.neighbourData = shot; return }
             if (shotId !== root._pendingShotId) return
             root.shotData = shot
-            root.aiAnswer = ""
-            root.aiTyping = false
+            root.aiAnswer = root.storedAnswer(Number(shot.id || 0))
+            if (root.aiTyping) root.closeQuestion()
         }
     }
 
@@ -417,33 +453,38 @@ Rectangle {
                             layer.enabled: true
                             layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
                             TapHandler {
-                                onSingleTapped: root.startAiQuestion()
-                                onDoubleTapped: root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"))
+                                onTapped: (eventPoint, button) => {
+                                    if (tapCount >= 2) {
+                                        micSingle.stop()
+                                        root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"))
+                                    } else {
+                                        micSingle.restart()
+                                    }
+                                }
+                            }
+                            // Gesture disambiguation: a single tap only counts once no second tap follows.
+                            Timer {
+                                id: micSingle
+                                interval: Application.styleHints.mouseDoubleClickInterval
+                                onTriggered: root.startAiQuestion()
                             }
                             Accessible.role: Accessible.Button
                             Accessible.name: TranslationManager.translate("lab.home.askAi", "Ask AI about this shot")
                             Accessible.focusable: true
                             Accessible.onPressAction: root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"))
                         }
-                        StyledTextField {
-                            id: questionField
-                            width: summaryColumn.width
-                            visible: root.aiTyping
-                            placeholderText: TranslationManager.translate("lab.ai.askPlaceholder", "Ask about this shot…")
-                            font.pixelSize: 14 * root.u
-                            onAccepted: { Keyboard.commit(); root.askAi(text) }
-                        }
                         Text {
                             width: summaryColumn.width
                             visible: root.aiAsking || root.aiAnswer !== ""
                             wrapMode: Text.Wrap
-                            text: root.aiAsking ? TranslationManager.translate("lab.ai.thinking", "Thinking…") : root.aiAnswer
+                            text: root.aiAsking ? TranslationManager.translate("lab.ai.waiting", "Asking the AI — one moment…") : root.aiAnswer
                             font.family: Theme.bodyFont.family
                             font.pixelSize: 14 * root.u
                             color: Theme.textColor
                         }
                         Repeater {
-                            model: root.shotData && root.shotData.summaryLines ? root.shotData.summaryLines : []
+                            model: root.aiAsking || root.aiAnswer !== "" ? []
+                                   : root.shotData && root.shotData.summaryLines ? root.shotData.summaryLines : []
                             delegate: Text {
                                 required property var modelData
                                 width: summaryColumn.width
@@ -453,6 +494,35 @@ Rectangle {
                                 font.pixelSize: (modelData.type === "verdict" ? 15 : 13) * root.u
                                 color: modelData.type === "verdict" ? Theme.textColor : Theme.textSecondaryColor
                             }
+                        }
+                    }
+                }
+
+                // Typing a question: the whole box becomes the text field.
+                Rectangle {
+                    id: questionBox
+                    anchors.fill: parent
+                    visible: root.aiTyping
+                    color: Theme.surfaceColor
+                    radius: parent.radius
+                    TextEdit {
+                        id: questionField
+                        anchors.fill: parent
+                        anchors.margins: 10 * root.u
+                        wrapMode: TextEdit.Wrap
+                        color: Theme.textColor
+                        font.family: Theme.bodyFont.family
+                        font.pixelSize: 16 * root.u
+                        Accessible.role: Accessible.EditableText
+                        Accessible.name: TranslationManager.translate("lab.ai.askPlaceholder", "Ask about this shot…")
+                        Keys.onReturnPressed: { Keyboard.commit(); root.askAi(text) }
+                        Text {
+                            visible: questionField.text === ""
+                            text: TranslationManager.translate("lab.ai.askHint", "Ask about this shot, then press Enter…")
+                            color: Theme.textSecondaryColor
+                            font: questionField.font
+                            width: parent.width
+                            wrapMode: Text.Wrap
                         }
                     }
                 }
@@ -713,7 +783,7 @@ Rectangle {
                                 const canGo = root._neighbourIndex >= 0 && root._neighbourIndex < root.shotIds.length
                                               && (dx < 0) === (root._neighbourIndex > root.currentIndex)
                                 if (Math.abs(dx) > width / 5 && canGo) {
-                                    slideAnim.to = dx < 0 ? -width : width
+                                    slideAnim.to = (dx < 0 ? -1.5 : 1.5) * width
                                 } else {
                                     slideAnim.to = 0
                                 }
@@ -745,14 +815,14 @@ Rectangle {
                             ShotGraphFor {
                                 width: swipeArea.width
                                 height: swipeArea.height
-                                x: slide.x + (root._neighbourIndex > root.currentIndex ? swipeArea.width : -swipeArea.width)
+                                x: slide.x + (root._neighbourIndex > root.currentIndex ? 1.5 : -1.5) * swipeArea.width
                                 visible: slide.x !== 0 && root._neighbourIndex >= 0
                                 shot: root.neighbourData
                             }
 
                             NumberAnimation {
                                 id: slideAnim
-                                target: slide; property: "x"; duration: 220; easing.type: Easing.OutCubic
+                                target: slide; property: "x"; duration: 280; easing.type: Easing.OutCubic
                                 onFinished: {
                                     if (slide.x !== 0) {
                                         root.currentIndex = root._neighbourIndex

@@ -906,7 +906,7 @@ QtObject {
     readonly property color textSecondaryOnBackgroundColor: textSecondaryColor
     // All five run through _readableOnPage — see the note above primaryColor.
     property color accentColor: _c("accentColor", _readableOnPage(Settings.theme.customThemeColors.accentColor || "#e94560"))
-    property color successColor: _c("successColor", _readableOnPage(Settings.theme.customThemeColors.successColor || "#00cc6d"))
+    property color successColor: _c("successColor", Settings.theme.customThemeColors.successColor ? _readableOnPage(Settings.theme.customThemeColors.successColor) : "#00cc6d")
     property color warningColor: _c("warningColor", _readableOnPage(Settings.theme.customThemeColors.warningColor || "#ffaa00"))
     property color highlightColor: _c("highlightColor", _readableOnPage(Settings.theme.customThemeColors.highlightColor || "#ffaa00"))
     property color errorColor: _c("errorColor", _readableOnPage(Settings.theme.customThemeColors.errorColor || "#ff4444"))
@@ -959,7 +959,7 @@ QtObject {
     }
 
     // Chart line colors
-    property color pressureColor: _c("pressureColor", Settings.theme.customThemeColors.pressureColor || "#18c37e")
+    property color pressureColor: _c("pressureColor", Settings.theme.customThemeColors.pressureColor || "#00cc6d")
     property color pressureGoalColor: _c("pressureGoalColor", Settings.theme.customThemeColors.pressureGoalColor || "#69fdb3")
     property color flowColor: _c("flowColor", Settings.theme.customThemeColors.flowColor || "#4e85f4")
     property color flowGoalColor: _c("flowGoalColor", Settings.theme.customThemeColors.flowGoalColor || "#7aaaff")
