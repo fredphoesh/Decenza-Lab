@@ -102,7 +102,7 @@ jobs:
               const source = Buffer.from(data.content, 'base64').toString('utf8');
               const version = source.match(/project\(Decenza\s+VERSION\s+(\d+\.\d+\.\d+)\b/);
               if (!version) throw new Error('Cannot determine the publishing version');
-              tag = `v${version[1]}`;
+              tag = version[1];  // Decenza-Lab: its release tag has no leading v
             }
             try {
               await github.rest.repos.getReleaseByTag({ ...context.repo, tag });
@@ -657,7 +657,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
           else
-            TAG="v${VERSION}"
+            TAG="${VERSION}"
           fi
 
           echo "Uploading to release: $TAG"
