@@ -4323,16 +4323,22 @@ int main(int argc, char *argv[])
         }
     }
 
-    // Decenza-Lab layout check: with DECENZA_LAB_SCREENSHOT=<png> the window is sized
-    // like the tablet, grabbed after start-up, and the app quits. CI tooling only.
-    if (const QByteArray shotPath = qgetenv("DECENZA_LAB_SCREENSHOT"); !shotPath.isEmpty()
+    // Decenza-Lab layout check: with DECENZA_LAB_SCREENSHOT=<dir> the window is sized
+    // like the tablet; a simulated shot is started, then idle, live and after-shot
+    // pictures are saved and the app quits. CI tooling only.
+    if (const QByteArray shotDir = qgetenv("DECENZA_LAB_SCREENSHOT"); !shotDir.isEmpty()
         && !engine.rootObjects().isEmpty()) {
         if (auto* shotWindow = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst())) {
             shotWindow->resize(2000, 1200);
-            QTimer::singleShot(20000, shotWindow, [shotWindow, shotPath]() {
-                shotWindow->grabWindow().save(QString::fromLocal8Bit(shotPath));
-                QCoreApplication::exit(0);
-            });
+            const QString dir = QString::fromLocal8Bit(shotDir);
+            const auto grab = [shotWindow, dir](const QString& name) {
+                shotWindow->grabWindow().save(dir + QLatin1Char('/') + name);
+            };
+            QTimer::singleShot(12000, shotWindow, [grab]() { grab(QStringLiteral("1-idle.png")); });
+            QTimer::singleShot(14000, &de1Device, [&de1Device]() { de1Device.startEspresso(); });
+            QTimer::singleShot(30000, shotWindow, [grab]() { grab(QStringLiteral("2-live.png")); });
+            QTimer::singleShot(90000, shotWindow, [grab]() { grab(QStringLiteral("3-after.png")); });
+            QTimer::singleShot(92000, shotWindow, []() { QCoreApplication::exit(0); });
         }
     }
 

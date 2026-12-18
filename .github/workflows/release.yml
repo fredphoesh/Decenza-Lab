@@ -1730,8 +1730,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           sudo apt-get install -y -qq xvfb > /dev/null
-          mkdir -p labshots
-          DECENZA_LAB_SCREENSHOT="$PWD/labshots/home.png" timeout 180 \
+          mkdir -p labshots ~/.config/DecentEspresso
+          printf 'firstRunComplete=true\n\n[developer]\nsimulationMode=true\n' > ~/.config/DecentEspresso/Decenza.conf
+          DECENZA_LAB_SCREENSHOT="$PWD/labshots" timeout 240 \
             xvfb-run -a -s "-screen 0 2000x1200x24" build/bin/Decenza > labshots/run.log 2>&1 || true
           cd labshots
           git init -q && git add -A
