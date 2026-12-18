@@ -98,7 +98,7 @@ Item {
         frameMarkerColor: Theme.frameMarkerColor
         portalEcColor: Theme.portalEcColor
         portalTemperatureColor: Theme.portalTemperatureColor
-        timeAxisTitle: TranslationManager.translate("graph.axis.time", "Time (s)")
+        timeAxisTitle: ""  // Decenza-Lab: no axis titles
         weightAxisAnnouncement: TranslationManager.translate(
             "graph.rightAxisModeWeight", "Right axis: Weight. Tap for Temperature")
         flowAxisAnnouncement: TranslationManager.translate(

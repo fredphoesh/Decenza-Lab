@@ -4336,7 +4336,7 @@ int main(int argc, char *argv[])
             };
             QTimer::singleShot(12000, shotWindow, [grab]() { grab(QStringLiteral("1-idle.png")); });
             QTimer::singleShot(14000, &de1Device, [&de1Device]() { de1Device.startEspresso(); });
-            QTimer::singleShot(30000, shotWindow, [grab]() { grab(QStringLiteral("2-live.png")); });
+            QTimer::singleShot(24000, shotWindow, [grab]() { grab(QStringLiteral("2-live.png")); });
             QTimer::singleShot(90000, shotWindow, [grab]() { grab(QStringLiteral("3-after.png")); });
             QTimer::singleShot(92000, shotWindow, []() { QCoreApplication::exit(0); });
         }

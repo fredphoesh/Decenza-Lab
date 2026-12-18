@@ -615,9 +615,9 @@ T.Page {
             id: espressoStopButton
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: infoBar.top
-            anchors.bottomMargin: Theme.scaled(20)
-            width: Theme.scaled(200)
-            height: Theme.scaled(60)
+            anchors.bottomMargin: espressoPage.labFullScreen ? Theme.scaled(20) : Theme.scaled(4)
+            width: Theme.scaled(espressoPage.labFullScreen ? 200 : 140)
+            height: Theme.scaled(espressoPage.labFullScreen ? 60 : 40)
             visible: DE1Device.isHeadless
             radius: Theme.cardRadius
             color: stopTapHandler.isPressed ? Qt.darker(Theme.errorColor, 1.2) : Theme.errorColor
@@ -787,7 +787,7 @@ T.Page {
                     Text {
                         text: MachineState.shotTime.toFixed(1) + "s"
                         color: Theme.textColor
-                        font.pixelSize: Theme.scaled(28)
+                        font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
                         font.weight: Font.Bold
                         Accessible.ignored: true
                     }
@@ -830,7 +830,7 @@ T.Page {
                     Text {
                         text: DE1Device.pressure.toFixed(1)
                         color: Theme.pressureColor
-                        font.pixelSize: Theme.scaled(28)
+                        font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -874,7 +874,7 @@ T.Page {
                     Text {
                         text: DE1Device.flow.toFixed(1)
                         color: Theme.flowColor
-                        font.pixelSize: Theme.scaled(28)
+                        font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -913,7 +913,7 @@ T.Page {
                     Text {
                         text: Theme.cToDisplay(DE1Device.temperature).toFixed(1)
                         color: Theme.temperatureColor
-                        font.pixelSize: Theme.scaled(28)
+                        font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -939,7 +939,7 @@ T.Page {
                     Text {
                         text: MachineState.smoothedScaleFlowRate.toFixed(1)
                         color: Theme.weightFlowColor
-                        font.pixelSize: Theme.scaled(28)
+                        font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -991,7 +991,7 @@ T.Page {
                         Text {
                             text: weightVolumeColumn.currentValue.toFixed(1)
                             color: weightVolumeColumn.displayColor
-                            font.pixelSize: Theme.scaled(28)
+                            font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
                             font.weight: Font.Medium
                             Accessible.ignored: true
                         }
@@ -1001,7 +1001,7 @@ T.Page {
                                 ? "1:" + ProfileManager.brewByRatio.toFixed(1) + " (" + MachineState.targetWeight.toFixed(0) + "g)"
                                 : "/ " + weightVolumeColumn.targetValue.toFixed(0) + " " + weightVolumeColumn.unit
                             color: Theme.textSecondaryColor
-                            font.pixelSize: Theme.scaled(28)
+                            font.pixelSize: Theme.scaled(espressoPage.labFullScreen ? 28 : 22)
                             Accessible.ignored: true
                         }
                     }
@@ -1009,7 +1009,7 @@ T.Page {
                     RowLayout {
                         visible: espressoPage.showStats
                         Layout.fillWidth: true
-                        Layout.minimumWidth: Theme.scaled(200)
+                        Layout.minimumWidth: Theme.scaled(130)
                         spacing: Theme.spacingSmall
 
                         ProgressBar {
