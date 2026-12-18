@@ -495,7 +495,7 @@ Item {
             // migration (PR Kulitorum/Decenza#1146) carried this over as a Text positioned off `plotArea`
             // bottom-right, which floated it ON TOP of the plot, over any trace running
             // along the bottom.
-            titleText: TranslationManager.translate("graph.timeAxis", "Time (s)")
+            titleText: ""  // Decenza-Lab: no axis titles
         }
 
         ValueAxis {
@@ -509,8 +509,7 @@ Item {
             // Pressure-only once a multiplier is active: the flow family no longer reads
             // against this axis. It is also the only sign of an active multiplier that
             // survives into a screenshot.
-            titleText: !chart.showLabels ? ""
-                                         : (chart.flowMultiplier === 1 ? "bar / mL/s" : "bar")
+            titleText: ""  // Decenza-Lab: no axis titles
         }
 
         // === MAIN-AXIS DATA LINES (Qt Graphs native series) ===

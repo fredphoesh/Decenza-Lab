@@ -27,7 +27,7 @@ QtObject {
     property color frameMarkerColor: "#ffffff"
     property color portalEcColor: "#26d7bb"
     property color portalTemperatureColor: "#dd83ff"
-    property string timeAxisTitle: "Time (s)"
+    property string timeAxisTitle: ""  // Decenza-Lab: no axis titles
     property string weightAxisAnnouncement: "Right axis: Weight. Tap for Temperature"
     property string flowAxisAnnouncement: "Right axis: Flow. Tap for Weight"
     property string temperatureAxisAnnouncement: "Right axis: Temperature. Tap for Flow"

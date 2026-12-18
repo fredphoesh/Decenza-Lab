@@ -187,7 +187,7 @@ Item {
             // mapped through a shrunken range, so this axis is true for pressure alone —
             // and this title is the only marker of that visible in a screenshot, which is
             // how graphs arrive in bug reports.
-            titleText: chart.flowMultiplier === 1 ? "bar / mL·g/s" : "bar"
+            titleText: ""  // Decenza-Lab: no axis titles
         }
 
         // === DASHED GOAL CURVES AND MARKER LINES ===

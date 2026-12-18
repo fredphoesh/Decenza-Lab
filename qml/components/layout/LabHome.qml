@@ -27,50 +27,6 @@ Rectangle {
 
     color: Theme.backgroundColor
 
-    component StepButton: Rectangle {
-        id: sb
-        required property int dir
-        required property string label
-        signal stepped(int dir)
-        Layout.preferredWidth: Theme.scaled(52)
-        Layout.preferredHeight: Theme.scaled(52)
-        radius: Theme.cardRadius
-        color: Theme.cardBackgroundColor
-        border.color: Theme.borderColor
-        Text {
-            anchors.centerIn: parent
-            text: sb.dir > 0 ? "+" : "−"
-            color: Theme.textColor
-            font.pixelSize: Theme.scaled(30)
-            Accessible.ignored: true
-        }
-        AccessibleTapHandler {
-            anchors.fill: parent
-            accessibleName: sb.label + (sb.dir > 0 ? " +" : " −")
-            onAccessibleClicked: sb.stepped(sb.dir)
-        }
-    }
-
-    component AdjustRow: RowLayout {
-        id: adj
-        required property string label
-        signal step(int dir)
-        Layout.fillWidth: true
-        Layout.maximumWidth: root.leftWidth
-        spacing: Theme.spacingSmall
-        opacity: enabled ? 1.0 : 0.4
-
-        StepButton { dir: -1; label: adj.label; onStepped: d => adj.step(d) }
-        Text {
-            Layout.fillWidth: true
-            horizontalAlignment: Text.AlignHCenter
-            text: adj.label
-            color: Theme.textColor
-            font: Theme.bodyFont
-        }
-        StepButton { dir: 1; label: adj.label; onStepped: d => adj.step(d) }
-    }
-
     component LabButton: Rectangle {
         id: btn
         required property string icon
@@ -127,43 +83,13 @@ Rectangle {
                                                     : ProfileManager.profileTargetTemperature
     }
 
-    // Dose/yield/grind go through the same read-then-apply path as Brew Settings.
-    property string _brewRequestId: ""
-    property var _brewDelta: ({})
-    function adjustBrew(doseDelta: real, yieldDelta: real): void { requestBrewChange({ dose: doseDelta, yield: yieldDelta, grind: 0 }) }
-    function adjustGrind(dir: int): void { requestBrewChange({ dose: 0, yield: 0, grind: 0.5 * dir }) }
-    function requestBrewChange(delta: var): void {
-        if (_brewRequestId !== "") return
-        _brewDelta = delta
-        _brewRequestId = MachineControlService.requestBrewSettings()
-    }
-    function applyBrewSnapshot(snapshot: var): void {
-        const d = _brewDelta
-        let grind = snapshot.grindSetting || ""
-        if (d.grind !== 0) {
-            const g = parseFloat(grind)
-            if (!isNaN(g)) grind = String(Math.max(0, Math.round((g + d.grind) * 10) / 10))
-        }
-        const dose = Math.max(0, Number(snapshot.doseG || 0) + d.dose)
-        const yieldG = Math.max(0, ProfileManager.targetWeight + d.yield)
-        MachineControlService.applyBrewSettings(snapshot.revision, {
-            doseG: Math.round(dose * 10) / 10,
-            grindSetting: grind,
-            grindRpm: Number(snapshot.grindRpm || 0),
-            yieldMode: "weight",
-            yieldValue: Math.round(yieldG * 10) / 10,
-            temperatureC: snapshot.hasTemperatureOverride ? Number(snapshot.temperatureC || 0)
-                                                          : Number(snapshot.profileTemperatureC || 0)
-        }, SteamService.state.controlContextId)
-    }
-
-    Connections {
-        target: MachineControlService
-        function onCompleted(requestId, operation, success, message, result) {
-            if (requestId !== root._brewRequestId) return
-            root._brewRequestId = ""
-            if (success && result.snapshot) root.applyBrewSnapshot(result.snapshot)
-        }
+    // AI: needs a provider set up; otherwise go to the AI settings.
+    function openAi(askNow: bool): void {
+        if (!ShotReviewActions.aiConfigured) { AppShell.aiSettingsRequested(); return }
+        if (!shotData || !shotData.id) return
+        const overlay = aiLoader.ensure() as ConversationOverlay
+        overlay?.openWithShot(shotData, shotData.beanBrand || "", shotData.beanType || "",
+                              shotData.profileName || "", shotData.id)
     }
 
     Component.onCompleted: refreshShots()
@@ -194,6 +120,9 @@ Rectangle {
     readonly property real leftWidth: width * 0.2
 
     // ---------------- Left column ----------------
+    readonly property color planLabelColor: Theme.textColor
+    readonly property color planValueColor: Theme.warningColor
+
     ColumnLayout {
         id: leftColumn
         anchors.left: parent.left
@@ -204,49 +133,58 @@ Rectangle {
         anchors.topMargin: Theme.statusBarHeight + Theme.spacingSmall
         spacing: Theme.spacingMedium
 
-        Rectangle {
-            Layout.preferredWidth: Theme.scaled(48)
-            Layout.preferredHeight: Theme.scaled(48)
-            radius: Theme.cardRadius
-            color: Theme.cardBackgroundColor
+        // "Next Shot" / "Current Shot", with a chef's hat when following a recipe
+        // and a compass when not.
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spacingMedium
+            Text {
+                text: root.liveMode ? TranslationManager.translate("lab.home.currentShot", "Current Shot")
+                                    : TranslationManager.translate("lab.home.nextShot", "Next Shot")
+                color: Theme.textColor
+                font.family: Theme.titleFont.family
+                font.pixelSize: Theme.scaled(30)
+                font.bold: true
+            }
             Image {
-                anchors.centerIn: parent
-                source: "qrc:/icons/settings.svg"
-                sourceSize.height: Theme.scaled(28)
-                Accessible.ignored: true
+                Layout.preferredWidth: Theme.scaled(36)
+                Layout.preferredHeight: Theme.scaled(36)
+                source: Theme.emojiToImage(RecipeService.activeRecipeId >= 0 ? "🧑‍🍳" : "🧭")
+                sourceSize.height: Theme.scaled(36)
+                fillMode: Image.PreserveAspectFit
+                Accessible.name: RecipeService.activeRecipeId >= 0
+                                 ? TranslationManager.translate("lab.home.fromRecipe", "Following a recipe")
+                                 : TranslationManager.translate("lab.home.noRecipe", "Not following a recipe")
                 layer.enabled: true
                 layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
             }
+        }
+
+        // Scale readout: tap to tare.
+        Text {
+            id: scaleText
+            textFormat: Text.StyledText
+            font: Theme.subtitleFont
+            color: root.planLabelColor
+            text: "<b>" + TranslationManager.translate("lab.home.scale", "SCALE") + "</b>  <font color='"
+                  + root.planValueColor + "'>" + (ScaleDevice && ScaleDevice.connected
+                      ? Number(MachineState.scaleWeight || 0).toFixed(1) + "g" : "--") + "</font>"
             AccessibleTapHandler {
                 anchors.fill: parent
-                accessibleName: TranslationManager.translate("lab.home.settings", "Settings")
-                onAccessibleClicked: AppShell.settingsRequested("")
+                accessibleName: TranslationManager.translate("lab.home.tare", "Tare scale")
+                onAccessibleClicked: SteamService.request("tare", {}, SteamService.state.controlContextId)
             }
         }
 
-        // − Name + adjusters. Values show in the shot plan next to "Next Shot".
-        // Before a shot all four change the plan; during a shot only yield can
-        // change (the machine takes the new weight target live).
-        AdjustRow {
-            label: TranslationManager.translate("lab.home.grind", "Grind")
-            enabled: !root.liveMode
-            onStep: dir => root.adjustGrind(dir)
-        }
-        AdjustRow {
-            label: TranslationManager.translate("lab.home.dose", "Dose")
-            enabled: !root.liveMode
-            onStep: dir => root.adjustBrew(0.1 * dir, 0)
-        }
-        AdjustRow {
-            label: TranslationManager.translate("lab.home.yield", "Yield")
-            onStep: dir => root.liveMode
-                    ? MachineControlService.bumpTargetWeight(MachineState.controlContextId, dir)
-                    : root.adjustBrew(0, dir)
-        }
-        AdjustRow {
-            label: TranslationManager.translate("lab.home.temp", "Temp")
-            enabled: !root.liveMode
-            onStep: dir => HomePresetActions.applyTemperatureOverride(root.brewTemperature() + dir)
+        // Grind for the next shot: tap opens the existing grind picker.
+        LayoutBarZone {
+            zoneName: "labGrind"
+            items: [{ type: "grindQuickSelect", id: "lab-grind" }]
+            alignment: "left"
+            itemSize: "compact"
+            zoneScale: 0.9
+            Layout.fillWidth: true
+            Layout.maximumWidth: root.leftWidth
         }
 
         LayoutBarZone {
@@ -254,13 +192,13 @@ Rectangle {
             items: [{ type: "geniusGrind", id: "lab-genius" }]
             alignment: "left"
             itemSize: "compact"
-            zoneScale: 0.6
+            zoneScale: 0.9
             Layout.fillWidth: true
             Layout.maximumWidth: root.leftWidth
             clip: true
         }
 
-        // The last shown shot's summary (the same lines as its Shot Summary dialog).
+        // The shown shot's summary, with the AI microphone.
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -270,9 +208,33 @@ Rectangle {
             radius: Theme.cardRadius
             clip: true
 
+            Image {
+                id: micIcon
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.margins: Theme.spacingSmall
+                width: Theme.scaled(32); height: Theme.scaled(32)
+                source: Theme.emojiToImage("🎙️")
+                sourceSize.height: Theme.scaled(32)
+                fillMode: Image.PreserveAspectFit
+                layer.enabled: true
+                layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
+                // Single tap: open the AI chat for this shot (type, or use the keyboard's
+                // own microphone to speak). Double tap: ask the AI about this shot.
+                TapHandler {
+                    onSingleTapped: root.openAi(false)
+                    onDoubleTapped: root.openAi(true)
+                }
+                Accessible.role: Accessible.Button
+                Accessible.name: TranslationManager.translate("lab.home.askAi", "Ask AI about this shot")
+                Accessible.focusable: true
+                Accessible.onPressAction: root.openAi(true)
+            }
+
             Flickable {
                 anchors.fill: parent
                 anchors.margins: Theme.spacingSmall
+                anchors.topMargin: micIcon.height + Theme.spacingSmall * 2
                 contentHeight: summaryColumn.implicitHeight
                 clip: true
 
@@ -296,14 +258,82 @@ Rectangle {
             }
         }
 
-        LayoutBarZone {
-            zoneName: "labBottomLeft"
-            items: [{ type: "sleep", id: "lab-sleep" }]
-            alignment: "left"
-            zoneScale: 0.85
+        // Connection dot, Sleep, Settings.
+        RowLayout {
             Layout.fillWidth: true
-            Layout.maximumWidth: root.leftWidth
-            clip: true
+            spacing: Theme.spacingMedium
+
+            Item {
+                id: statusDot
+                Layout.preferredWidth: Theme.scaled(44)
+                Layout.preferredHeight: Theme.scaled(44)
+                readonly property bool machineOk: DE1Device.connected
+                readonly property bool scaleOk: ScaleDevice && ScaleDevice.connected
+                readonly property bool waterLow: DE1Device.connected
+                    && (DE1Device.waterLevelMm - 5 - Settings.app.waterRefillPoint) < 3
+                Accessible.name: !machineOk ? TranslationManager.translate("lab.home.disconnected", "Machine disconnected")
+                               : waterLow ? TranslationManager.translate("lab.home.waterLow", "Water low")
+                               : scaleOk ? TranslationManager.translate("lab.home.connected", "Machine and scale connected")
+                               : TranslationManager.translate("lab.home.noScale", "Machine connected, scale not connected")
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: width / 2
+                    border.color: Theme.textColor
+                    border.width: Theme.scaled(2)
+                    clip: true
+                    color: !statusDot.machineOk ? Theme.errorColor : Theme.successColor
+                    // Left half red while the scale is missing.
+                    Rectangle {
+                        visible: statusDot.machineOk && !statusDot.scaleOk && !statusDot.waterLow
+                        anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
+                        width: parent.width / 2
+                        color: Theme.errorColor
+                    }
+                    // Blue flash for low water.
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: width / 2
+                        color: Theme.waterLevelColor
+                        visible: statusDot.waterLow
+                        SequentialAnimation on opacity {
+                            running: statusDot.waterLow
+                            loops: Animation.Infinite
+                            NumberAnimation { to: 0.2; duration: 500 }
+                            NumberAnimation { to: 1.0; duration: 500 }
+                        }
+                    }
+                }
+            }
+
+            LayoutBarZone {
+                zoneName: "labBottomLeft"
+                items: [{ type: "sleep", id: "lab-sleep" }]
+                alignment: "left"
+                zoneScale: 0.7
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Rectangle {
+                Layout.preferredWidth: Theme.scaled(48)
+                Layout.preferredHeight: Theme.scaled(48)
+                radius: Theme.cardRadius
+                color: Theme.cardBackgroundColor
+                Image {
+                    anchors.centerIn: parent
+                    source: "qrc:/icons/settings.svg"
+                    sourceSize.height: Theme.scaled(28)
+                    Accessible.ignored: true
+                    layer.enabled: true
+                    layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
+                }
+                AccessibleTapHandler {
+                    anchors.fill: parent
+                    accessibleName: TranslationManager.translate("lab.home.settings", "Settings")
+                    onAccessibleClicked: AppShell.settingsRequested("")
+                }
+            }
         }
     }
 
@@ -318,23 +348,55 @@ Rectangle {
         anchors.topMargin: Theme.statusBarHeight + Theme.spacingSmall
         spacing: Theme.spacingSmall
 
-        RowLayout {
+        // Shot plan: profile and bean, then grind, dose, yield and temperature.
+        // Tap to change them in Brew Settings.
+        Column {
             Layout.fillWidth: true
-            spacing: Theme.spacingLarge
+            spacing: Theme.scaled(2)
+
+            function part(label: string, value: string): string {
+                return "<b>" + label + "</b> - <font color='" + root.planValueColor + "'>" + value + "</font>"
+            }
+            readonly property string beanName: [RecipeContext.preferences.dyeBeanBrand || "",
+                                                RecipeContext.preferences.dyeBeanType || ""]
+                                               .filter(x => x.length > 0).join(" ")
+            readonly property int rpm: RecipeContext.preferences.dyeGrinderRpm || 0
 
             Text {
-                text: root.liveMode ? TranslationManager.translate("lab.home.currentShot", "Current Shot")
-                                     : TranslationManager.translate("lab.home.nextShot", "Next Shot")
-                color: Theme.textColor
-                font.family: Theme.titleFont.family
-                font.pixelSize: Theme.scaled(30)
-                font.bold: true
+                width: parent.width
+                elide: Text.ElideRight
+                textFormat: Text.StyledText
+                color: root.planLabelColor
+                font: Theme.subtitleFont
+                text: parent.part(TranslationManager.translate("lab.plan.profile", "PROFILE"),
+                                  ProfileService.currentProfileSummary.title || "–")
+                      + "&nbsp;&nbsp;&nbsp;"
+                      + parent.part(TranslationManager.translate("lab.plan.bean", "BEAN"), parent.beanName || "–")
             }
-            LayoutBarZone {
-                zoneName: "labPlan"
-                items: [{ type: "shotPlan", id: "lab-plan" }]
-                alignment: "left"
-                Layout.fillWidth: true
+            Text {
+                width: parent.width
+                elide: Text.ElideRight
+                textFormat: Text.StyledText
+                color: root.planLabelColor
+                font: Theme.subtitleFont
+                text: parent.part(TranslationManager.translate("lab.plan.grind", "GRIND"),
+                                  (RecipeContext.preferences.dyeGrinderSetting || "–")
+                                  + (parent.rpm > 0 ? " + " + parent.rpm + "rpm" : ""))
+                      + "&nbsp;&nbsp;&nbsp;"
+                      + parent.part(TranslationManager.translate("lab.plan.dose", "DOSE"),
+                                    Number(RecipeContext.preferences.dyeBeanWeight || 0).toFixed(1) + "g")
+                      + "&nbsp;&nbsp;&nbsp;"
+                      + parent.part(TranslationManager.translate("lab.plan.yield", "YIELD"),
+                                    Number(ProfileManager.targetWeight || 0).toFixed(1) + "g")
+                      + "&nbsp;&nbsp;&nbsp;"
+                      + parent.part(TranslationManager.translate("lab.plan.temp", "TEMP"),
+                                    Number(root.brewTemperature()).toFixed(1) + "°C")
+            }
+
+            AccessibleTapHandler {
+                anchors.fill: parent
+                accessibleName: TranslationManager.translate("lab.plan.edit", "Edit shot plan")
+                onAccessibleClicked: if (!root.liveMode) AppShell.brewSettingsRequested()
             }
         }
 
@@ -352,6 +414,8 @@ Rectangle {
             LabButton { icon: "qrc:/icons/flush.svg"; label: TranslationManager.translate("lab.home.flush", "Flush"); onActivated: AppShell.flushRequested() }
         }
 
+        Item { Layout.preferredHeight: Theme.spacingSmall }
+
         // Graph area: history when idle; EspressoPage draws the live shot over it.
         Rectangle {
             id: graphArea
@@ -366,28 +430,16 @@ Rectangle {
                 spacing: Theme.spacingSmall
                 visible: !root.liveMode
 
-                RowLayout {
+                Text {
                     Layout.fillWidth: true
-                    Text {
-                        text: (root.shotData.profileName || "")
-                        color: Theme.textColor
-                        font.family: Theme.bodyFont.family
-                        font.pixelSize: Theme.bodyFont.pixelSize
-                        font.bold: true
-                        elide: Text.ElideRight
-                        Layout.fillWidth: true
-                    }
-                    Text {
-                        text: root.shotData.dateTime || ""
-                        color: Theme.textColor
-                        font: Theme.bodyFont
-                    }
-                    Text {
-                        visible: root.shotIds.length > 1
-                        text: (root.currentIndex + 1) + " / " + root.shotIds.length
-                        color: Theme.textSecondaryColor
-                        font: Theme.captionFont
-                    }
+                    elide: Text.ElideRight
+                    color: Theme.textColor
+                    font.family: Theme.bodyFont.family
+                    font.pixelSize: Theme.bodyFont.pixelSize
+                    font.bold: true
+                    text: [root.shotData.profileName || "",
+                           [root.shotData.beanBrand || "", root.shotData.beanType || ""].filter(x => x.length > 0).join(" "),
+                           root.shotData.dateTime || ""].filter(x => x.length > 0).join("  -  ")
                 }
 
                 // Swipe like photos: the graph follows the finger; past a quarter of
@@ -500,13 +552,26 @@ Rectangle {
                 }
 
                 GraphChipRow {
-                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignHCenter
                     spacing: Theme.scaled(16)
                     visible: root.hasCurves
                     fullLabels: true
                     alwaysShowAll: true
                     portalAvailable: (root.shotData.portalSamples || []).length > 0
                 }
+            }
+        }
+    }
+
+    OnDemandLoader {
+        id: aiLoader
+        anchors.fill: parent
+        z: 200
+        sourceComponent: Component {
+            ConversationOverlay {
+                parent: aiLoader
+                width: parent.width
+                height: parent.height
             }
         }
     }

@@ -411,6 +411,7 @@ T.Page {
         // View mode selector button (top-right)
         Rectangle {
             id: viewModeButton
+            visible: espressoPage.labFullScreen  // Decenza-Lab: hidden in the home-screen view
             anchors.top: parent.top
             anchors.right: parent.right
             anchors.topMargin: Theme.pageTopMargin + (portalReadout.visible ? 0 : Theme.scaled(16))
@@ -786,7 +787,7 @@ T.Page {
                     Text {
                         text: MachineState.shotTime.toFixed(1) + "s"
                         color: Theme.textColor
-                        font.pixelSize: Theme.scaled(36)
+                        font.pixelSize: Theme.scaled(28)
                         font.weight: Font.Bold
                         Accessible.ignored: true
                     }
@@ -983,9 +984,9 @@ T.Page {
                     Accessible.name: espressoPage.getAccessibilityValue(5)
                     onActiveFocusChanged: LiveAnnouncer.readoutFocusChanged(weightVolumeColumn)
 
-                    ColumnLayout {
+                    RowLayout {
                         visible: espressoPage.showStats
-                        spacing: Theme.scaled(2)
+                        spacing: Theme.scaled(6)
 
                         Text {
                             text: weightVolumeColumn.currentValue.toFixed(1)
@@ -1000,7 +1001,7 @@ T.Page {
                                 ? "1:" + ProfileManager.brewByRatio.toFixed(1) + " (" + MachineState.targetWeight.toFixed(0) + "g)"
                                 : "/ " + weightVolumeColumn.targetValue.toFixed(0) + " " + weightVolumeColumn.unit
                             color: Theme.textSecondaryColor
-                            font.pixelSize: Theme.scaled(18)
+                            font.pixelSize: Theme.scaled(28)
                             Accessible.ignored: true
                         }
                     }
@@ -1008,6 +1009,7 @@ T.Page {
                     RowLayout {
                         visible: espressoPage.showStats
                         Layout.fillWidth: true
+                        Layout.minimumWidth: Theme.scaled(200)
                         spacing: Theme.spacingSmall
 
                         ProgressBar {
@@ -1043,7 +1045,7 @@ T.Page {
 
                     GridLayout {
                         id: weightAdjustmentGrid
-                        columns: 2
+                        columns: 4
                         uniformCellWidths: true
                         rowSpacing: Theme.spacingSmall
                         columnSpacing: Theme.spacingSmall
@@ -1051,6 +1053,7 @@ T.Page {
 
                         LiveAdjustButton {
                             id: subtractFiveButton
+                            visible: false  // Decenza-Lab: plus only
                             text: TranslationManager.translate("espresso.button.subtract5", "-5 g")
                             accessibleName: TranslationManager.translate("espresso.accessible.subtract5", "Subtract 5 grams from weight target")
                             enabled: MachineState.canDecreaseTargetWeight && !espressoPage.machineActionPending
@@ -1071,6 +1074,7 @@ T.Page {
 
                         LiveAdjustButton {
                             id: subtractTenButton
+                            visible: false  // Decenza-Lab: plus only
                             text: TranslationManager.translate("espresso.button.subtract10", "-10 g")
                             accessibleName: TranslationManager.translate("espresso.accessible.subtract10", "Subtract 10 grams from weight target")
                             enabled: MachineState.canDecreaseTargetWeight && !espressoPage.machineActionPending
