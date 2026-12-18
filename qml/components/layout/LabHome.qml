@@ -30,7 +30,10 @@ Rectangle {
     property string _pageRequestId: ""
     property int _pendingShotId: 0
     readonly property bool hasCurves: !!(shotData && shotData.pressure && shotData.pressure.length > 0)
-    property bool fullScreen: false
+    // The shot sliding in beside the current one while swiping.
+    property var neighbourData: ({})
+    property int _neighbourShotId: 0
+    property int _neighbourIndex: -1
     property string openList: ""        // "", "profiles", "beans" or "recipes"
 
     readonly property color valueColor: Theme.warningColor
@@ -70,6 +73,27 @@ Rectangle {
             accessibleName: rb.label
             onAccessibleClicked: rb.activated()
         }
+    }
+
+    component ShotGraphFor: HistoryShotGraph {
+        required property var shot
+        pressureData: shot.pressure || []
+        flowData: shot.flow || []
+        temperatureData: shot.temperature || []
+        weightData: shot.weight || []
+        weightFlowRateData: shot.weightFlowRate || []
+        resistanceData: shot.resistance || []
+        conductanceData: shot.conductance || []
+        darcyResistanceData: shot.darcyResistance || []
+        conductanceDerivativeData: shot.conductanceDerivative || []
+        temperatureMixData: shot.temperatureMix || []
+        portalSamples: shot.portalSamples || []
+        pressureGoalData: shot.pressureGoal || []
+        flowGoalData: shot.flowGoal || []
+        temperatureGoalData: shot.temperatureGoal || []
+        temperatureMixGoalData: shot.temperatureMixGoal || []
+        phaseMarkers: shot.phases || []
+        maxTime: shot.durationSec || 60
     }
 
     component LabButton: Rectangle {
@@ -135,29 +159,80 @@ Rectangle {
         openList = openList === name ? "" : name
         if (openList === "beans") BagService.requestInventory()
         if (openList === "recipes") RecipeService.requestInventory()
+        if (openList === "steam") HomePresetActions.offerMilkSample("idlePopup")
+        else HomePresetActions.withdrawMilkSample("idlePopup")
     }
     function listItems(): var {
         if (openList === "profiles")
-            return ProfileService.favoriteProfiles.map(p => ({ label: p.name || p.filename, key: p.filename }))
+            return ProfileService.favoriteProfiles.map(p => ({ label: p.name || p.filename, key: p.filename,
+                                                              selected: p.filename === ProfileService.currentProfileSummary.filename }))
         if (openList === "beans")
-            return BagService.bags.map(b => ({ label: [b.roasterName || "", b.coffeeName || ""].filter(x => x.length > 0).join(" "), key: b.id }))
+            return BagService.bags.map(b => ({ label: [b.roasterName || "", b.coffeeName || ""].filter(x => x.length > 0).join(" "),
+                                               key: b.id, selected: Number(b.id) === Number(BagService.activeBagId) }))
         if (openList === "recipes")
-            return RecipeService.recipes.map(r => ({ label: r.name || "", key: r.id }))
+            return RecipeService.recipes.map(r => ({ label: r.name || "", key: r.id, selected: r.id === RecipeService.activeRecipeId }))
+        if (openList === "hotwater")
+            return (RecipeContext.preferences.waterVesselPresets || []).map((v, i) => ({ label: v.name || "", key: i,
+                                                              selected: i === RecipeContext.preferences.selectedWaterVessel }))
+        if (openList === "flush")
+            return (RecipeContext.preferences.flushPresets || []).map((f, i) => ({ label: f.name || "", key: i,
+                                                              selected: i === RecipeContext.preferences.selectedFlushPreset }))
         return []
     }
+    // Same taps as the classic home rows: the first selects, a second on the
+    // selected one starts it.
     function pickListItem(key: var): void {
         if (openList === "profiles") HomePresetActions.tapProfile(String(key))
         else if (openList === "beans") BagService.requestActivateBag(key)
-        else if (openList === "recipes") RecipeService.requestActivateRecipe(key)
-        openList = ""
+        else if (openList === "recipes") HomePresetActions.tapRecipe(Number(key))
+        else if (openList === "hotwater") HomePresetActions.tapWaterVessel(Number(key))
+        else if (openList === "flush") HomePresetActions.tapFlushPreset(Number(key))
     }
-    // AI: needs a provider set up; otherwise go to the AI settings.
-    function openAi(askNow: bool): void {
+
+    // ---- AI in the summary box ----
+    // Double tap: ask about this shot and show the answer here. Single tap: a question
+    // box (the keyboard's own microphone lets you speak it).
+    property string aiAnswer: ""
+    property string aiPendingQuestion: ""
+    property string _aiOpenRequest: ""
+    property bool aiAsking: false
+    property bool aiTyping: false
+    function askAi(question: string): void {
         if (!ShotReviewActions.aiConfigured) { AppShell.aiSettingsRequested(); return }
-        if (!shotData || !shotData.id) return
-        const overlay = aiLoader.ensure() as ConversationOverlay
-        overlay?.openWithShot(shotData, shotData.beanBrand || "", shotData.beanType || "",
-                              shotData.profileName || "", shotData.id)
+        if (!shotData || !shotData.id || question.trim() === "") return
+        aiTyping = false
+        aiAnswer = ""
+        aiAsking = true
+        aiPendingQuestion = question
+        _aiOpenRequest = ConversationSession.request("openShot", {
+            shot: { tasteBalance: shotData.tasteBalance || "", tasteBody: shotData.tasteBody || "",
+                    enjoyment0to100: shotData.enjoyment0to100 || 0 },
+            shotId: shotData.id,
+            shotLabel: shotData.dateTime || ""
+        })
+    }
+    function startAiQuestion(): void {
+        if (!ShotReviewActions.aiConfigured) { AppShell.aiSettingsRequested(); return }
+        aiTyping = true
+        questionField.text = ""
+        questionField.forceActiveFocus()
+    }
+    Connections {
+        target: ConversationSession
+        function onCompleted(requestId, operation, success, result, reason) {
+            if (operation === "openShot" && requestId === root._aiOpenRequest) {
+                root._aiOpenRequest = ""
+                if (!success) { root.aiAsking = false; root.aiAnswer = String(reason); return }
+                ConversationSession.request("sendMessage", { text: root.aiPendingQuestion })
+            }
+        }
+        function onStateChanged() {
+            const reply = ConversationSession.state.lastResponse || ""
+            if (root.aiAsking && reply !== "" && !ConversationSession.busy) {
+                root.aiAnswer = reply
+                root.aiAsking = false
+            }
+        }
     }
 
     // Same suggestion the Genius Grind widget shows.
@@ -195,8 +270,11 @@ Rectangle {
             root.loadShotAt(0)
         }
         function onShotReady(shotId, shot) {
+            if (shotId === root._neighbourShotId) { root.neighbourData = shot; return }
             if (shotId !== root._pendingShotId) return
             root.shotData = shot
+            root.aiAnswer = ""
+            root.aiTyping = false
         }
     }
 
@@ -248,7 +326,7 @@ Rectangle {
             Layout.minimumWidth: root.width * 0.22
             Layout.maximumWidth: root.width * 0.22
             Layout.fillHeight: true
-            spacing: 8 * root.u
+            spacing: 14 * root.u
 
             RowLayout {
                 spacing: 10 * root.u
@@ -301,6 +379,13 @@ Rectangle {
             ValueLine {
                 label: TranslationManager.translate("lab.home.genius", "GENIUS GRIND")
                 value: String(root.geniusRequest.suggestion.setting || "") || "—"
+                AccessibleTapHandler {
+                    anchors.fill: parent
+                    accessibleName: TranslationManager.translate("lab.home.genius.open", "Genius Grind")
+                    onAccessibleClicked: geniusDialog.openFor(Number(BagService.activeBagId),
+                                                              String(ProfileService.currentProfileSummary.title || ""))
+                }
+                GeniusGrindDialog { id: geniusDialog }
             }
 
             // Shot summary, with the AI microphone.
@@ -331,16 +416,31 @@ Rectangle {
                             fillMode: Image.PreserveAspectFit
                             layer.enabled: true
                             layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
-                            // Single tap: open the AI chat (type, or use the keyboard's microphone).
-                            // Double tap: ask the AI about this shot.
                             TapHandler {
-                                onSingleTapped: root.openAi(false)
-                                onDoubleTapped: root.openAi(true)
+                                onSingleTapped: root.startAiQuestion()
+                                onDoubleTapped: root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"))
                             }
                             Accessible.role: Accessible.Button
                             Accessible.name: TranslationManager.translate("lab.home.askAi", "Ask AI about this shot")
                             Accessible.focusable: true
-                            Accessible.onPressAction: root.openAi(true)
+                            Accessible.onPressAction: root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"))
+                        }
+                        StyledTextField {
+                            id: questionField
+                            width: summaryColumn.width
+                            visible: root.aiTyping
+                            placeholderText: TranslationManager.translate("lab.ai.askPlaceholder", "Ask about this shot…")
+                            font.pixelSize: 14 * root.u
+                            onAccepted: { Keyboard.commit(); root.askAi(text) }
+                        }
+                        Text {
+                            width: summaryColumn.width
+                            visible: root.aiAsking || root.aiAnswer !== ""
+                            wrapMode: Text.Wrap
+                            text: root.aiAsking ? TranslationManager.translate("lab.ai.thinking", "Thinking…") : root.aiAnswer
+                            font.family: Theme.bodyFont.family
+                            font.pixelSize: 14 * root.u
+                            color: Theme.textColor
                         }
                         Repeater {
                             model: root.shotData && root.shotData.summaryLines ? root.shotData.summaryLines : []
@@ -485,16 +585,16 @@ Rectangle {
                 LabButton { icon: "qrc:/icons/coffeebeans.svg"; label: TranslationManager.translate("lab.home.beans", "Beans"); selected: root.openList === "beans"; onActivated: root.toggleList("beans") }
                 LabButton { icon: "qrc:/icons/espresso.svg"; label: TranslationManager.translate("lab.home.recipes", "Recipes"); selected: root.openList === "recipes"; onActivated: root.toggleList("recipes") }
                 LabButton { icon: "qrc:/icons/history.svg"; label: TranslationManager.translate("lab.home.history", "History"); onActivated: AppShell.shotHistoryRequested({}) }
-                LabButton { icon: "qrc:/icons/water.svg"; label: TranslationManager.translate("lab.home.hotWater", "Hot Water"); onActivated: AppShell.hotWaterRequested() }
-                LabButton { icon: "qrc:/icons/steam.svg"; label: TranslationManager.translate("lab.home.steam", "Steam"); onActivated: AppShell.steamRequested() }
-                LabButton { icon: "qrc:/icons/flush.svg"; label: TranslationManager.translate("lab.home.flush", "Flush"); onActivated: AppShell.flushRequested() }
+                LabButton { icon: "qrc:/icons/water.svg"; label: TranslationManager.translate("lab.home.hotWater", "Hot Water"); selected: root.openList === "hotwater"; onActivated: root.toggleList("hotwater") }
+                LabButton { icon: "qrc:/icons/steam.svg"; label: TranslationManager.translate("lab.home.steam", "Steam"); selected: root.openList === "steam"; onActivated: root.toggleList("steam") }
+                LabButton { icon: "qrc:/icons/flush.svg"; label: TranslationManager.translate("lab.home.flush", "Flush"); selected: root.openList === "flush"; onActivated: root.toggleList("flush") }
             }
 
             // Choices for the tapped button; slides open and the graph shrinks smoothly.
             ListView {
                 id: choiceRow
                 Layout.fillWidth: true
-                Layout.preferredHeight: root.openList !== "" && !root.liveMode ? 40 * root.u : 0
+                Layout.preferredHeight: root.openList !== "" && root.openList !== "steam" && !root.liveMode ? 40 * root.u : 0
                 Behavior on Layout.preferredHeight { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
                 clip: true
                 orientation: ListView.Horizontal
@@ -508,8 +608,8 @@ Rectangle {
                     width: choiceText.implicitWidth + 28 * root.u
                     radius: height / 2
                     color: Theme.cardBackgroundColor
-                    border.color: Theme.borderColor
-                    border.width: Math.max(1, root.u)
+                    border.color: choice.modelData.selected ? root.valueColor : Theme.borderColor
+                    border.width: Math.max(1, root.u) * (choice.modelData.selected ? 2 : 1)
                     Text {
                         id: choiceText
                         anchors.centerIn: parent
@@ -536,6 +636,20 @@ Rectangle {
                         GradientStop { position: 0.0; color: "transparent" }
                         GradientStop { position: 1.0; color: Theme.backgroundColor }
                     }
+                }
+            }
+
+            // Steam: the app's own jug row, with the live milk weight beside each name.
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredHeight: root.openList === "steam" && !root.liveMode ? steamPicker.implicitHeight : 0
+                Behavior on Layout.preferredHeight { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                clip: true
+                SteamPitcherPicker {
+                    id: steamPicker
+                    width: parent.width
+                    maxWidth: parent.width
+                    milkSurface: "idlePopup"
                 }
             }
 
@@ -586,20 +700,25 @@ Rectangle {
                             clip: true
                             visible: !root.liveMode
 
-                            property int pendingDirection: 0   // +1 older (slid left), -1 newer
-
+                            // Ask for the shot on the side the finger is heading to.
+                            function prepareNeighbour(dx: real): void {
+                                const idx = root.currentIndex + (dx < 0 ? 1 : -1)
+                                if (idx === root._neighbourIndex || idx < 0 || idx >= root.shotIds.length) return
+                                root._neighbourIndex = idx
+                                root.neighbourData = ({})
+                                root._neighbourShotId = root.shotIds[idx]
+                                HistoryService.requestShot(root._neighbourShotId)
+                            }
                             function finishDrag(dx: real): void {
-                                const older = dx < 0 && root.currentIndex < root.shotIds.length - 1
-                                const newer = dx > 0 && root.currentIndex > 0
-                                if (Math.abs(dx) > width / 5 && (older || newer)) {
-                                    pendingDirection = older ? 1 : -1
-                                    slideOut.to = older ? -width : width
-                                    slideOut.start()
+                                const canGo = root._neighbourIndex >= 0 && root._neighbourIndex < root.shotIds.length
+                                              && (dx < 0) === (root._neighbourIndex > root.currentIndex)
+                                if (Math.abs(dx) > width / 5 && canGo) {
+                                    slideAnim.to = dx < 0 ? -width : width
                                 } else {
-                                    settle.from = slide.x
-                                    settle.to = 0
-                                    settle.start()
+                                    slideAnim.to = 0
                                 }
+                                slideAnim.from = slide.x
+                                slideAnim.start()
                             }
 
                             Item {
@@ -607,27 +726,11 @@ Rectangle {
                                 width: swipeArea.width
                                 height: swipeArea.height
 
-                                HistoryShotGraph {
+                                ShotGraphFor {
                                     id: homeGraph
                                     anchors.fill: parent
                                     visible: root.hasCurves
-                                    pressureData: root.shotData.pressure || []
-                                    flowData: root.shotData.flow || []
-                                    temperatureData: root.shotData.temperature || []
-                                    weightData: root.shotData.weight || []
-                                    weightFlowRateData: root.shotData.weightFlowRate || []
-                                    resistanceData: root.shotData.resistance || []
-                                    conductanceData: root.shotData.conductance || []
-                                    darcyResistanceData: root.shotData.darcyResistance || []
-                                    conductanceDerivativeData: root.shotData.conductanceDerivative || []
-                                    temperatureMixData: root.shotData.temperatureMix || []
-                                    portalSamples: root.shotData.portalSamples || []
-                                    pressureGoalData: root.shotData.pressureGoal || []
-                                    flowGoalData: root.shotData.flowGoal || []
-                                    temperatureGoalData: root.shotData.temperatureGoal || []
-                                    temperatureMixGoalData: root.shotData.temperatureMixGoal || []
-                                    phaseMarkers: root.shotData.phases || []
-                                    maxTime: root.shotData.durationSec || 60
+                                    shot: root.shotData
                                 }
                                 Text {
                                     anchors.centerIn: parent
@@ -638,42 +741,46 @@ Rectangle {
                                     font.pixelSize: 16 * root.u
                                 }
                             }
+                            // Rides alongside, so the next shot is already coming in.
+                            ShotGraphFor {
+                                width: swipeArea.width
+                                height: swipeArea.height
+                                x: slide.x + (root._neighbourIndex > root.currentIndex ? swipeArea.width : -swipeArea.width)
+                                visible: slide.x !== 0 && root._neighbourIndex >= 0
+                                shot: root.neighbourData
+                            }
 
                             NumberAnimation {
-                                id: slideOut
-                                target: slide; property: "x"; duration: 200; easing.type: Easing.InQuad
-                                onFinished: {
-                                    root.loadShotAt(root.currentIndex + swipeArea.pendingDirection)
-                                    slide.x = -slideOut.to
-                                }
-                            }
-                            NumberAnimation {
-                                id: settle
+                                id: slideAnim
                                 target: slide; property: "x"; duration: 220; easing.type: Easing.OutCubic
-                            }
-                            Connections {
-                                target: root
-                                function onShotDataChanged() {
-                                    if (swipeArea.pendingDirection === 0) return
-                                    swipeArea.pendingDirection = 0
-                                    settle.from = slide.x
-                                    settle.to = 0
-                                    settle.start()
+                                onFinished: {
+                                    if (slide.x !== 0) {
+                                        root.currentIndex = root._neighbourIndex
+                                        root._pendingShotId = root._neighbourShotId
+                                        if (root.neighbourData && root.neighbourData.id) root.shotData = root.neighbourData
+                                        else HistoryService.requestShot(root._pendingShotId)
+                                    }
+                                    root._neighbourIndex = -1
+                                    slide.x = 0
                                 }
                             }
 
-                            // The whole graph is the swipe surface; a tap goes full screen.
+                            // The whole graph is the swipe surface; a tap opens the shot.
                             DragHandler {
                                 target: null
                                 xAxis.enabled: true
                                 yAxis.enabled: false
                                 grabPermissions: PointerHandler.CanTakeOverFromAnything
-                                onActiveTranslationChanged: if (active) slide.x = activeTranslation.x
+                                onActiveTranslationChanged: if (active) {
+                                    swipeArea.prepareNeighbour(activeTranslation.x)
+                                    slide.x = activeTranslation.x
+                                }
                                 onActiveChanged: if (!active) swipeArea.finishDrag(slide.x)
                             }
                             TapHandler {
                                 grabPermissions: PointerHandler.CanTakeOverFromAnything
-                                onTapped: root.fullScreen = true
+                                onTapped: if (root.shotData && root.shotData.id)
+                                              AppShell.shotDetailRequested(root.shotData.id, root.shotIds)
                             }
                         }
 
@@ -700,37 +807,17 @@ Rectangle {
         }
     }
 
-    // Full-screen graph (idle): tap to return.
-    Rectangle {
-        anchors.fill: parent
-        anchors.topMargin: Theme.statusBarHeight
-        visible: root.fullScreen && !root.liveMode
-        color: Theme.cardBackgroundColor
-        HistoryShotGraph {
-            anchors.fill: parent
-            anchors.margins: 8 * root.u
-            pressureData: homeGraph.pressureData
-            flowData: homeGraph.flowData
-            temperatureData: homeGraph.temperatureData
-            weightData: homeGraph.weightData
-            weightFlowRateData: homeGraph.weightFlowRateData
-            resistanceData: homeGraph.resistanceData
-            conductanceData: homeGraph.conductanceData
-            darcyResistanceData: homeGraph.darcyResistanceData
-            conductanceDerivativeData: homeGraph.conductanceDerivativeData
-            temperatureMixData: homeGraph.temperatureMixData
-            portalSamples: homeGraph.portalSamples
-            pressureGoalData: homeGraph.pressureGoalData
-            flowGoalData: homeGraph.flowGoalData
-            temperatureGoalData: homeGraph.temperatureGoalData
-            temperatureMixGoalData: homeGraph.temperatureMixGoalData
-            phaseMarkers: homeGraph.phaseMarkers
-            maxTime: homeGraph.maxTime
-        }
-        TapHandler {
-            grabPermissions: PointerHandler.CanTakeOverFromAnything
-            onTapped: root.fullScreen = false
-        }
+    // Filling the tank: big, half-transparent water volume in the middle.
+    Text {
+        anchors.centerIn: parent
+        z: 50
+        visible: MachineState.phase === MachineState.Phase.Refill
+        text: DE1Device.waterLevelMl + " " + TranslationManager.translate("waterlevel.unit.ml", "ml")
+        font.family: Theme.bodyFont.family
+        font.pixelSize: 140 * root.u
+        font.bold: true
+        color: Theme.primaryColor
+        opacity: 0.5
     }
 
     Text {
@@ -758,16 +845,4 @@ Rectangle {
         }
     }
 
-    OnDemandLoader {
-        id: aiLoader
-        anchors.fill: parent
-        z: 200
-        sourceComponent: Component {
-            ConversationOverlay {
-                parent: aiLoader
-                width: parent.width
-                height: parent.height
-            }
-        }
-    }
 }

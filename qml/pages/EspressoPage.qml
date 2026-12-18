@@ -1217,8 +1217,9 @@ T.Page {
             }
         }
 
+        // Full screen: a tap anywhere not on a button returns to the home view.
         Item {
-            anchors.fill: extractionViewLoader
+            anchors.fill: espressoPage.labFullScreen ? parent : extractionViewLoader
             TapHandler {
                 onTapped: espressoPage.labFullScreen = !espressoPage.labFullScreen
             }
