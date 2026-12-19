@@ -1093,6 +1093,8 @@ Rectangle {
                                     enabled: false
                                     opacity: 0.45
                                     shot: root.lockedShot
+                                    showLabels: false
+                                    pressureAxisMax: homeGraph.pressureAxisMax
                                     fixedAxisMax: homeGraph.timeAxisMax
                                     layer.enabled: true
                                     layer.effect: MultiEffect { saturation: -1.0 }
@@ -1434,8 +1436,13 @@ Rectangle {
         opacity: 0.5
     }
 
+    // Where the big status word is drawn: on the shot screen, a layer above the live graph.
+    property Item overlayParent: null
+
     Text {
         id: statusWord
+        parent: root.overlayParent ? root.overlayParent : root
+        z: 100
         anchors.centerIn: parent
         font.family: Theme.bodyFont.family
         font.pixelSize: 90 * root.u

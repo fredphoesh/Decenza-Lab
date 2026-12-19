@@ -338,6 +338,11 @@ T.Page {
     property bool labFullScreen: false
     // The classic layout always shows the shot full page.
     readonly property bool labFull: labFullScreen || !LabPrefs.newHome
+    // The large readout bar belongs to the classic layout; the new home keeps its
+    // slim bar in full screen too, so the graph gets the room.
+    readonly property bool labBigBar: !LabPrefs.newHome
+    // Animate only once the graph has its first place, so it never starts big.
+    property bool _labPlaced: false
 
     // "Full-screen graph during shots": grow to full screen once the home view is
     // laid out, and shrink back when the pour ends.
@@ -346,10 +351,15 @@ T.Page {
     Connections {
         target: labHome
         function onLiveRectChanged() {
-            if (espressoPage._labAutoDone || !LabPrefs.newHome || !LabPrefs.fullScreenDuringShots
-                    || labHome.liveRect.width <= 0) return
-            espressoPage._labAutoDone = true
-            espressoPage.labFullScreen = true
+            if (labHome.liveRect.width <= 0 || espressoPage._labPlaced) return
+            // First place it, then (a step later, with animation on) zoom it out.
+            Qt.callLater(() => {
+                espressoPage._labPlaced = true
+                if (LabPrefs.newHome && LabPrefs.fullScreenDuringShots) {
+                    espressoPage._labAutoDone = true
+                    Qt.callLater(() => { espressoPage.labFullScreen = true })
+                }
+            })
         }
     }
     Connections {
@@ -364,6 +374,7 @@ T.Page {
         id: labHome
         anchors.fill: parent
         liveMode: true
+        overlayParent: labOverlay
         // Stays up under the graph while it grows, so the zoom starts from the home screen.
         visible: !espressoPage.labFull || labLiveView.width < espressoPage.width - 1
     }
@@ -375,10 +386,10 @@ T.Page {
         width: espressoPage.labFull ? espressoPage.width : labHome.liveRect.width
         height: espressoPage.labFull ? espressoPage.height : labHome.liveRect.height
         // Smooth zoom between the home-screen graph and full screen.
-        Behavior on x { enabled: LabPrefs.newHome; NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
-        Behavior on y { enabled: LabPrefs.newHome; NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
-        Behavior on width { enabled: LabPrefs.newHome; NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
-        Behavior on height { enabled: LabPrefs.newHome; NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
+        Behavior on x { enabled: LabPrefs.newHome && espressoPage._labPlaced; NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
+        Behavior on y { enabled: LabPrefs.newHome && espressoPage._labPlaced; NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
+        Behavior on width { enabled: LabPrefs.newHome && espressoPage._labPlaced; NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
+        Behavior on height { enabled: LabPrefs.newHome && espressoPage._labPlaced; NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
         clip: true
 
         PortalReadout {
@@ -439,10 +450,27 @@ T.Page {
                             }
                         }
                         HistoryShotGraph {
+                            id: lockedGraph
                             anchors.fill: parent
                             visible: !!lockedHolder.lockedShot.id
                             opacity: 0.45
                             enabled: false
+                            // Lines only, on the live graph's scales, its plot stretched onto
+                            // the live plot (the two graphs lay out their margins differently).
+                            showLabels: false
+                            pressureAxisMax: 12
+                            transform: [
+                                Scale {
+                                    xScale: lockedGraph.plotArea.width > 0 ? liveShotGraph.plotArea.width / lockedGraph.plotArea.width : 1
+                                    yScale: lockedGraph.plotArea.height > 0 ? liveShotGraph.plotArea.height / lockedGraph.plotArea.height : 1
+                                },
+                                Translate {
+                                    x: liveShotGraph.plotArea.x - lockedGraph.plotArea.x
+                                       * (lockedGraph.plotArea.width > 0 ? liveShotGraph.plotArea.width / lockedGraph.plotArea.width : 1)
+                                    y: liveShotGraph.plotArea.y - lockedGraph.plotArea.y
+                                       * (lockedGraph.plotArea.height > 0 ? liveShotGraph.plotArea.height / lockedGraph.plotArea.height : 1)
+                                }
+                            ]
                             fixedAxisMax: liveShotGraph.timeAxisMax
                             pressureData: lockedHolder.lockedShot.pressure || []
                             flowData: lockedHolder.lockedShot.flow || []
@@ -772,11 +800,11 @@ T.Page {
             anchors.bottom: parent.bottom
             anchors.left: parent.left
             anchors.right: parent.right
-            height: !espressoPage.labFull ? labHome.liveBarHeight
+            height: !espressoPage.labBigBar ? labHome.liveBarHeight
                     : weightAdjustmentGrid.visible
                     ? weightAdjustmentGrid.implicitHeight + 2 * Theme.spacingMedium
                     : Theme.scaled(100)
-            color: !espressoPage.labFull ? "transparent" : Theme.glassChrome
+            color: !espressoPage.labBigBar ? "transparent" : Theme.glassChrome
                    ? Theme.chromeFill(Theme.surfaceColor)
                    : Qt.darker(Theme.surfaceColor, 1.3)
             // opacity < 1 forces the scrim through the alpha pass — QML_GOTCHAS.md
@@ -786,7 +814,7 @@ T.Page {
             RowLayout {
                 id: infoBarRow
                 anchors.fill: parent
-                anchors.margins: espressoPage.labFull ? Theme.spacingMedium : 0
+                anchors.margins: espressoPage.labBigBar ? Theme.spacingMedium : 0
                 spacing: Theme.spacingSmall
 
                 // Keep the back target's width stable when the adjustment grid is shown.
@@ -856,7 +884,7 @@ T.Page {
                     Text {
                         text: MachineState.shotTime.toFixed(1) + "s"
                         color: Theme.textColor
-                        font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
+                        font.pixelSize: (espressoPage.labBigBar ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Bold
                         Accessible.ignored: true
                     }
@@ -899,7 +927,7 @@ T.Page {
                     Text {
                         text: DE1Device.pressure.toFixed(1)
                         color: Theme.pressureColor
-                        font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
+                        font.pixelSize: (espressoPage.labBigBar ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -943,7 +971,7 @@ T.Page {
                     Text {
                         text: DE1Device.flow.toFixed(1)
                         color: Theme.flowColor
-                        font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
+                        font.pixelSize: (espressoPage.labBigBar ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -982,7 +1010,7 @@ T.Page {
                     Text {
                         text: Theme.cToDisplay(DE1Device.temperature).toFixed(1)
                         color: Theme.temperatureColor
-                        font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
+                        font.pixelSize: (espressoPage.labBigBar ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -1008,7 +1036,7 @@ T.Page {
                     Text {
                         text: MachineState.smoothedScaleFlowRate.toFixed(1)
                         color: Theme.weightFlowColor
-                        font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
+                        font.pixelSize: (espressoPage.labBigBar ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -1060,7 +1088,7 @@ T.Page {
                         Text {
                             text: weightVolumeColumn.currentValue.toFixed(1)
                             color: weightVolumeColumn.displayColor
-                            font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
+                            font.pixelSize: (espressoPage.labBigBar ? Theme.scaled(28) : 19 * labHome.u)
                             font.weight: Font.Medium
                             Accessible.ignored: true
                         }
@@ -1070,7 +1098,7 @@ T.Page {
                                 ? "1:" + ProfileManager.brewByRatio.toFixed(1) + " (" + MachineState.targetWeight.toFixed(0) + "g)"
                                 : "/ " + weightVolumeColumn.targetValue.toFixed(0) + " " + weightVolumeColumn.unit
                             color: Theme.textSecondaryColor
-                            font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
+                            font.pixelSize: (espressoPage.labBigBar ? Theme.scaled(28) : 19 * labHome.u)
                             Accessible.ignored: true
                         }
                     }
@@ -1133,7 +1161,7 @@ T.Page {
 
                         LiveAdjustButton {
                             id: addFiveButton
-                            Layout.preferredHeight: espressoPage.labFull ? Theme.touchTargetMedium : 32 * labHome.u
+                            Layout.preferredHeight: espressoPage.labBigBar ? Theme.touchTargetMedium : 32 * labHome.u
                             text: TranslationManager.translate("espresso.button.add5", "+5 g")
                             accessibleName: TranslationManager.translate("espresso.accessible.add5", "Add 5 grams to weight target")
                             KeyNavigation.tab: subtractTenButton
@@ -1155,7 +1183,7 @@ T.Page {
 
                         LiveAdjustButton {
                             id: addTenButton
-                            Layout.preferredHeight: espressoPage.labFull ? Theme.touchTargetMedium : 32 * labHome.u
+                            Layout.preferredHeight: espressoPage.labBigBar ? Theme.touchTargetMedium : 32 * labHome.u
                             text: TranslationManager.translate("espresso.button.add10", "+10 g")
                             accessibleName: TranslationManager.translate("espresso.accessible.add10", "Add 10 grams to weight target")
                             KeyNavigation.tab: skipFrameButton
@@ -1167,7 +1195,7 @@ T.Page {
 
                     LiveAdjustButton {
                         id: skipFrameButton
-                        Layout.preferredHeight: espressoPage.labFull ? Theme.touchTargetMedium : 32 * labHome.u
+                        Layout.preferredHeight: espressoPage.labBigBar ? Theme.touchTargetMedium : 32 * labHome.u
                         text: TranslationManager.translate("espresso.button.skip", "Skip")
                         accessibleName: TranslationManager.translate("espresso.accessible.skipFrame", "Skip to next frame")
                         KeyNavigation.tab: viewModeMouseArea
@@ -1291,4 +1319,12 @@ T.Page {
             }
         }
     }
+
+    // Decenza-Lab: above everything, for the home view's big status word.
+    Item {
+        id: labOverlay
+        anchors.fill: parent
+        z: 1000
+    }
+
 }
