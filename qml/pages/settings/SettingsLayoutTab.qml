@@ -326,6 +326,16 @@ Item {
             onClicked: LabPrefs.newHome = !LabPrefs.newHome
         }
 
+        StyledSwitch {
+            Layout.alignment: Qt.AlignHCenter
+            visible: LabPrefs.newHome
+            text: TranslationManager.translate("lab.layout.fullScreenShots", "Full-screen graph during shots")
+            accessibleName: text
+            SettingsSearch.title: TranslationManager.translate("lab.layout.fullScreenShots", "Full-screen graph during shots")
+            checked: LabPrefs.fullScreenDuringShots
+            onToggled: LabPrefs.fullScreenDuringShots = checked
+        }
+
         RowLayout {
             visible: !LabPrefs.newHome
             Layout.fillWidth: true

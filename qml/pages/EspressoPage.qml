@@ -339,11 +339,33 @@ T.Page {
     // The classic layout always shows the shot full page.
     readonly property bool labFull: labFullScreen || !LabPrefs.newHome
 
+    // "Full-screen graph during shots": grow to full screen once the home view is
+    // laid out, and shrink back when the pour ends.
+    property bool _labAutoDone: false
+    property bool _labSawFlow: false
+    Connections {
+        target: labHome
+        function onLiveRectChanged() {
+            if (espressoPage._labAutoDone || !LabPrefs.newHome || !LabPrefs.fullScreenDuringShots
+                    || labHome.liveRect.width <= 0) return
+            espressoPage._labAutoDone = true
+            espressoPage.labFullScreen = true
+        }
+    }
+    Connections {
+        target: MachineState
+        function onPhaseChanged() {
+            if (MachineState.isFlowing) espressoPage._labSawFlow = true
+            else if (espressoPage._labAutoDone && espressoPage._labSawFlow) espressoPage.labFullScreen = false
+        }
+    }
+
     LabHome {
         id: labHome
         anchors.fill: parent
         liveMode: true
-        visible: !espressoPage.labFull
+        // Stays up under the graph while it grows, so the zoom starts from the home screen.
+        visible: !espressoPage.labFull || labLiveView.width < espressoPage.width - 1
     }
 
     Item {
@@ -352,6 +374,11 @@ T.Page {
         y: espressoPage.labFull ? 0 : labHome.liveRect.y
         width: espressoPage.labFull ? espressoPage.width : labHome.liveRect.width
         height: espressoPage.labFull ? espressoPage.height : labHome.liveRect.height
+        // Smooth zoom between the home-screen graph and full screen.
+        Behavior on x { enabled: LabPrefs.newHome; NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
+        Behavior on y { enabled: LabPrefs.newHome; NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
+        Behavior on width { enabled: LabPrefs.newHome; NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
+        Behavior on height { enabled: LabPrefs.newHome; NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
         clip: true
 
         PortalReadout {

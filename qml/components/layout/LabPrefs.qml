@@ -8,6 +8,8 @@ QC.Settings {
     property bool newHome: true
     // Shot shown greyed under the next live shot for comparison (0 = none).
     property int lockedShotId: 0
+    // Live graph zooms to full screen when a shot starts.
+    property bool fullScreenDuringShots: false
     // Recipe ids the AI must not learn from or compare with, comma-separated
     // (read as lab/aiExcludedRecipes by the AI's history blocks).
     property string aiExcludedRecipes: ""
