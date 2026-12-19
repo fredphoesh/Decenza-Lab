@@ -336,20 +336,22 @@ T.Page {
     // Decenza-Lab: the shot runs inside the home screen; a tap on the graph
     // toggles full screen.
     property bool labFullScreen: false
+    // The classic layout always shows the shot full page.
+    readonly property bool labFull: labFullScreen || !LabPrefs.newHome
 
     LabHome {
         id: labHome
         anchors.fill: parent
         liveMode: true
-        visible: !espressoPage.labFullScreen
+        visible: !espressoPage.labFull
     }
 
     Item {
         id: labLiveView
-        x: espressoPage.labFullScreen ? 0 : labHome.liveRect.x
-        y: espressoPage.labFullScreen ? 0 : labHome.liveRect.y
-        width: espressoPage.labFullScreen ? espressoPage.width : labHome.liveRect.width
-        height: espressoPage.labFullScreen ? espressoPage.height : labHome.liveRect.height
+        x: espressoPage.labFull ? 0 : labHome.liveRect.x
+        y: espressoPage.labFull ? 0 : labHome.liveRect.y
+        width: espressoPage.labFull ? espressoPage.width : labHome.liveRect.width
+        height: espressoPage.labFull ? espressoPage.height : labHome.liveRect.height
         clip: true
 
         PortalReadout {
@@ -370,13 +372,13 @@ T.Page {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: !espressoPage.labFullScreen ? infoBar.top
+            anchors.bottom: !espressoPage.labFull ? infoBar.top
                           : graphLegend.visible ? graphLegend.top
                           : espressoStopButton.visible ? espressoStopButton.top
                           : skipDrinkStepButton.visible ? skipDrinkStepButton.top : infoBar.top
             anchors.topMargin: portalReadout.visible
                              ? portalReadout.y + portalReadout.height + Theme.spacingSmall
-                             : espressoPage.labFullScreen ? Theme.scaled(50) : 0
+                             : espressoPage.labFull ? Theme.scaled(50) : 0
             sourceComponent: {
                 switch (espressoPage.extractionViewMode) {
                     case "cupFill": return cupFillComponent
@@ -412,7 +414,7 @@ T.Page {
         // View mode selector button (top-right)
         Rectangle {
             id: viewModeButton
-            visible: espressoPage.labFullScreen  // Decenza-Lab: hidden in the home-screen view
+            visible: espressoPage.labFull  // Decenza-Lab: hidden in the home-screen view
             anchors.top: parent.top
             anchors.right: parent.right
             anchors.topMargin: Theme.pageTopMargin + (portalReadout.visible ? 0 : Theme.scaled(16))
@@ -614,13 +616,13 @@ T.Page {
         // Stop button for headless machines (prominently placed above info bar)
         Rectangle {
             id: espressoStopButton
-            anchors.horizontalCenter: espressoPage.labFullScreen ? parent.horizontalCenter : undefined
-            anchors.right: espressoPage.labFullScreen ? undefined : parent.right
-            anchors.top: espressoPage.labFullScreen ? undefined : parent.top
-            anchors.bottom: espressoPage.labFullScreen ? infoBar.top : undefined
+            anchors.horizontalCenter: espressoPage.labFull ? parent.horizontalCenter : undefined
+            anchors.right: espressoPage.labFull ? undefined : parent.right
+            anchors.top: espressoPage.labFull ? undefined : parent.top
+            anchors.bottom: espressoPage.labFull ? infoBar.top : undefined
             anchors.bottomMargin: Theme.scaled(20)
-            width: Theme.scaled(espressoPage.labFullScreen ? 200 : 140)
-            height: Theme.scaled(espressoPage.labFullScreen ? 60 : 40)
+            width: Theme.scaled(espressoPage.labFull ? 200 : 140)
+            height: Theme.scaled(espressoPage.labFull ? 60 : 40)
             visible: DE1Device.isHeadless
             radius: Theme.cardRadius
             color: stopTapHandler.isPressed ? Qt.darker(Theme.errorColor, 1.2) : Theme.errorColor
@@ -694,7 +696,7 @@ T.Page {
             id: graphLegend
             liveMode: true
             portalAvailable: LiveShotGraph.portalSampleCount > 0 || BelkaPortal.owned
-            visible: espressoPage.extractionViewMode === "chart" && espressoPage.labFullScreen
+            visible: espressoPage.extractionViewMode === "chart" && espressoPage.labFull
             width: parent.width
             anchors.bottom: espressoStopButton.visible ? espressoStopButton.top
                           : skipDrinkStepButton.visible ? skipDrinkStepButton.top : infoBar.top
@@ -707,11 +709,11 @@ T.Page {
             anchors.bottom: parent.bottom
             anchors.left: parent.left
             anchors.right: parent.right
-            height: !espressoPage.labFullScreen ? labHome.liveBarHeight
+            height: !espressoPage.labFull ? labHome.liveBarHeight
                     : weightAdjustmentGrid.visible
                     ? weightAdjustmentGrid.implicitHeight + 2 * Theme.spacingMedium
                     : Theme.scaled(100)
-            color: !espressoPage.labFullScreen ? "transparent" : Theme.glassChrome
+            color: !espressoPage.labFull ? "transparent" : Theme.glassChrome
                    ? Theme.chromeFill(Theme.surfaceColor)
                    : Qt.darker(Theme.surfaceColor, 1.3)
             // opacity < 1 forces the scrim through the alpha pass — QML_GOTCHAS.md
@@ -721,7 +723,7 @@ T.Page {
             RowLayout {
                 id: infoBarRow
                 anchors.fill: parent
-                anchors.margins: espressoPage.labFullScreen ? Theme.spacingMedium : 0
+                anchors.margins: espressoPage.labFull ? Theme.spacingMedium : 0
                 spacing: Theme.spacingSmall
 
                 // Keep the back target's width stable when the adjustment grid is shown.
@@ -791,7 +793,7 @@ T.Page {
                     Text {
                         text: MachineState.shotTime.toFixed(1) + "s"
                         color: Theme.textColor
-                        font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
+                        font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Bold
                         Accessible.ignored: true
                     }
@@ -834,7 +836,7 @@ T.Page {
                     Text {
                         text: DE1Device.pressure.toFixed(1)
                         color: Theme.pressureColor
-                        font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
+                        font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -878,7 +880,7 @@ T.Page {
                     Text {
                         text: DE1Device.flow.toFixed(1)
                         color: Theme.flowColor
-                        font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
+                        font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -917,7 +919,7 @@ T.Page {
                     Text {
                         text: Theme.cToDisplay(DE1Device.temperature).toFixed(1)
                         color: Theme.temperatureColor
-                        font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
+                        font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -943,7 +945,7 @@ T.Page {
                     Text {
                         text: MachineState.smoothedScaleFlowRate.toFixed(1)
                         color: Theme.weightFlowColor
-                        font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
+                        font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
                         font.weight: Font.Medium
                         Accessible.ignored: true
                     }
@@ -995,7 +997,7 @@ T.Page {
                         Text {
                             text: weightVolumeColumn.currentValue.toFixed(1)
                             color: weightVolumeColumn.displayColor
-                            font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
+                            font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
                             font.weight: Font.Medium
                             Accessible.ignored: true
                         }
@@ -1005,7 +1007,7 @@ T.Page {
                                 ? "1:" + ProfileManager.brewByRatio.toFixed(1) + " (" + MachineState.targetWeight.toFixed(0) + "g)"
                                 : "/ " + weightVolumeColumn.targetValue.toFixed(0) + " " + weightVolumeColumn.unit
                             color: Theme.textSecondaryColor
-                            font.pixelSize: (espressoPage.labFullScreen ? Theme.scaled(28) : 19 * labHome.u)
+                            font.pixelSize: (espressoPage.labFull ? Theme.scaled(28) : 19 * labHome.u)
                             Accessible.ignored: true
                         }
                     }
@@ -1068,7 +1070,7 @@ T.Page {
 
                         LiveAdjustButton {
                             id: addFiveButton
-                            Layout.preferredHeight: espressoPage.labFullScreen ? Theme.touchTargetMedium : 32 * labHome.u
+                            Layout.preferredHeight: espressoPage.labFull ? Theme.touchTargetMedium : 32 * labHome.u
                             text: TranslationManager.translate("espresso.button.add5", "+5 g")
                             accessibleName: TranslationManager.translate("espresso.accessible.add5", "Add 5 grams to weight target")
                             KeyNavigation.tab: subtractTenButton
@@ -1090,7 +1092,7 @@ T.Page {
 
                         LiveAdjustButton {
                             id: addTenButton
-                            Layout.preferredHeight: espressoPage.labFullScreen ? Theme.touchTargetMedium : 32 * labHome.u
+                            Layout.preferredHeight: espressoPage.labFull ? Theme.touchTargetMedium : 32 * labHome.u
                             text: TranslationManager.translate("espresso.button.add10", "+10 g")
                             accessibleName: TranslationManager.translate("espresso.accessible.add10", "Add 10 grams to weight target")
                             KeyNavigation.tab: skipFrameButton
@@ -1102,7 +1104,7 @@ T.Page {
 
                     LiveAdjustButton {
                         id: skipFrameButton
-                        Layout.preferredHeight: espressoPage.labFullScreen ? Theme.touchTargetMedium : 32 * labHome.u
+                        Layout.preferredHeight: espressoPage.labFull ? Theme.touchTargetMedium : 32 * labHome.u
                         text: TranslationManager.translate("espresso.button.skip", "Skip")
                         accessibleName: TranslationManager.translate("espresso.accessible.skipFrame", "Skip to next frame")
                         KeyNavigation.tab: viewModeMouseArea
@@ -1219,8 +1221,9 @@ T.Page {
 
         // Full screen: a tap anywhere not on a button returns to the home view.
         Item {
-            anchors.fill: espressoPage.labFullScreen ? parent : extractionViewLoader
+            anchors.fill: espressoPage.labFull ? parent : extractionViewLoader
             TapHandler {
+                enabled: LabPrefs.newHome
                 onTapped: espressoPage.labFullScreen = !espressoPage.labFullScreen
             }
         }

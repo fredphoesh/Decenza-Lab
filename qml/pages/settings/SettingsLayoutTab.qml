@@ -314,7 +314,20 @@ Item {
         color: "transparent"
         anchors.fill: parent
 
+        // Decenza-Lab: switch between the new home screen and the classic widget layout.
+        AccessibleButton {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: Theme.spacingMedium
+            text: LabPrefs.newHome
+                  ? TranslationManager.translate("lab.layout.useOld", "Use the old home screen")
+                  : TranslationManager.translate("lab.layout.useNew", "Use the new home screen")
+            accessibleName: text
+            SettingsSearch.title: TranslationManager.translate("lab.layout.switch", "Switch home screen")
+            onClicked: LabPrefs.newHome = !LabPrefs.newHome
+        }
+
         RowLayout {
+            visible: !LabPrefs.newHome
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: Theme.spacingMedium

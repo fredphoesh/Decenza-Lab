@@ -1672,5 +1672,7 @@ T.Page {
     LabHome {
         anchors.fill: parent
         z: 1000
+        visible: LabPrefs.newHome
+        enabled: visible
     }
 }
