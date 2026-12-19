@@ -13,13 +13,13 @@
 #include "../history/equipmentlogging.h"
 #include "../core/grinderaliases.h"
 #include "../core/dbutils.h"
+#include "../core/appsettings.h"
 #include "../core/settings.h"
 #include "../core/settings_calibration.h"
 #include "../controllers/profilemanager.h"
 
 #include <QDateTime>
 #include <QRegularExpression>
-#include <QSettings>
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -56,7 +56,7 @@ QString beanFamily(const QString& type)
 QSet<qint64> aiExcludedRecipeIds()
 {
     QSet<qint64> ids;
-    const QString raw = QSettings().value(QStringLiteral("lab/aiExcludedRecipes")).toString();
+    const QString raw = AppSettings().value(QStringLiteral("lab/aiExcludedRecipes")).toString();
     for (const QString& part : raw.split(QLatin1Char(','), Qt::SkipEmptyParts))
         ids.insert(part.trimmed().toLongLong());
     return ids;
@@ -386,11 +386,11 @@ QJsonObject buildBestRecentShotBlock(QSqlDatabase& db,
     // elicitation paths (the rating slider, conversational capture) keep
     // this pool populated.
     bestQ.prepare(
-        QStringLiteral("SELECT id, bean_brand, bean_type, recipe_id FROM shots "
+        QStringLiteral("SELECT id FROM shots "
                        "WHERE profile_kb_id = ? AND enjoyment > 0 "
                        "AND id != ? AND timestamp >= ?")
         + QStringLiteral(" AND ") + scope.sql()
-        + QStringLiteral(" ORDER BY enjoyment DESC, timestamp DESC LIMIT 200"));
+        + QStringLiteral(" ORDER BY enjoyment DESC, timestamp DESC LIMIT 50"));
     bestQ.addBindValue(profileKbId);
     bestQ.addBindValue(resolvedShotId);
     bestQ.addBindValue(windowFloorSec);
@@ -403,19 +403,19 @@ QJsonObject buildBestRecentShotBlock(QSqlDatabase& db,
     }
     // Best-rated shot of the same coffee family; none is better than another coffee's.
     const QSet<qint64> excluded = aiExcludedRecipeIds();
-    qint64 bestId = 0;
+    ShotProjection best;
     while (bestQ.next()) {
-        if (comparableShot(bestQ.value(1).toString(), bestQ.value(2).toString(),
-                           bestQ.value(3).toLongLong(), currentShot, excluded)) {
-            bestId = bestQ.value(0).toLongLong();
+        const qint64 id = bestQ.value(0).toLongLong();
+        ShotRecord record = ShotHistoryStorage::loadShotRecordStatic(db, id, nullptr, Q_FUNC_INFO);
+        ShotProjection candidate = ShotHistoryStorage::convertShotRecord(record);
+        if (candidate.isValid()
+            && comparableShot(candidate.beanBrand, candidate.beanType, candidate.recipeId,
+                              currentShot, excluded)) {
+            best = std::move(candidate);
             break;
         }
     }
-    if (bestId == 0) return QJsonObject();   // no comparable rated shot — documented omission
-
-    ShotRecord bestRecord = ShotHistoryStorage::loadShotRecordStatic(db, bestId, nullptr, Q_FUNC_INFO);
-    const ShotProjection best = ShotHistoryStorage::convertShotRecord(bestRecord);
-    if (!best.isValid()) return QJsonObject();
+    if (!best.isValid()) return QJsonObject();   // no comparable rated shot — documented omission
 
     QJsonObject b;
     b["id"] = best.id;
