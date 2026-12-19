@@ -1442,7 +1442,6 @@ Rectangle {
     Text {
         id: statusWord
         parent: root.overlayParent ? root.overlayParent : root
-        z: 100
         anchors.centerIn: parent
         font.family: Theme.bodyFont.family
         font.pixelSize: 90 * root.u
