@@ -10,7 +10,6 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Effects
 import Decenza
-import QtCore as QC
 
 Rectangle {
     id: root
