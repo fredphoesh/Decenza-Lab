@@ -257,6 +257,9 @@ Rectangle {
     Connections {
         target: MachineState
         function onPhaseChanged() {
+            // The level wanders while the machine works and as it settles after;
+            // only a rise measured from the current reading counts as filling.
+            root._waterBaseline = root._lastWaterMl
             if (MachineState.isFlowing && root.openList !== "") {
                 root.openList = ""
                 HomePresetActions.withdrawMilkSample("idleRow")
@@ -1402,7 +1405,7 @@ Rectangle {
     readonly property WeightCaptureState milk: PreparationService.state.milk
     readonly property bool milkPromptVisible: openList === "steam" && milk.active && milk.seeded
                                               && milk.rawWeight - milk.virtualZero < 50
-    // Shown once the level has risen 50 ml from its lowest point (sensor wobble stays
+    // Shown once the level has risen 150 ml from its lowest point since the machine last changed state (sensor wobble stays
     // below that), kept up while it keeps rising, gone 6 s after the last rise.
     property bool tankFilling: false
     property int _waterBaseline: -1
@@ -1412,7 +1415,7 @@ Rectangle {
         function onWaterLevelChanged() {
             const ml = DE1Device.waterLevelMl
             if (root._waterBaseline < 0 || ml < root._waterBaseline) root._waterBaseline = ml
-            if (!root.tankFilling && ml >= root._waterBaseline + 50) root.tankFilling = true
+            if (!root.tankFilling && ml >= root._waterBaseline + 150) root.tankFilling = true
             if (root.tankFilling && ml > root._lastWaterMl) tankFillHide.restart()
             root._lastWaterMl = ml
         }

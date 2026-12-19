@@ -9,6 +9,7 @@ import QtQuick.Controls
 import QtQuick.Templates as T
 import QtQuick.Layouts
 import QtQuick.Effects
+import QtQuick.Window
 import Decenza
 import "../components/OperationNavigationPolicy.js" as NavigationPolicy
 
@@ -352,14 +353,22 @@ T.Page {
         target: labHome
         function onLiveRectChanged() {
             if (labHome.liveRect.width <= 0 || espressoPage._labPlaced) return
-            // First place it, then (a step later, with animation on) zoom it out.
-            Qt.callLater(() => {
-                espressoPage._labPlaced = true
-                if (LabPrefs.newHome && LabPrefs.fullScreenDuringShots) {
-                    espressoPage._labAutoDone = true
-                    Qt.callLater(() => { espressoPage.labFullScreen = true })
-                }
-            })
+            // The home view settles over a few layout passes (the first ones gave a
+            // thin slit). Wait until the rect has held still for two drawn frames.
+            espressoPage._labSettleFrames = 2
+        }
+    }
+    property int _labSettleFrames: 0
+    Connections {
+        target: espressoPage.Window.window
+        enabled: espressoPage._labSettleFrames > 0
+        function onFrameSwapped() {
+            if (--espressoPage._labSettleFrames > 0) return
+            espressoPage._labPlaced = true
+            if (LabPrefs.newHome && LabPrefs.fullScreenDuringShots) {
+                espressoPage._labAutoDone = true
+                Qt.callLater(() => { espressoPage.labFullScreen = true })
+            }
         }
     }
     Connections {
