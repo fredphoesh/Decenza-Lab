@@ -1,0 +1,224 @@
+qt.multimedia.symbolsresolver: Couldn't load pipewire-0.3 library
+qt.multimedia.symbolsresolver: Couldn't resolve pipewire-0.3 symbols
+[App][CrashHandler] Installing signal handlers, crash log path: /home/runner/.local/share/crash.log
+[Font][Bundled] Registered :/fonts/DecenzaSans-Regular.ttf -> Decenza Sans
+[Font][Bundled] Registered :/fonts/DecenzaSans-Medium.ttf -> Decenza Sans, Decenza Sans Medium
+[Font][Bundled] Registered :/fonts/DecenzaSans-Bold.ttf -> Decenza Sans
+[Font][Bundled] Registered :/fonts/DecenzaSans-Light.ttf -> Decenza Sans, Decenza Sans Light
+[Font][Bundled] Bundled application font set: Decenza Sans
+[Font][Resolve] Resolved to family=Decenza Sans: Regular exactMatch=true, Bold exactMatch=true
+[Font][Bundled] Styles available for Decenza Sans = Regular, Medium, Bold, Light
+[Font][Bundled] Sub-families: Decenza Sans Light present, Decenza Sans Medium present
+[Font][Probe] Probe advance "Extraction yield (%)" @14px = 118.08
+[Font][Symbol] Symbol fallback registered: Noto Sans Math
+[Font][TextRender] Text render type: Curve (2)
+[App][main] App started - version 2.2.1 build 3708 (release) built Dec 19 2026 12:31:34 at 2026-12-19T12:32:26
+[App][Sanitizers] none (uninstrumented build)
+[App][Platform] Ubuntu 24.04.5 LTS arch: x86_64 kernel: linux 7.0.0-1018-aws
+[App][Display] screen devicePixelRatio: 1 logicalDPI: 96 physicalDPI: 96.0908 geometry: QRect(0,0 2000x1200) availableGeometry: QRect(0,0 2000x1200)
+[App][main] Startup timing: Crash check done - 0 ms
+[Steam][SettingsBrew] one-time steam rate copy done; the global rate was 0 s/g
+[App][Settings] system time format = HH:mm -> use12HourTime = false
+[App][Settings] sync() done, contains profile/favorites: false
+[App][main] Startup timing: Settings - 2 ms
+[Network][Reachability] Initial reachability: Online
+[App][TranslationManager] No translation file for: en
+[App][TranslationManager] TranslationManager initialized. Language: en Strings: 0 Translations: 0 AI Translations: 0
+[App][main] Startup timing: TranslationManager - 9 ms
+Cannot find a compatible running Bluez. Please check the Bluez installation. QtBluetooth requires at least BlueZ version 5.
+[DE1][BLEManager] DE1 BLE operations disabled (simulator mode)
+[Scale][BLEManager] real-scale connects blocked (simulated scale active)
+[App][main] Simulation mode: ON
+[Scale][ScaleDevice] Flow Scale active (no physical scale: weight estimated from DE1 flow)
+[Profiles][ProfileStorage] Initialized. isConfigured: true needsSetup: false setupSkipped: false
+[Profiles][ProfileStorage] Cannot migrate - no external path
+[App][main] Startup timing: Core objects - 10 ms
+[AI][ShotSummarizer] Loaded 48 profile knowledge entries ( 144 alias keys )
+[AI][ShotSummarizer] Built profile catalog with 47 entries
+[Profiles][ProfileManager] refreshProfiles: stale currentProfile Adaptive v3 -> replacing with adaptive_v3
+[Profiles][ProfileManager] loadProfile adaptive_v3 - capped 2 unlimited pressure step(s) in Adaptive v3 at 8 mL/s (de1app default; not written to disk unless the profile is saved)
+[Profiles][ProfileManager] loadProfile: adaptive_v3 favoriteIndex= 0
+[App][settings_app] setSelectedFavoriteProfile: -1 -> 0
+[Profiles][ProfileManager] Set group temp to 93 C for profile Adaptive v3
+[Steam][PreparationController] Milk capture off: no scale proxy mode=espresso raw=0.0 zero=none pitcher=0.0
+[Storage][ShotHistoryStorage] Initializing database at /home/runner/.local/share/DecentEspresso/Decenza/shots.db
+[Storage][ShotHistoryStorage] migration 42 complete
+[Storage][ShotHistoryStorage] migration 43 complete
+[Storage][ShotHistoryStorage] migration 44 complete
+[Storage][ShotHistoryStorage] migration 45 complete - 0 Decent shot(s) offered for re-upload with local times
+[Storage][ShotHistoryStorage] migration 46 complete
+[Storage][ShotHistoryStorage] migration 47 complete
+[Storage][ShotHistoryStorage] migration 51 complete
+[Storage][ShotHistoryStorage] migration 52 complete - upgrade notice not needed
+[Storage][ShotHistoryStorage] migration 53 complete
+[Storage][ShotHistoryStorage] migration 54 complete
+[Storage][ShotHistoryStorage] migration 55 complete - 0 recipes linked to a bag by their stored bean
+[Storage][ShotHistoryStorage] migration 56 complete - 0 shots linked to their bean values
+[Storage][ShotHistoryStorage] Startup WAL checkpoint completed
+[Storage][ShotHistoryStorage] Database initialized with 0 shots
+[Visualizer][MainController] Visualizer bean repair skipped (no credentials)
+[Equipment][Census] 0 shot(s), 0 attributed to a grinder package, 0 not
+Neither desktopId plugin parameter nor QGuiApplication::desktopFileName has been set. Please consider setting one of the two.
+[App][ShotReporter] Location error - Location permission denied hasPrompted: false hasLocation: false gpsEnabled: true
+[App][ShotReporter] Location error - Location permission denied hasPrompted: false hasLocation: false gpsEnabled: true
+[App][LocationProvider] GPS source available: geoclue2 methods: none
+[App][LocationProvider] No last known position available
+[DE1][MainController] MainController wired FirmwareUpdater device= ok device.firmwareBuildNumber= 1342
+[App][main] Startup timing: MainController - 124 ms
+[App][main] Startup timing: ShotTimingController wiring - 124 ms
+[App][main] Startup timing: WeightProcessor wiring - 124 ms
+[AI][AIManager] Loaded conversation index with 0 entries
+[App][main] Startup timing: ScreensaverVideoManager - 125 ms
+[Battery][BatteryManager] DE1 device not yet set, skipping charger command
+[Battery][BatteryManager] Loaded mode=On(55-65%) appCycle=charge usbChargerEnabled=true
+[App][WidgetLibrary] Rebuilt index with 0 entries
+[App][WidgetLibrary] Thumbnail cache: 0 full, 0 compact
+[AutoSleep][AutoWakeManager] Starting
+[AutoSleep][AutoWakeManager] No wake times enabled
+[Storage][DatabaseBackupManager] Created backup directory: /home/runner/Documents/Decenza Backups
+[App][main] Startup timing: Managers wired - 125 ms
+[Scale][USB Scale] Scanning disabled (Settings > Connections > Scan for USB devices). Hotplug and Scan for Devices still work.
+[Scale][USB Scale] Hotplug event — running a probe pass now
+[DE1][USB] Hotplug event — running a probe pass now
+[DE1][USB] Found port ttyS1 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS1
+[DE1][USB] Found port ttyS2 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS2
+[DE1][USB] Found port ttyS3 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS3
+[DE1][USB] Found port ttyS0 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS0
+[Accessibility][Tts] available engines: speechd, mock
+Couldn't load va-x11 library
+Couldn't resolve va-x11 symbols
+Using Qt multimedia with FFmpeg version 9.0.2 LGPL version 2.1 or later
+PulseAudioService: pa_context_connect() failed
+[Accessibility][Tts] not ready yet, skipping locale update
+[MCP][Server] Registered 67 tools
+[MCP][Server] Registered 24 resources
+[App][main] Startup timing: Pre-QML setup done - 144 ms
+[Steam][PreparationController] Milk capture off: scale not connected mode=espresso raw=0.0 zero=none pitcher=0.0
+[Recipes][NativeRecipeContextSource] preferences revision 1 changed: activeBagDefrostDate, activeBagFrozenDate, activeBagId, activeBagOpenedDate, activeEquipmentId, activeRecipeId, autoLoadRecipeId, autoLoadRevertMinutes, bagSortDirection, bagSortField, brewYieldMode, brewYieldOverride, comparisonGraphHeight, doseCaptureSoundEnabled, doseCupTareWeight, dyeBarista, dyeBeanBaseData, dyeBeanBaseId, dyeBeanBrand, dyeBeanType, dyeBeanWeight, dyeDrinkWeight, dyeEquipmentName, dyeGrinderBrand, dyeGrinderModel, dyeGrinderRpm, dyeGrinderSetting, dyeRoastDate, dyeRoastLevel, espressoExtractionView, espressoShowPhaseIndicator, espressoShowStats, flushFlow, flushPresets, flushSeconds, grinderRpmCapable, hasBrewYieldOverride, hotWaterFlowRate, lastUsedRatio, maxRatio, minRatio, phaseSummaryExpanded, postShotReview/graphHeight, postShotReviewTimeout, ratioPreset1, ratioPreset2, ratioPreset3, recipeSortDirection, recipeSortField, rightAxisMode, selectedFlushPreset, selectedWaterVessel, shotPage/graphHeight, showConductance, showConductanceDerivative, showDarcyResistance, showFlow, showPortalEc, showPortalTemperature, showPressure, showResistance, showTemperature, showTemperatureMix, showTemperatureMixGoal, showWeight, showWeightFlow, waterTemperature, waterVesselPresets, waterVolume, waterVolumeMode
+[Profiles][ProfileImporter] Directory not found: /home/runner/de1plus/profiles
+[Profiles][ProfileImporter] Directory not found: /home/runner/de1plus/profiles_v2
+[Profiles][ProfileImporter] Directory not found: /home/runner/Documents/de1plus/profiles
+[Profiles][ProfileImporter] Directory not found: /home/runner/Documents/de1plus/profiles_v2
+[Profiles][ProfileImporter] Could not find DE1 app profiles in any known location
+[App][main] Startup timing: QML engine created - 157 ms
+[Steam][PreparationController] Scale target changed — capture reset, waiting for its first sample
+[Steam][PreparationController] Milk capture off: flow scale (no absolute weight) mode=espresso raw=0.0 zero=none pitcher=0.0
+[Steam][PreparationController] Scale connected — capture reset
+[App][main] Startup timing: Context properties & type registration - 158 ms
+<Unknown File>: qmlRegisterSingletonType(): "GHCSimulator" is not available because the callback function returns a null pointer.
+[AutoSleep][main] Setting changed: normal=60
+[App][main] Startup timing: engine.load(main.qml) returned - 948 ms
+[DE1][Simulator] Simulated DE1 attached — no real machine will be scanned for or connected this session
+[DE1][Simulator] Profile set: Adaptive v3 (7 frames)
+[DE1][Simulator] Dose set to 18.0 g
+[DE1][Simulator] No grind setting, using neutral factor 1.0
+[Steam][PreparationController] Scale target changed — capture reset, waiting for its first sample
+[Steam][PreparationController] Milk capture off: scale not connected mode=espresso raw=0.0 zero=none pitcher=0.0
+[Steam][PreparationController] Scale disconnected — capture reset
+[Scale][Simulator] Simulated scale connected
+[Scale][ScaleDevice] Simulated Scale CONNECTED
+[Calibration][SettingsCalibration] serving scale reports non-canonical type-id simulated - SAW will key on the saved primary instead. If this is a real scale, add it to ScaleTypeIds::kAll.
+[Steam][PreparationController] Scale connected — capture reset
+[Steam][PreparationController] Milk capture off: waiting for the scale's first sample mode=espresso raw=0.0 zero=none pitcher=0.0
+[App][SoftKeyboard] Qt accessibility active=false (at startup)
+[App][main] Phase Idle/Ready: currentPage=idlePage completionOverlay.opacity=0
+[DE1][Simulator] Target steam temp 160.0C -> simulated 160.0C
+QSoundEffect: playback of this format is not supported on the selected audio device
+[App][main] Startup timing: QML objectCreated - 957 ms
+[Scale][BLEManager] Auto-reconnect skipped — simulated scale is active
+[App][main] Scene graph ready, RHI = OpenGL
+[DE1][BLEManager] DE1 scan request ignored (simulator mode)
+[DE1][Device] startEspresso: state=Idle headless=yes sim=yes
+[DE1][Simulator] Waking up
+[DE1][Simulator] State -> Idle
+[DE1][Simulator] Starting espresso
+[Steam][PreparationController] Milk capture tracking: no milk sample offered mode=espresso raw=0.0 zero=none pitcher=0.0
+[DE1][Simulator] State -> Espresso
+[Scale][MachineState] SCALE TIMER: Reset (espresso cycle started, waiting for extraction)
+[Steam][PreparationController] Tare reported — capture reset
+[Steam][PreparationController] Milk capture tracking: machine not idle mode=espresso raw=0.0 zero=none pitcher=0.0
+[Shot][ShotDataModel] Cleared pre-tare weight data
+[Scale][Simulator] Tared at 0.00 g
+[Steam][PreparationController] Tare reported — capture reset
+[Shot][ShotDataModel] Cleared pre-tare weight data
+[Profiles][ProfileManager] Shot target latched until shot end: stop at 36.0 g, dose 18.0 g, yield anchor none
+[SAW][Learning] Model: source=scaleDefault lag=1.500 s profile=adaptive_v3 scale=simulated basket=(none) historyN=0
+[SAW][Learning] Unknown scale type for sensorLag: simulated — using default 0.38 s. If this is a real scale, add it to ScaleTypeIds::kAll.
+[DE1][Simulator] SubState -> Heating
+[DE1][Simulator] SubState -> Stabilising
+[Steam][PreparationController] Milk empty reading learned raw=0.0 zero=0.0 pitcher=0.0
+[DE1][Simulator] Valve opening at 4.76 bar, releasing into puck
+[DE1][Simulator] SubState -> Preinfusion
+[Scale][MachineState] SCALE TIMER: Started (espresso extraction began)
+[Shot][ShotTimingController] FRAME CHANGE: -1 -> 0 name: Prefill exitWeight: 0
+[Shot][ShotTimingController] EXTRACTION STARTED at frame 0
+[DE1][Simulator] Puck saturated, coffee starting to drip
+[Steam][PreparationController] Milk empty reading moved from 0.0 raw=1.3 zero=1.3 pitcher=0.0
+[Shot][ShotDataModel] Cleared pre-tare weight data
+[Steam][PreparationController] Milk load placed load=3.2 net=3.2 raw=4.5 zero=1.3 pitcher=0.0
+[DE1][Simulator] Frame 0 timeout
+[DE1][Simulator] Frame 0 ended after 5.1 s (expected 5.0 s)
+[DE1][Simulator] Starting frame 1 - Fill (duration 12.0 s)
+[Shot][ShotTimingController] FRAME CHANGE: 0 -> 1 name: Fill exitWeight: 0
+[DE1][Simulator] Exit condition: pressure over 3.00
+[DE1][Simulator] Frame 1 ended after 0.1 s (expected 12.0 s)
+[DE1][Simulator] Starting frame 2 - Compressing (duration 12.0 s)
+[Shot][ShotTimingController] FRAME CHANGE: 1 -> 2 name: Compressing exitWeight: 0
+[DE1][Simulator] Exit condition: flow under 3.00
+[DE1][Simulator] Frame 2 ended after 1.4 s (expected 12.0 s)
+[DE1][Simulator] Starting frame 3 - Dripping (duration 6.0 s)
+[DE1][Simulator] SubState -> Pouring
+[Shot][ShotTimingController] FRAME CHANGE: 2 -> 3 name: Dripping exitWeight: 0
+[SAW][Worker] Flow became valid: flowShort=2.23 g/s flowLong=3.28 g/s weight=32.90 g at 6.8 s
+[SAW][Worker] Flow too low for stop-at-weight check: flowShort=0.43 g/s weight=33.65 g target=36.00 g samples=11 shortN=6 shortWindow=500 ms shortDt=0.498 s gate=0.325 s interval=100 ms
+[DE1][Firmware] [+00:00.000] check started, installed= 1342
+[DE1][Firmware] [+00:00.000] state: Idle -> Checking for update
+[DE1][Firmware] check finished: remote= 1358  kind= Newer  updateAvailable= true  isDowngrade= false  isReflash= false 
+[DE1][Firmware] [+00:00.000] state: Checking for update -> Idle
+[SAW][Worker] Flow too low for stop-at-weight check: flowShort=0.08 g/s weight=33.87 g target=36.00 g samples=11 shortN=6 shortWindow=500 ms shortDt=0.500 s gate=0.325 s interval=100 ms
+[DE1][Simulator] Frame 3 timeout
+[DE1][Simulator] Frame 3 ended after 6.1 s (expected 6.0 s)
+[DE1][Simulator] Starting frame 4 - Pressurize (duration 6.0 s)
+[Shot][ShotTimingController] FRAME CHANGE: 3 -> 4 name: Pressurize exitWeight: 0
+[SAW][Worker] Stop triggered: weight=35.29 g threshold=35.26 g flow=1.54 g/s (short) expectedDrip=0.74 g target=36.00 g
+[DE1][Simulator] Stop requested
+[DE1][Simulator] SubState -> Ending
+[Shot][MachineState] TIMER STOP: isFlowing() became false (substate change)
+[Scale][MachineState] SCALE TIMER: Stopped (substate change)
+[SAW][Timing] Recorded stop from worker: weight=35.29 g flow=1.54 g/s target=36.00 g
+[SAW][Timing] Starting settling (max 10s, or avg stable for 1000 ms) - current weight: 35.29 g
+[SAW][Timing] Triggered - waiting for weight to settle before processing shot
+[Scale][ScaleFeed] Scale interval: avg 100 ms (9.9 Hz) over 10 samples in the trailing 1 s
+[Scale][ScaleFeed] De-jitter summary: 136 arrivals in 14.8 s (9.2/s) | interval 99-100 ms, committed 100 | batched 0% | max burst 2 | blind samples 6
+[SAW][Timing] First clean-avg capture at 36.4 g (gate held 313 ms, SAW trigger 35.3 g)
+[SAW][Timing] Weight settled by avg at 36.7 g (avg stable for 1001 ms, current 36.73 g, detected by timer)
+[SAW][Timing] Learning: final=36.66 g target=36.00 g drip=1.38 g flow=1.54 g/s overshoot=0.66 g
+[SAW][Learning] Accuracy: predictedDrip=0.74 g actualDrip=1.38 g delta=0.64 g overshoot=0.66 g flow=1.54 g/s scale=simulated profile=adaptive_v3 basket=(none)
+[SAW][Learning] Accumulated drip=1.38 g flow=1.54 g/s for adaptive_v3::simulated::(none) (1/3) lag=0.894 s
+[Shot][MainController] Shot save filter: extractionDurationSec=14.594 finalWeightG=36.7 targetWeightG=36.0 stoppedBy=weight verdict=kept action=saved
+[Shot][ShotDataModel] Computed conductance derivative ( 74  points)
+[App][ShotReporter] No location available, skipping
+[Shot][MainController] Shot ended - Duration: 14.6 s Weight: 36.7 g Final P: 2.33 bar Final F: 1.99 ml/s
+[Storage][ShotHistoryStorage] Saved shot 1 - Profile: Adaptive v3 - Duration: 14.594 s - Samples: 74 - Compressed size: 8864 bytes
+[Recipes][NativeRecipeContextSource] preferences revision 2 changed: dyeDrinkWeight
+[DE1][Simulator] Ending complete, shot complete
+[DE1][Simulator] State -> Idle
+[Scale][MachineState] SCALE TIMER: Stopped (espresso cycle ended)
+[DE1][Simulator] SubState -> Ready
+[App][main] Phase Idle/Ready: currentPage=idlePage completionOverlay.opacity=0
+[Steam][PreparationController] Milk capture tracking: no milk sample offered mode=espresso raw=36.9 zero=1.3 pitcher=0.0
+[Battery][BatteryManager] Battery at 100%, requesting charge disable
+[Battery][BatteryManager] battery=100% mode=On(55-65%) requestedCharger=OFF appCycle=drain status=n/a plugged=n/a
+[Memory][MemoryMonitor] First seen running work: main.qml sleepCountdownTimer Timer 60000 ms repeating (full current inventory available in memory snapshot)
+[App][main] Application exiting - shutting down devices
+[DE1][main] Sending DE1 to sleep on app exit
+[DE1][Simulator] State -> Sleep
+[Battery][BatteryManager] Ensuring charger is ON (app exit/suspend safety)
+[DE1][Device] setUsbChargerOnUrgent: no transport, cannot set charger ON
+[Storage][Drain] nothing queued at exit
+[App][SoftKeyboard] Qt accessibility active=false
+[Accessibility][Lifetime] shutting down
+[LOG] [12:34:00.200] [Steam][PreparationController] Milk capture off: no scale proxy mode=espresso raw=0.0 zero=none pitcher=0.0
+[LOG] [12:34:00.200] [Steam][PreparationController] Milk empty reading cleared raw=0.0 zero=none pitcher=0.0
+[LOG] [12:34:00.200] [Steam][PreparationController] Milk load removed raw=0.0 zero=none pitcher=0.0
+[LOG] [12:34:00.218] Already stopped
