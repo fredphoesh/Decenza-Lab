@@ -186,6 +186,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- Decenza-Lab: records which app the share sheet sent to. -->
+        <receiver
+            android:name="io.github.kulitorum.decenza_de1.LabShare$ChosenReceiver"
+            android:exported="false" />
+
         <!-- Machine-status Home Screen widget. exported="true" so the
              launcher (a separate process) can bind it; it only handles the
              system APPWIDGET_UPDATE broadcast and reads the app's own

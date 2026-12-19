@@ -9,6 +9,7 @@ Item {
 
     readonly property alias graphsViewRef: graphView.graphsViewRef
     readonly property rect plotArea: graphView.plotArea
+    readonly property real timeAxisMax: graphView.timeAxisRef.max
     readonly property bool advancedMode: options.advancedMode
     readonly property string rightAxisMode: options.rightAxisMode
     readonly property int flowMultiplier: options.flowMultiplier

@@ -79,6 +79,9 @@ Item {
     property var temperatureMixGoalData: []
     property var phaseMarkers: []
     property double maxTime: 60
+    // Decenza-Lab: when > 0 the time axis is pinned here (the grey comparison under a live shot).
+    property double fixedAxisMax: 0
+    onFixedAxisMaxChanged: updateTimeAxis()
 
     // === Reload pipeline ===
     // Qt.callLater coalesces sequential property reassignments from the parent
@@ -115,6 +118,7 @@ Item {
         // still renders. Pixel-based padding keeps markers off the right edge.
         // No early return on empty pressureData — temperature- or weight-only
         // rows (corrupt/partial) still get a sensible axis from maxTime alone.
+        if (fixedAxisMax > 0) { timeAxis.max = fixedAxisMax; return }
         var markerMaxTime = 0
         for (let m = 0; m < phaseMarkers.length; m++) {
             if (phaseMarkers[m].time > markerMaxTime) markerMaxTime = phaseMarkers[m].time
@@ -474,7 +478,15 @@ Item {
         id: graphsView
         anchors.fill: parent
         anchors.rightMargin: portalOverlay.labelWidth + (chart.showLabels ? Theme.scaled(portalOverlay.hasVisibleData ? 55 : 35) : 0)
-        theme: DecenzaGraphsTheme {}
+        theme: DecenzaGraphsTheme {
+            // Decenza-Lab: as an overlay only the lines show; the live graph below
+            // supplies the plot background and grid.
+            Component.onCompleted: if (chart.fixedAxisMax > 0) {
+                plotAreaBackgroundColor = "transparent"
+                grid.mainColor = "transparent"
+                grid.subColor = "transparent"
+            }
+        }
         // Decenza-Lab: use the room around the plot.
         marginLeft: Theme.scaled(2)
         marginRight: Theme.scaled(2)

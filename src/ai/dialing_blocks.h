@@ -222,7 +222,9 @@ QJsonArray buildDialInSessionsBlock(QSqlDatabase& db,
                                     const AdviceScope& scope,
                                     qint64 resolvedShotId,
                                     int historyLimit,
-                                    bool* queryRan = nullptr);
+                                    bool* queryRan = nullptr,
+                                    // Decenza-Lab: when set, only shots of the same coffee family.
+                                    const ShotProjection* currentShot = nullptr);
 
 // States that no prior shot matched, and names the equipment package that was
 // matched on so the model can see the filter rather than infer one. The

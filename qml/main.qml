@@ -3058,12 +3058,12 @@ T.ApplicationWindow {
                 WebDebugLogger.debug("App", "main", ["Phase Idle/Ready: currentPage=" + currentPage + " completionOverlay.opacity=" + completionOverlay.opacity].map(String).join(" "))
 
                 if (currentPage === "steamPage") {
-                    // Decenza-Lab: "Hide post Steaming purge screen" goes straight home.
-                    const v = labSettings.value("hidePostSteamPurgeScreen", false)
+                    // Decenza-Lab: the purge screen shows only when "Show post Steaming purge screen" is on.
+                    const v = labSettings.value("showPostSteamPurgeScreen", false)
                     if (v === true || v === "true")
-                        navigation.leaveOperationPage()
-                    else
                         root.showCompletion(trSteamComplete.text, "steam")
+                    else
+                        navigation.leaveOperationPage()
                 } else if (currentPage === "hotWaterPage"
                            || (currentPage === "espressoPage" && wasHotWater)) {
                     // A long black's water may have run on the espresso page (cup

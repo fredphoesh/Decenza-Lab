@@ -1035,6 +1035,7 @@ set(SOURCES
     src/core/fullbackuprestore.cpp
     src/core/documentformatter.cpp
     src/core/keyboard.cpp
+    src/core/labshare.cpp
     src/core/localclipboard.h
     src/core/localclipboard.cpp
     src/core/popupcloser.cpp

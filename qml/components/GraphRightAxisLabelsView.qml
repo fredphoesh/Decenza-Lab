@@ -42,7 +42,8 @@ Item {
                                       : (axisLabels.isFlow ? value.toFixed(1)
                                                            : axisLabels.style.cToDisplay(value).toFixed(0))
             x: 0
-            y: index / 4 * axisLabels.height - height / 2
+            // Lab: the top label sits just below the edge so it is not clipped.
+            y: Math.max(0, index / 4 * axisLabels.height - height / 2)
             font: axisLabels.style.captionFont
             color: axisLabels.labelColor
             Accessible.ignored: true

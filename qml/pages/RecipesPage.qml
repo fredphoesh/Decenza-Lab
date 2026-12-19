@@ -625,6 +625,20 @@ T.Page {
                     onClicked: AppShell.recipeWizardRequested("edit", { editRecipeId: card.recipe.id })
                 }
 
+                // Decenza-Lab: keep this recipe's shots out of everything the AI learns from.
+                AccessibleButton {
+                    visible: !card.archivedCard
+                    readonly property bool excluded: LabPrefs.aiExcluded(card.recipe.id)
+                    height: Theme.scaled(36)
+                    _customFontSize: Theme.captionFont.pixelSize
+                    leftPadding: Theme.scaled(10)
+                    rightPadding: Theme.scaled(10)
+                    text: excluded ? TranslationManager.translate("lab.recipes.aiOff", "AI: off")
+                                   : TranslationManager.translate("lab.recipes.aiOn", "AI: on")
+                    accessibleName: TranslationManager.translate("lab.recipes.aiToggle", "Include this recipe's shots in AI advice")
+                    onClicked: LabPrefs.setAiExcluded(card.recipe.id, !excluded)
+                }
+
                 AccessibleButton {
                     visible: !card.archivedCard
                     height: Theme.scaled(36)

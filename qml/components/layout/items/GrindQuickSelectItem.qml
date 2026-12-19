@@ -21,6 +21,9 @@ LayoutWidgetItem {
     // requestId -> the revision it was sent against, for the #2253 refusal log.
     property var _pendingPreferenceRevisions: ({})
 
+    // Decenza-Lab: lets the home screen open the picker from its own GRIND row.
+    function openPicker(): void { grindField.openPicker() }
+
     function setGrindPreference(fields: var): void {
         if (!RecipeContext.ready) {
             WebDebugLogger.warn("Recipes", "GrindQuickSelectItem", "grind change refused: RecipeContext not ready")
@@ -81,6 +84,7 @@ LayoutWidgetItem {
         }
 
         GrindField {
+            id: grindField
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: implicitWidth
             Layout.preferredHeight: implicitHeight

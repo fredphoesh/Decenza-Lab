@@ -46,8 +46,9 @@ Rectangle {
         if (_nextShotId > 0) HistoryService.requestShot(_nextShotId)
     }
     onShotDataChanged: {
-        aiAnswer = storedAnswer(Number(shotData && shotData.id ? shotData.id : 0))
         if (aiTyping) closeQuestion()
+        draftText = ""
+        aiAnswer = storedAnswer(Number(shotData && shotData.id ? shotData.id : 0))
     }
     property string openList: ""        // "", "profiles", "beans" or "recipes"
 
@@ -55,9 +56,13 @@ Rectangle {
 
     color: Theme.backgroundColor
 
+    // The whole row (label and value) is the tap target.
     component ValueLine: Text {
         required property string label
         required property string value
+        Layout.fillWidth: true
+        topPadding: 6 * root.u
+        bottomPadding: 6 * root.u
         textFormat: Text.StyledText
         font.family: Theme.bodyFont.family
         font.pixelSize: 17 * root.u
@@ -118,6 +123,7 @@ Rectangle {
         property bool selected: false
         // Layout widget type: long-press and double-tap follow that widget's settings.
         property string widgetType: ""
+        property string badge: ""
         property string defaultLongPress: ""
         property string defaultDoubleTap: ""
         readonly property var widget: root.widgetFor(widgetType)
@@ -135,14 +141,28 @@ Rectangle {
         Column {
             anchors.centerIn: parent
             spacing: 3 * root.u
-            Image {
+            Item {
                 anchors.horizontalCenter: parent.horizontalCenter
-                source: btn.icon
-                sourceSize.height: 20 * root.u
-                fillMode: Image.PreserveAspectFit
-                Accessible.ignored: true
-                layer.enabled: true
-                layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
+                width: btnIcon.width; height: btnIcon.height
+                Image {
+                    id: btnIcon
+                    source: btn.icon
+                    sourceSize.height: 20 * root.u
+                    fillMode: Image.PreserveAspectFit
+                    Accessible.ignored: true
+                    layer.enabled: true
+                    layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
+                }
+                // Optional emoji to the right of the icon (History's ⭐ = favourites on hold/double tap).
+                Image {
+                    visible: btn.badge !== ""
+                    anchors.left: btnIcon.right
+                    anchors.leftMargin: 3 * root.u
+                    anchors.verticalCenter: btnIcon.verticalCenter
+                    source: btn.badge !== "" ? Theme.emojiToImage(btn.badge) : ""
+                    sourceSize.height: 13 * root.u
+                    height: 13 * root.u; width: 13 * root.u
+                }
             }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -180,32 +200,36 @@ Rectangle {
     }
 
     // The text the summary box is showing.
+    // What the box holds beyond the shot summary: typed text, or the AI's answer.
+    // The summary itself is already on the shot's own page.
     function boxText(): string {
-        if (aiAnswer !== "") return aiAnswer
-        const lines = shotData && shotData.summaryLines ? shotData.summaryLines : []
-        return lines.map(l => l.text || "").join("\n")
+        const typed = aiTyping ? questionField.text.trim() : draftText
+        return typed !== "" ? typed : aiAnswer
     }
     function copyBoxText(): void {
+        Keyboard.commit()
         const text = boxText()
         if (text === "") return
         if (LocalClipboard.writeText(LocalClipboard.newRequestId(), text)) {
             copiedToast.visible = true
             copiedHide.restart()
         }
+        LabShare.refresh()
         copyMenu.open()
     }
     function saveBoxTextToNotes(): void {
-        if (!shotData || !shotData.id) return
+        if (!shotData || !shotData.id || boxText() === "") return
         const old = shotData.espressoNotes || ""
         const notes = old === "" ? boxText() : old + "\n\n" + boxText()
-        HistoryService.requestUpdateShotMetadata(shotData.id, { espressoNotes: notes })
+        const id = shotData.id
+        const keepAnswer = aiAnswer
+        HistoryService.requestUpdateShotMetadata(id, { espressoNotes: notes })
         shotData = Object.assign({}, shotData, { espressoNotes: notes })
+        aiAnswer = keepAnswer
     }
-    function emailBoxText(): void {
-        const subject = (shotData && shotData.profileName ? shotData.profileName + " – " : "")
-                        + (shotData && shotData.dateTime ? shotData.dateTime : "")
-        Qt.openUrlExternally("mailto:?subject=" + encodeURIComponent(subject)
-                             + "&body=" + encodeURIComponent(boxText()))
+    function shareSubject(): string {
+        return (shotData && shotData.profileName ? shotData.profileName + " – " : "")
+               + (shotData && shotData.dateTime ? shotData.dateTime : "")
     }
 
     function widgetFor(type: string): var {
@@ -219,6 +243,28 @@ Rectangle {
             }
         }
         return { type: type }
+    }
+
+    // Starting a shot, steam, flush or water closes the preset row: that step is done.
+    Connections {
+        target: MachineState
+        function onPhaseChanged() {
+            if (MachineState.isOperating && root.openList !== "") {
+                root.openList = ""
+                HomePresetActions.withdrawMilkSample("idleRow")
+            }
+        }
+    }
+
+    // Set when a shot is loaded as the next shot (History, Favorites, or the Load pill).
+    property int _loadedShotId: 0
+    Connections {
+        target: HistoryService
+        function onOperationCompleted(requestId, operation, success, result, reason) {
+            if (operation !== "loadShotWithMetadata" || !success) return
+            root._loadedShotId = Number(result.shotId || 0)
+            root.refreshShots()
+        }
     }
 
     function refreshShots(): void {
@@ -315,19 +361,16 @@ Rectangle {
     function cleanAnswer(text: string): string {
         return text.replace(/```[\s\S]*?```/g, "").replace(/\*\*/g, "").replace(/\n{3,}/g, "\n\n").trim()
     }
+    // Typed text stays available to copy/save after the box closes, until the shot changes.
+    property string draftText: ""
     function closeQuestion(): void {
+        if (aiTyping) draftText = questionField.text.trim()
         aiTyping = false
         questionField.focus = false
         Keyboard.hide()
     }
-    TapHandler {
-        enabled: root.aiTyping
-        onTapped: (eventPoint, button) => {
-            const p = questionBox.mapFromItem(root, eventPoint.position)
-            if (!questionBox.contains(p)) root.closeQuestion()
-        }
-    }
-    function askAi(question: string): void {
+    property bool _aiQuestionTyped: false
+    function askAi(question: string, typed: bool): void {
         if (!ShotReviewActions.aiConfigured) { AppShell.aiSettingsRequested(); return }
         if (!shotData || !shotData.id || question.trim() === "") return
         closeQuestion()
@@ -335,6 +378,8 @@ Rectangle {
         aiAsking = true
         _aiShotId = shotData.id
         aiPendingQuestion = question
+        _aiQuestionTyped = typed
+        draftText = ""
         _aiOpenRequest = ConversationSession.request("openShot", {
             shot: { tasteBalance: shotData.tasteBalance || "", tasteBody: shotData.tasteBody || "",
                     enjoyment0to100: shotData.enjoyment0to100 || 0 },
@@ -344,6 +389,9 @@ Rectangle {
     }
     function startAiQuestion(): void {
         if (!ShotReviewActions.aiConfigured) { AppShell.aiSettingsRequested(); return }
+        const r = summaryBox.mapToItem(root, 0, 0, summaryBox.width, summaryBox.height)
+        questionBox.x = r.x; questionBox.y = r.y
+        questionBox.width = r.width; questionBox.height = r.height
         aiTyping = true
         questionField.text = ""
         questionField.forceActiveFocus()
@@ -362,9 +410,11 @@ Rectangle {
             const reply = ConversationSession.state.lastResponse || ""
             if (root.aiAsking && reply !== "" && !ConversationSession.busy) {
                 root.aiAsking = false
-                root.storeAnswer(root._aiShotId, root.cleanAnswer(reply))
+                const shown = (root._aiQuestionTyped ? "“" + root.aiPendingQuestion.trim() + "”\n\n" : "")
+                              + root.cleanAnswer(reply)
+                root.storeAnswer(root._aiShotId, shown)
                 if (root.shotData && root.shotData.id === root._aiShotId)
-                    root.aiAnswer = root.cleanAnswer(reply)
+                    root.aiAnswer = shown
             }
         }
     }
@@ -400,8 +450,15 @@ Rectangle {
                 const id = Number(results[i].id)
                 if (id > 0) ids.push(id)
             }
+            // A new shot goes to the front; otherwise stay on the shot being looked at
+            // (saving notes refreshes the list), or show the one loaded from History.
+            const newShot = ids.length > 0 && ids[0] !== root.shotIds[0]
+            const keepId = root._loadedShotId > 0 ? root._loadedShotId
+                         : (!newShot && root.shotData && root.shotData.id ? Number(root.shotData.id) : 0)
+            root._loadedShotId = 0
             root.shotIds = ids
-            root.loadShotAt(0)
+            const keep = keepId > 0 ? ids.indexOf(keepId) : -1
+            root.loadShotAt(keep >= 0 ? keep : 0)
         }
         function onShotReady(shotId, shot) {
             if (shotId === root._pendingShotId) {
@@ -503,13 +560,15 @@ Rectangle {
             ValueLine {
                 label: TranslationManager.translate("lab.home.grind", "GRIND")
                 value: RecipeContext.preferences.dyeGrinderSetting || "–"
-                LayoutBarZone {
+                GrindQuickSelectItem {
+                    id: grindPicker
+                    // Kept visible (a hidden parent can stop its picker opening), just not drawn.
+                    width: 0; height: 0; opacity: 0
+                }
+                AccessibleTapHandler {
                     anchors.fill: parent
-                    opacity: 0.001
-                    zoneName: "labGrind"
-                    items: [{ type: "grindQuickSelect", id: "lab-grind" }]
-                    alignment: "left"
-                    itemSize: "compact"
+                    accessibleName: TranslationManager.translate("lab.home.grind.open", "Grind setting")
+                    onAccessibleClicked: grindPicker.openPicker()
                 }
             }
             ValueLine {
@@ -526,6 +585,7 @@ Rectangle {
 
             // Shot summary, with the AI microphone.
             Rectangle {
+                id: summaryBox
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 color: "transparent"
@@ -556,7 +616,7 @@ Rectangle {
                                 onTapped: (eventPoint, button) => {
                                     if (tapCount >= 2) {
                                         micSingle.stop()
-                                        root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"))
+                                        root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"), false)
                                     } else {
                                         micSingle.restart()
                                     }
@@ -571,7 +631,7 @@ Rectangle {
                             Accessible.role: Accessible.Button
                             Accessible.name: TranslationManager.translate("lab.home.askAi", "Ask AI about this shot")
                             Accessible.focusable: true
-                            Accessible.onPressAction: root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"))
+                            Accessible.onPressAction: root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"), false)
                         }
                         Text {
                             width: summaryColumn.width
@@ -598,34 +658,6 @@ Rectangle {
                     }
                 }
 
-                // Typing a question: the whole box becomes the text field.
-                Rectangle {
-                    id: questionBox
-                    anchors.fill: parent
-                    visible: root.aiTyping
-                    color: Theme.surfaceColor
-                    radius: parent.radius
-                    TextEdit {
-                        id: questionField
-                        anchors.fill: parent
-                        anchors.margins: 10 * root.u
-                        wrapMode: TextEdit.Wrap
-                        color: Theme.textColor
-                        font.family: Theme.bodyFont.family
-                        font.pixelSize: 16 * root.u
-                        Accessible.role: Accessible.EditableText
-                        Accessible.name: TranslationManager.translate("lab.ai.askPlaceholder", "Ask about this shot…")
-                        Keys.onReturnPressed: { Keyboard.commit(); root.askAi(text) }
-                        Text {
-                            visible: questionField.text === ""
-                            text: TranslationManager.translate("lab.ai.askHint", "Ask about this shot, then press Enter…")
-                            color: Theme.textSecondaryColor
-                            font: questionField.font
-                            width: parent.width
-                            wrapMode: Text.Wrap
-                        }
-                    }
-                }
             }
 
             // Connection dot, Sleep, Settings.
@@ -686,32 +718,19 @@ Rectangle {
                 // Copy the box's text; then offer to keep it in the shot notes or email it.
                 Item {
                     id: copyButton
-                    Layout.preferredWidth: copyRow.implicitWidth
+                    Layout.preferredWidth: 40 * root.u
                     Layout.preferredHeight: 38 * root.u
-                    Row {
+                    Image {
                         id: copyRow
                         anchors.centerIn: parent
-                        spacing: 6 * root.u
-                        Image {
-                            anchors.verticalCenter: parent.verticalCenter
-                            source: Theme.emojiToImage("📄")
-                            sourceSize.height: 34 * root.u
-                            height: 34 * root.u; width: 34 * root.u
-                            fillMode: Image.PreserveAspectFit
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: TranslationManager.translate("lab.copy.label", "COPY\nSAVE\nSEND")
-                            lineHeight: 0.9
-                            color: Theme.textColor
-                            font.family: Theme.bodyFont.family
-                            font.pixelSize: 10 * root.u
-                            font.bold: true
-                        }
+                        source: Theme.emojiToImage("💾")
+                        sourceSize.height: 32 * root.u
+                        height: 32 * root.u; width: 32 * root.u
+                        fillMode: Image.PreserveAspectFit
                     }
                     AccessibleTapHandler {
                         anchors.fill: parent
-                        accessibleName: TranslationManager.translate("lab.copy.accessible", "Copy, save or send this text")
+                        accessibleName: TranslationManager.translate("lab.copy.accessible", "Copy, save or share this text")
                         onAccessibleClicked: root.copyBoxText()
                     }
                 }
@@ -807,7 +826,7 @@ Rectangle {
                 LabButton { icon: "qrc:/icons/profile.svg"; widgetType: "espresso"; defaultLongPress: "navigate:profileEditor"; defaultDoubleTap: "navigate:historyProfile"; label: TranslationManager.translate("lab.home.profiles", "Profiles"); selected: root.openList === "profiles"; onActivated: root.toggleList("profiles") }
                 LabButton { icon: "qrc:/icons/coffeebeans.svg"; widgetType: "beans"; defaultLongPress: "navigate:beaninfo"; defaultDoubleTap: "navigate:historyBean"; label: TranslationManager.translate("lab.home.beans", "Beans"); selected: root.openList === "beans"; onActivated: root.toggleList("beans") }
                 LabButton { icon: "qrc:/icons/espresso.svg"; widgetType: "recipes"; defaultLongPress: "navigate:recipeList"; defaultDoubleTap: "navigate:historyRecipe"; label: TranslationManager.translate("lab.home.recipes", "Recipes"); selected: root.openList === "recipes"; onActivated: root.toggleList("recipes") }
-                LabButton { icon: "qrc:/icons/history.svg"; widgetType: "history"; label: TranslationManager.translate("lab.home.history", "History"); onActivated: AppShell.shotHistoryRequested({}) }
+                LabButton { icon: "qrc:/icons/history.svg"; widgetType: "history"; badge: "⭐"; defaultLongPress: "navigate:autofavorites"; defaultDoubleTap: "navigate:autofavorites"; label: TranslationManager.translate("lab.home.history", "History"); onActivated: AppShell.shotHistoryRequested({}) }
                 LabButton { icon: "qrc:/icons/water.svg"; widgetType: "hotwater"; defaultLongPress: "navigate:hotwater"; label: TranslationManager.translate("lab.home.hotWater", "Hot Water"); selected: root.openList === "hotwater"; onActivated: root.toggleList("hotwater") }
                 LabButton { icon: "qrc:/icons/steam.svg"; widgetType: "steam"; defaultLongPress: "navigate:steam"; label: TranslationManager.translate("lab.home.steam", "Steam"); selected: root.openList === "steam"; onActivated: root.toggleList("steam") }
                 LabButton { icon: "qrc:/icons/flush.svg"; widgetType: "flush"; defaultLongPress: "navigate:flush"; label: TranslationManager.translate("lab.home.flush", "Flush"); selected: root.openList === "flush"; onActivated: root.toggleList("flush") }
@@ -947,6 +966,8 @@ Rectangle {
                                     anchors.fill: parent
                                     visible: root.hasCurves
                                     shot: root.shotData
+                                    layer.enabled: lockButton.locked
+                                    layer.effect: MultiEffect { saturation: -1.0 }
                                 }
                                 Text {
                                     anchors.centerIn: parent
@@ -988,6 +1009,39 @@ Rectangle {
                             }
                         }
 
+                        // Padlock in the graph's bottom-left corner: locks this shot as the grey
+                        // comparison drawn under the next shot.
+                        Rectangle {
+                            id: lockButton
+                            z: 5
+                            anchors.left: swipeArea.left
+                            anchors.bottom: swipeArea.bottom
+                            anchors.leftMargin: 4 * root.u
+                            anchors.bottomMargin: 4 * root.u
+                            width: 30 * root.u; height: 30 * root.u
+                            radius: 6 * root.u
+                            visible: !root.liveMode && !!root.shotData.id
+                            readonly property bool locked: LabPrefs.lockedShotId > 0
+                                                           && LabPrefs.lockedShotId === Number(root.shotData.id || 0)
+                            color: locked ? Theme.textSecondaryColor : Theme.cardBackgroundColor
+                            border.color: Theme.borderColor
+                            border.width: Math.max(1, root.u)
+                            Image {
+                                anchors.centerIn: parent
+                                source: Theme.emojiToImage(lockButton.locked ? "🔒" : "🔓")
+                                sourceSize.height: 18 * root.u
+                                height: 18 * root.u; width: 18 * root.u
+                                opacity: lockButton.locked ? 1.0 : 0.7
+                            }
+                            AccessibleTapHandler {
+                                anchors.fill: parent
+                                accessibleName: lockButton.locked
+                                    ? TranslationManager.translate("lab.home.unlock", "Stop comparing with this shot")
+                                    : TranslationManager.translate("lab.home.lock", "Compare the next shot with this one")
+                                onAccessibleClicked: LabPrefs.lockedShotId = lockButton.locked ? 0 : Number(root.shotData.id)
+                            }
+                        }
+
                         // Line toggles: same height as the live bar so nothing moves.
                         Item {
                             id: chipRow
@@ -996,6 +1050,18 @@ Rectangle {
                             anchors.bottom: parent.bottom
                             height: root.liveBarHeight
                             visible: !root.liveMode
+                            // Makes the shot on screen the next shot.
+                            GraphChip {
+                                id: loadChip
+                                anchors.verticalCenter: parent.verticalCenter
+                                // Centred under the padlock (chipRow starts at the graph's left edge).
+                                x: Math.max(0, lockButton.x + lockButton.width / 2 - width / 2)
+                                visible: !!root.shotData.id
+                                checkable: false
+                                active: true
+                                label: TranslationManager.translate("lab.home.load", "Load")
+                                onToggled: HistoryService.loadShotWithMetadata(root.shotData.id)
+                            }
                             GraphChipRow {
                                 anchors.centerIn: parent
                                 spacing: 10 * root.u
@@ -1007,6 +1073,72 @@ Rectangle {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Typing a question: a tap anywhere else closes the box.
+    MouseArea {
+        anchors.fill: parent
+        z: 70
+        visible: root.aiTyping
+        onClicked: (mouse) => {
+            root.closeQuestion()
+            // The copy button sits under this catcher; let a tap on it count.
+            const p = copyButton.mapFromItem(root, mouse.x, mouse.y)
+            if (copyButton.contains(p)) root.copyBoxText()
+        }
+    }
+    // Covers the summary box while typing (placed over it when opened).
+    Rectangle {
+        id: questionBox
+        z: 71
+        visible: root.aiTyping
+        color: Theme.surfaceColor
+        border.color: Theme.borderColor
+        border.width: Math.max(1, root.u)
+        radius: 10 * root.u
+        MouseArea { anchors.fill: parent; onClicked: questionField.forceActiveFocus() }
+        Flickable {
+            anchors.fill: parent
+            anchors.margins: 10 * root.u
+            anchors.bottomMargin: askRow.height + 16 * root.u
+            contentHeight: questionField.implicitHeight
+            clip: true
+            TextEdit {
+                id: questionField
+                width: parent.width
+                wrapMode: TextEdit.Wrap
+                color: Theme.textColor
+                font.family: Theme.bodyFont.family
+                font.pixelSize: 16 * root.u
+                Accessible.role: Accessible.EditableText
+                Accessible.name: TranslationManager.translate("lab.ai.askPlaceholder", "Ask about this shot…")
+                Text {
+                    visible: questionField.text === "" && !questionField.inputMethodComposing
+                    text: TranslationManager.translate("lab.ai.askHint2", "Type a question, or a note for this shot…")
+                    color: Theme.textSecondaryColor
+                    font: questionField.font
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                }
+            }
+        }
+        Row {
+            id: askRow
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 8 * root.u
+            spacing: 8 * root.u
+            AccessibleButton {
+                text: TranslationManager.translate("lab.ai.close", "Close")
+                accessibleName: text
+                onClicked: root.closeQuestion()
+            }
+            AccessibleButton {
+                text: TranslationManager.translate("lab.ai.askButton", "Ask AI")
+                accessibleName: text
+                onClicked: { Keyboard.commit(); root.askAi(questionField.text, true) }
             }
         }
     }
@@ -1043,8 +1175,9 @@ Rectangle {
             spacing: 4 * root.u
             Repeater {
                 model: [
-                    { label: TranslationManager.translate("lab.copy.saveNotes", "Save to shot notes"), act: "save" },
-                    { label: TranslationManager.translate("lab.copy.gmail", "Send to Gmail"), act: "mail" }
+                    { label: TranslationManager.translate("lab.copy.toNotes", "Copy to notes"), act: "save" },
+                    { label: TranslationManager.translate("lab.copy.share", "Share"), act: "share" },
+                    { label: TranslationManager.translate("lab.copy.sendTo", "Send to %1").arg(LabShare.lastTargetLabel), act: "last" }
                 ]
                 delegate: Rectangle {
                     id: menuRow
@@ -1069,7 +1202,8 @@ Rectangle {
                         onAccessibleClicked: {
                             copyMenu.close()
                             if (menuRow.modelData.act === "save") root.saveBoxTextToNotes()
-                            else root.emailBoxText()
+                            else if (menuRow.modelData.act === "share") LabShare.share(root.shareSubject(), root.boxText())
+                            else LabShare.shareToLast(root.shareSubject(), root.boxText())
                         }
                     }
                 }
@@ -1081,20 +1215,26 @@ Rectangle {
     readonly property WeightCaptureState milk: PreparationService.state.milk
     readonly property bool milkPromptVisible: openList === "steam" && milk.active && milk.seeded
                                               && milk.rawWeight - milk.virtualZero < 50
+    // Shown once the level has risen 50 ml from its lowest point (sensor wobble stays
+    // below that), kept up while it keeps rising, gone 6 s after the last rise.
     property bool tankFilling: false
+    property int _waterBaseline: -1
     property int _lastWaterMl: -1
     Connections {
         target: DE1Device
         function onWaterLevelChanged() {
             const ml = DE1Device.waterLevelMl
-            if (root._lastWaterMl >= 0 && ml > root._lastWaterMl + 3) {
-                root.tankFilling = true
-                tankFillHide.restart()
-            }
+            if (root._waterBaseline < 0 || ml < root._waterBaseline) root._waterBaseline = ml
+            if (!root.tankFilling && ml >= root._waterBaseline + 50) root.tankFilling = true
+            if (root.tankFilling && ml > root._lastWaterMl) tankFillHide.restart()
             root._lastWaterMl = ml
         }
     }
-    Timer { id: tankFillHide; interval: 4000; onTriggered: root.tankFilling = false }
+    Timer {
+        id: tankFillHide
+        interval: 6000
+        onTriggered: { root.tankFilling = false; root._waterBaseline = root._lastWaterMl }
+    }
 
     // Filling the tank: big, half-transparent water volume in the middle.
     Text {

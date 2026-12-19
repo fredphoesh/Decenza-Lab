@@ -399,6 +399,8 @@ qt_add_qml_module(decenza-web
         ../../src/core/popupcloser.cpp
         ../../src/core/keyboard.h
         ../../src/core/keyboard.cpp
+        ../../src/core/labshare.h
+        ../../src/core/labshare.cpp
         ../../src/core/localclipboard.h
         ../../src/core/localclipboard.cpp
         ../../src/rendering/fastlinerenderer.h

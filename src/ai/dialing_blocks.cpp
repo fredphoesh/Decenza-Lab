@@ -18,6 +18,8 @@
 #include "../controllers/profilemanager.h"
 
 #include <QDateTime>
+#include <QRegularExpression>
+#include <QSettings>
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -41,6 +43,36 @@
 using ShotComparison::effectiveTargetWeightG;
 
 namespace {
+
+// Decenza-Lab: a coffee's family is its name without a trailing batch number,
+// so "Per 16" and "Per 12" are one family and another coffee is not.
+QString beanFamily(const QString& type)
+{
+    static const QRegularExpression trailingNumber(QStringLiteral("[\\s#._-]*\\d+\\s*$"));
+    return type.trimmed().remove(trailingNumber).trimmed().toCaseFolded();
+}
+
+// Recipes the user marked "Exclude from AI" (Settings key lab/aiExcludedRecipes, ids).
+QSet<qint64> aiExcludedRecipeIds()
+{
+    QSet<qint64> ids;
+    const QString raw = QSettings().value(QStringLiteral("lab/aiExcludedRecipes")).toString();
+    for (const QString& part : raw.split(QLatin1Char(','), Qt::SkipEmptyParts))
+        ids.insert(part.trimmed().toLongLong());
+    return ids;
+}
+
+// The history the AI may compare with: same roaster and coffee family as the
+// shot being judged, and not from an AI-excluded recipe. A shot with no bean
+// recorded only matches other shots with no bean.
+bool comparableShot(const QString& brand, const QString& type, qint64 recipeId,
+                    const ShotProjection& current, const QSet<qint64>& excluded)
+{
+    if (recipeId > 0 && excluded.contains(recipeId)) return false;
+    return brand.trimmed().compare(current.beanBrand.trimmed(), Qt::CaseInsensitive) == 0
+        && beanFamily(type) == beanFamily(current.beanType);
+}
+
 
 // Dial-in inputs only: the bean and setup already reach the payload as each shot's
 // identity overrides, and repeating them here said every such change twice.
@@ -136,7 +168,7 @@ AdvisorContextBlocks buildAdvisorContextBlocks(
 
     bool historyQueryRan = false;
     out.dialInSessions = buildDialInSessionsBlock(
-        db, shot.profileKbId, scope, resolvedShotId, historyLimit, &historyQueryRan);
+        db, shot.profileKbId, scope, resolvedShotId, historyLimit, &historyQueryRan, &shot);
     // Say so when the query ran and matched nothing. Not when it failed: an
     // error is not evidence of an empty history, and the two arrive here as the
     // same empty array.
@@ -193,7 +225,8 @@ QJsonArray buildDialInSessionsBlock(QSqlDatabase& db,
                                     const AdviceScope& scope,
                                     qint64 resolvedShotId,
                                     int historyLimit,
-                                    bool* queryRan)
+                                    bool* queryRan,
+                                    const ShotProjection* currentShot)
 {
     QJsonArray sessions;
     if (queryRan) *queryRan = false;
@@ -205,10 +238,16 @@ QJsonArray buildDialInSessionsBlock(QSqlDatabase& db,
     QVariantList history = ShotHistoryStorage::loadRecentShotsByKbIdStatic(
         db, profileKbId, scope, historyLimit, resolvedShotId, queryRan);
 
+    const QSet<qint64> excluded = aiExcludedRecipeIds();
     QList<ShotProjection> shots;
     shots.reserve(history.size());
-    for (const auto& v : history)
-        shots.append(ShotProjection::fromVariantMap(v.toMap()));
+    for (const auto& v : history) {
+        ShotProjection s = ShotProjection::fromVariantMap(v.toMap());
+        if (currentShot && !comparableShot(s.beanBrand, s.beanType, s.recipeId, *currentShot, excluded))
+            continue;
+        shots.append(std::move(s));
+    }
+    if (shots.isEmpty()) return sessions;
 
     QList<qint64> timestamps;
     timestamps.reserve(shots.size());
@@ -347,11 +386,11 @@ QJsonObject buildBestRecentShotBlock(QSqlDatabase& db,
     // elicitation paths (the rating slider, conversational capture) keep
     // this pool populated.
     bestQ.prepare(
-        QStringLiteral("SELECT id FROM shots "
+        QStringLiteral("SELECT id, bean_brand, bean_type, recipe_id FROM shots "
                        "WHERE profile_kb_id = ? AND enjoyment > 0 "
                        "AND id != ? AND timestamp >= ?")
         + QStringLiteral(" AND ") + scope.sql()
-        + QStringLiteral(" ORDER BY enjoyment DESC, timestamp DESC LIMIT 1"));
+        + QStringLiteral(" ORDER BY enjoyment DESC, timestamp DESC LIMIT 200"));
     bestQ.addBindValue(profileKbId);
     bestQ.addBindValue(resolvedShotId);
     bestQ.addBindValue(windowFloorSec);
@@ -362,9 +401,18 @@ QJsonObject buildBestRecentShotBlock(QSqlDatabase& db,
                    << bestQ.lastError().text() << "kbId=" << profileKbId;
         return QJsonObject();
     }
-    if (!bestQ.next()) return QJsonObject();   // no rated shot in window — documented omission
+    // Best-rated shot of the same coffee family; none is better than another coffee's.
+    const QSet<qint64> excluded = aiExcludedRecipeIds();
+    qint64 bestId = 0;
+    while (bestQ.next()) {
+        if (comparableShot(bestQ.value(1).toString(), bestQ.value(2).toString(),
+                           bestQ.value(3).toLongLong(), currentShot, excluded)) {
+            bestId = bestQ.value(0).toLongLong();
+            break;
+        }
+    }
+    if (bestId == 0) return QJsonObject();   // no comparable rated shot — documented omission
 
-    const qint64 bestId = bestQ.value(0).toLongLong();
     ShotRecord bestRecord = ShotHistoryStorage::loadShotRecordStatic(db, bestId, nullptr, Q_FUNC_INFO);
     const ShotProjection best = ShotHistoryStorage::convertShotRecord(bestRecord);
     if (!best.isValid()) return QJsonObject();

@@ -2111,16 +2111,16 @@ T.Page {
                         onClicked: steamPage.toggleSteamView()
                     }
 
-                    // Decenza-Lab: skip the Done/Purge screen after steaming.
+                    // Decenza-Lab: the Done/Purge screen after steaming is off unless switched on.
                     QC.Settings { id: labSteamSettings; category: "lab" }
                     StyledSwitch {
                         Layout.fillWidth: true
-                        text: TranslationManager.translate("lab.steam.hidePurgeScreen", "Hide post Steaming purge screen")
+                        text: TranslationManager.translate("lab.steam.showPurgeScreen", "Show post Steaming purge screen")
                         accessibleName: text
-                        checked: labSteamSettings.value("hidePostSteamPurgeScreen", false) === true
-                                 || labSteamSettings.value("hidePostSteamPurgeScreen", false) === "true"
+                        checked: labSteamSettings.value("showPostSteamPurgeScreen", false) === true
+                                 || labSteamSettings.value("showPostSteamPurgeScreen", false) === "true"
                         onToggled: {
-                            labSteamSettings.setValue("hidePostSteamPurgeScreen", checked)
+                            labSteamSettings.setValue("showPostSteamPurgeScreen", checked)
                             labSteamSettings.sync()
                         }
                     }

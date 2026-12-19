@@ -65,7 +65,9 @@ Item {
         // the right edge — matches the Qt Charts feel. Ticks land at multiples of
         // tickInterval; the rightmost one may sit short of the plot edge during the
         // shot, which is fine.
-        var raw = GraphUtils.paddedAxisEnd(chart.graphData.rawTime, cachedPlotWidth, paddingPixels)
+        // Decenza-Lab: the axis runs a little ahead of the lines so you see them travel.
+        var t = chart.graphData.rawTime
+        var raw = GraphUtils.paddedAxisEnd(t + Math.max(3, t * 0.25), cachedPlotWidth, paddingPixels)
         var newMax = Math.max(minTime, raw)
         var step = GraphUtils.niceTimeAxisStep(newMax)
         if (newMax !== _lastAxisMax || timeAxis.tickInterval !== step) {

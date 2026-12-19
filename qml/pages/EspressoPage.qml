@@ -392,7 +392,43 @@ T.Page {
 
         Component {
             id: shotGraphComponent
-            ShotGraph {}
+            Item {
+                ShotGraph {
+                    id: liveShotGraph
+                    anchors.fill: parent
+                }
+                // Decenza-Lab: the locked shot, grey and complete, on the same moving time axis.
+                Loader {
+                    anchors.fill: parent
+                    active: LabPrefs.lockedShotId > 0
+                    sourceComponent: Item {
+                        id: lockedHolder
+                        property var lockedShot: ({})
+                        Component.onCompleted: HistoryService.requestShot(LabPrefs.lockedShotId)
+                        Connections {
+                            target: HistoryService
+                            function onShotReady(shotId, shot) {
+                                if (shotId === LabPrefs.lockedShotId) lockedHolder.lockedShot = shot
+                            }
+                        }
+                        HistoryShotGraph {
+                            anchors.fill: parent
+                            visible: !!lockedHolder.lockedShot.id
+                            opacity: 0.45
+                            enabled: false
+                            fixedAxisMax: liveShotGraph.timeAxisMax
+                            pressureData: lockedHolder.lockedShot.pressure || []
+                            flowData: lockedHolder.lockedShot.flow || []
+                            temperatureData: lockedHolder.lockedShot.temperature || []
+                            weightData: lockedHolder.lockedShot.weight || []
+                            weightFlowRateData: lockedHolder.lockedShot.weightFlowRate || []
+                            maxTime: lockedHolder.lockedShot.durationSec || 60
+                            layer.enabled: true
+                            layer.effect: MultiEffect { saturation: -1.0 }
+                        }
+                    }
+                }
+            }
         }
 
         Component {
