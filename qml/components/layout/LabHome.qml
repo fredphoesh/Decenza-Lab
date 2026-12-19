@@ -6,6 +6,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Effects
 import Decenza
@@ -32,9 +33,22 @@ Rectangle {
     property int _pendingShotId: 0
     readonly property bool hasCurves: !!(shotData && shotData.pressure && shotData.pressure.length > 0)
     // The shot sliding in beside the current one while swiping.
-    property var neighbourData: ({})
-    property int _neighbourShotId: 0
-    property int _neighbourIndex: -1
+    // Neighbouring shots, loaded ahead so a swipe never waits on the database.
+    property var prevData: ({})
+    property var nextData: ({})
+    property int _prevShotId: 0
+    property int _nextShotId: 0
+    function prefetchNeighbours(): void {
+        prevData = ({}); nextData = ({})
+        _prevShotId = currentIndex > 0 ? shotIds[currentIndex - 1] : 0
+        _nextShotId = currentIndex + 1 < shotIds.length ? shotIds[currentIndex + 1] : 0
+        if (_prevShotId > 0) HistoryService.requestShot(_prevShotId)
+        if (_nextShotId > 0) HistoryService.requestShot(_nextShotId)
+    }
+    onShotDataChanged: {
+        aiAnswer = storedAnswer(Number(shotData && shotData.id ? shotData.id : 0))
+        if (aiTyping) closeQuestion()
+    }
     property string openList: ""        // "", "profiles", "beans" or "recipes"
 
     readonly property color valueColor: Theme.warningColor
@@ -102,6 +116,11 @@ Rectangle {
         required property string icon
         required property string label
         property bool selected: false
+        // Layout widget type: long-press and double-tap follow that widget's settings.
+        property string widgetType: ""
+        property string defaultLongPress: ""
+        property string defaultDoubleTap: ""
+        readonly property var widget: root.widgetFor(widgetType)
         signal activated()
         Layout.fillWidth: true
         Layout.preferredHeight: 52 * root.u
@@ -138,8 +157,68 @@ Rectangle {
             id: tap
             anchors.fill: parent
             accessibleName: btn.label
+            supportLongPress: btn.defaultLongPress !== "" || LayoutActions.hasGesture(btn.widget, "longPressAction")
+            supportDoubleClick: btn.defaultDoubleTap !== "" || LayoutActions.hasGesture(btn.widget, "doubleclickAction")
             onAccessibleClicked: btn.activated()
+            onAccessibleLongPressed: if (!LayoutActions.runGesture(btn.widget, "longPressAction", {}) && btn.defaultLongPress !== "")
+                                         LayoutActions.execute(btn.defaultLongPress, {})
+            onAccessibleDoubleClicked: if (!LayoutActions.runGesture(btn.widget, "doubleclickAction", {}) && btn.defaultDoubleTap !== "")
+                                           LayoutActions.execute(btn.defaultDoubleTap, {})
         }
+    }
+
+    // The user's own widget of this type from their layout, with its gesture settings.
+    // On a recipe only while its profile and bean are still the ones in use.
+    readonly property bool followingRecipe: {
+        const id = RecipeService.activeRecipeId
+        if (id < 0) return false
+        const r = RecipeService.recipes.find(x => x.id === id)
+        if (!r) return true
+        if (r.profileTitle && r.profileTitle !== (ProfileService.currentProfileSummary.title || "")) return false
+        if (Number(r.bagId || 0) > 0 && Number(r.bagId) !== Number(BagService.activeBagId)) return false
+        return true
+    }
+
+    // The text the summary box is showing.
+    function boxText(): string {
+        if (aiAnswer !== "") return aiAnswer
+        const lines = shotData && shotData.summaryLines ? shotData.summaryLines : []
+        return lines.map(l => l.text || "").join("\n")
+    }
+    function copyBoxText(): void {
+        const text = boxText()
+        if (text === "") return
+        if (LocalClipboard.writeText(LocalClipboard.newRequestId(), text)) {
+            copiedToast.visible = true
+            copiedHide.restart()
+        }
+        copyMenu.open()
+    }
+    function saveBoxTextToNotes(): void {
+        if (!shotData || !shotData.id) return
+        const old = shotData.espressoNotes || ""
+        const notes = old === "" ? boxText() : old + "\n\n" + boxText()
+        HistoryService.requestUpdateShotMetadata(shotData.id, { espressoNotes: notes })
+        shotData = Object.assign({}, shotData, { espressoNotes: notes })
+    }
+    function emailBoxText(): void {
+        const subject = (shotData && shotData.profileName ? shotData.profileName + " – " : "")
+                        + (shotData && shotData.dateTime ? shotData.dateTime : "")
+        Qt.openUrlExternally("mailto:?subject=" + encodeURIComponent(subject)
+                             + "&body=" + encodeURIComponent(boxText()))
+    }
+
+    function widgetFor(type: string): var {
+        const cfg = LayoutService.layoutConfiguration
+        const zones = ["statusBar", "topLeft", "topRight", "centerStatus", "centerTop", "centerMiddle",
+                       "lowerMidBar", "bottomLeft", "bottomRight"]
+        for (const z of zones) {
+            for (const item of LayoutService.getZoneItems(z)) {
+                if (item.type === type)
+                    return Object.assign({}, item, LayoutService.getItemProperties(item.id || ""))
+            }
+        }
+        return { type: type }
     }
 
     function refreshShots(): void {
@@ -160,8 +239,16 @@ Rectangle {
         openList = openList === name ? "" : name
         if (openList === "beans") BagService.requestInventory()
         if (openList === "recipes") RecipeService.requestInventory()
-        if (openList === "steam") HomePresetActions.offerMilkSample("idlePopup")
-        else HomePresetActions.withdrawMilkSample("idlePopup")
+        // Steam/water/flush put the machine plan in that mode, as the classic rows do;
+        // steam also listens for the milk jug on the scale to work out the time.
+        const mode = openList === "" ? "espresso" : openList
+        if (PreparationService.state.available) {
+            if (PreparationService.state.isPreparationMode(mode)) PreparationService.state.selectMode(mode)
+            else if (openList === "profiles" || openList === "beans" || openList === "recipes" || openList === "")
+                HomePresetActions.selectPreparationMode("espresso")
+        }
+        if (openList === "steam") HomePresetActions.offerMilkSample("idleRow")
+        else HomePresetActions.withdrawMilkSample("idleRow")
     }
     function listItems(): var {
         if (openList === "profiles")
@@ -195,7 +282,7 @@ Rectangle {
         else if (openList === "recipes") HomePresetActions.tapRecipe(Number(key))
         else if (openList === "steam") {
             if (HomePresetActions.tapSteamRowEntry(Number(key)) === "selected")
-                HomePresetActions.offerMilkSample("idlePopup")
+                HomePresetActions.offerMilkSample("idleRow")
         }
         else if (openList === "hotwater") HomePresetActions.tapWaterVessel(Number(key))
         else if (openList === "flush") HomePresetActions.tapFlushPreset(Number(key))
@@ -317,11 +404,13 @@ Rectangle {
             root.loadShotAt(0)
         }
         function onShotReady(shotId, shot) {
-            if (shotId === root._neighbourShotId) { root.neighbourData = shot; return }
-            if (shotId !== root._pendingShotId) return
-            root.shotData = shot
-            root.aiAnswer = root.storedAnswer(Number(shot.id || 0))
-            if (root.aiTyping) root.closeQuestion()
+            if (shotId === root._pendingShotId) {
+                root._pendingShotId = 0
+                root.shotData = shot
+                root.prefetchNeighbours()
+            }
+            if (shotId === root._prevShotId) root.prevData = shot
+            if (shotId === root._nextShotId) root.nextData = shot
         }
     }
 
@@ -389,7 +478,7 @@ Rectangle {
                 Image {
                     Layout.preferredWidth: 34 * root.u
                     Layout.preferredHeight: 34 * root.u
-                    source: RecipeService.activeRecipeId >= 0 ? "qrc:/icons/chefhat.svg" : "qrc:/icons/compass.svg"
+                    source: root.followingRecipe ? "qrc:/icons/chefhat.svg" : "qrc:/icons/compass.svg"
                     sourceSize.height: 34 * root.u
                     fillMode: Image.PreserveAspectFit
                     Accessible.name: RecipeService.activeRecipeId >= 0
@@ -567,8 +656,10 @@ Rectangle {
                             const ctx = getContext("2d")
                             const r = Math.min(width, height) / 2
                             ctx.reset()
+                            // Whole circle first, so equal halves show no seam.
                             ctx.fillStyle = leftColor
-                            ctx.beginPath(); ctx.moveTo(r, r); ctx.arc(r, r, r - 1, Math.PI / 2, Math.PI * 1.5); ctx.closePath(); ctx.fill()
+                            ctx.beginPath(); ctx.arc(r, r, r - 1, 0, Math.PI * 2); ctx.fill()
+                            if (Qt.colorEqual(leftColor, rightColor)) return
                             ctx.fillStyle = rightColor
                             ctx.beginPath(); ctx.moveTo(r, r); ctx.arc(r, r, r - 1, -Math.PI / 2, Math.PI / 2); ctx.closePath(); ctx.fill()
                         }
@@ -592,6 +683,38 @@ Rectangle {
                     onActivated: LayoutActions.execute(LayoutActions.sleepButtonAction(), {})
                 }
                 Item { Layout.fillWidth: true }
+                // Copy the box's text; then offer to keep it in the shot notes or email it.
+                Item {
+                    id: copyButton
+                    Layout.preferredWidth: copyRow.implicitWidth
+                    Layout.preferredHeight: 38 * root.u
+                    Row {
+                        id: copyRow
+                        anchors.centerIn: parent
+                        spacing: 6 * root.u
+                        Image {
+                            anchors.verticalCenter: parent.verticalCenter
+                            source: Theme.emojiToImage("📄")
+                            sourceSize.height: 34 * root.u
+                            height: 34 * root.u; width: 34 * root.u
+                            fillMode: Image.PreserveAspectFit
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: TranslationManager.translate("lab.copy.label", "COPY\nSAVE\nSEND")
+                            lineHeight: 0.9
+                            color: Theme.textColor
+                            font.family: Theme.bodyFont.family
+                            font.pixelSize: 10 * root.u
+                            font.bold: true
+                        }
+                    }
+                    AccessibleTapHandler {
+                        anchors.fill: parent
+                        accessibleName: TranslationManager.translate("lab.copy.accessible", "Copy, save or send this text")
+                        onAccessibleClicked: root.copyBoxText()
+                    }
+                }
                 RoundButton {
                     icon: "qrc:/icons/settings.svg"
                     label: TranslationManager.translate("lab.home.settings", "Settings")
@@ -611,8 +734,27 @@ Rectangle {
             Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: planColumn.implicitHeight
+                // Steam open: the steam plan (time worked out from the milk) replaces the shot plan.
+                SteamPlanText {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.openList === "steam" && !root.milkPromptVisible
+                }
+                Text {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.milkPromptVisible
+                    wrapMode: Text.Wrap
+                    text: TranslationManager.translate("idle.label.placeOrReplacePitcher", "Place (or lift and replace) the milk pitcher on the scale")
+                    color: root.valueColor
+                    font.family: Theme.bodyFont.family
+                    font.pixelSize: 18 * root.u
+                    PromptPulse on opacity { running: parent.visible }
+                }
                 Column {
                     id: planColumn
+                    visible: root.openList !== "steam"
                     width: parent.width
                     function part(label: string, value: string): string {
                         return "<b>" + label + "</b> - <font color='" + root.valueColor + "'>" + Theme.escapeHtml(value) + "</font>&nbsp;&nbsp;&nbsp;&nbsp;"
@@ -662,13 +804,13 @@ Rectangle {
                 spacing: 7 * root.u
                 enabled: !root.liveMode
 
-                LabButton { icon: "qrc:/icons/profile.svg"; label: TranslationManager.translate("lab.home.profiles", "Profiles"); selected: root.openList === "profiles"; onActivated: root.toggleList("profiles") }
-                LabButton { icon: "qrc:/icons/coffeebeans.svg"; label: TranslationManager.translate("lab.home.beans", "Beans"); selected: root.openList === "beans"; onActivated: root.toggleList("beans") }
-                LabButton { icon: "qrc:/icons/espresso.svg"; label: TranslationManager.translate("lab.home.recipes", "Recipes"); selected: root.openList === "recipes"; onActivated: root.toggleList("recipes") }
-                LabButton { icon: "qrc:/icons/history.svg"; label: TranslationManager.translate("lab.home.history", "History"); onActivated: AppShell.shotHistoryRequested({}) }
-                LabButton { icon: "qrc:/icons/water.svg"; label: TranslationManager.translate("lab.home.hotWater", "Hot Water"); selected: root.openList === "hotwater"; onActivated: root.toggleList("hotwater") }
-                LabButton { icon: "qrc:/icons/steam.svg"; label: TranslationManager.translate("lab.home.steam", "Steam"); selected: root.openList === "steam"; onActivated: root.toggleList("steam") }
-                LabButton { icon: "qrc:/icons/flush.svg"; label: TranslationManager.translate("lab.home.flush", "Flush"); selected: root.openList === "flush"; onActivated: root.toggleList("flush") }
+                LabButton { icon: "qrc:/icons/profile.svg"; widgetType: "espresso"; defaultLongPress: "navigate:profileEditor"; defaultDoubleTap: "navigate:historyProfile"; label: TranslationManager.translate("lab.home.profiles", "Profiles"); selected: root.openList === "profiles"; onActivated: root.toggleList("profiles") }
+                LabButton { icon: "qrc:/icons/coffeebeans.svg"; widgetType: "beans"; defaultLongPress: "navigate:beaninfo"; defaultDoubleTap: "navigate:historyBean"; label: TranslationManager.translate("lab.home.beans", "Beans"); selected: root.openList === "beans"; onActivated: root.toggleList("beans") }
+                LabButton { icon: "qrc:/icons/espresso.svg"; widgetType: "recipes"; defaultLongPress: "navigate:recipeList"; defaultDoubleTap: "navigate:historyRecipe"; label: TranslationManager.translate("lab.home.recipes", "Recipes"); selected: root.openList === "recipes"; onActivated: root.toggleList("recipes") }
+                LabButton { icon: "qrc:/icons/history.svg"; widgetType: "history"; label: TranslationManager.translate("lab.home.history", "History"); onActivated: AppShell.shotHistoryRequested({}) }
+                LabButton { icon: "qrc:/icons/water.svg"; widgetType: "hotwater"; defaultLongPress: "navigate:hotwater"; label: TranslationManager.translate("lab.home.hotWater", "Hot Water"); selected: root.openList === "hotwater"; onActivated: root.toggleList("hotwater") }
+                LabButton { icon: "qrc:/icons/steam.svg"; widgetType: "steam"; defaultLongPress: "navigate:steam"; label: TranslationManager.translate("lab.home.steam", "Steam"); selected: root.openList === "steam"; onActivated: root.toggleList("steam") }
+                LabButton { icon: "qrc:/icons/flush.svg"; widgetType: "flush"; defaultLongPress: "navigate:flush"; label: TranslationManager.translate("lab.home.flush", "Flush"); selected: root.openList === "flush"; onActivated: root.toggleList("flush") }
             }
 
             // Choices for the tapped button; slides open and the graph shrinks smoothly.
@@ -767,31 +909,38 @@ Rectangle {
                             clip: true
                             visible: !root.liveMode
 
-                            // Ask for the shot on the side the finger is heading to.
-                            function prepareNeighbour(dx: real): void {
-                                const idx = root.currentIndex + (dx < 0 ? 1 : -1)
-                                if (idx === root._neighbourIndex || idx < 0 || idx >= root.shotIds.length) return
-                                root._neighbourIndex = idx
-                                root.neighbourData = ({})
-                                root._neighbourShotId = root.shotIds[idx]
-                                HistoryService.requestShot(root._neighbourShotId)
-                            }
+                            readonly property real gap: 1.5 * width
+                            readonly property bool moving: drag.active || slideAnim.running
                             function finishDrag(dx: real): void {
-                                const canGo = root._neighbourIndex >= 0 && root._neighbourIndex < root.shotIds.length
-                                              && (dx < 0) === (root._neighbourIndex > root.currentIndex)
-                                if (Math.abs(dx) > width / 5 && canGo) {
-                                    slideAnim.to = (dx < 0 ? -1.5 : 1.5) * width
-                                } else {
-                                    slideAnim.to = 0
-                                }
+                                const towardNext = dx < 0
+                                const target = towardNext ? root.nextData : root.prevData
+                                const canGo = target && target.id
+                                slideAnim.to = Math.abs(dx) > width / 5 && canGo ? (towardNext ? -gap : gap) : 0
                                 slideAnim.from = slide.x
                                 slideAnim.start()
                             }
 
+                            // Older shot on the right, newer on the left. All three stay rendered;
+                            // while moving they are drawn from a cached texture.
+                            ShotGraphFor {
+                                width: swipeArea.width; height: swipeArea.height
+                                x: slide.x - swipeArea.gap
+                                visible: !!root.prevData.id
+                                layer.enabled: swipeArea.moving
+                                shot: root.prevData
+                            }
+                            ShotGraphFor {
+                                width: swipeArea.width; height: swipeArea.height
+                                x: slide.x + swipeArea.gap
+                                visible: !!root.nextData.id
+                                layer.enabled: swipeArea.moving
+                                shot: root.nextData
+                            }
                             Item {
                                 id: slide
                                 width: swipeArea.width
                                 height: swipeArea.height
+                                layer.enabled: swipeArea.moving
 
                                 ShotGraphFor {
                                     id: homeGraph
@@ -808,40 +957,28 @@ Rectangle {
                                     font.pixelSize: 16 * root.u
                                 }
                             }
-                            // Rides alongside, so the next shot is already coming in.
-                            ShotGraphFor {
-                                width: swipeArea.width
-                                height: swipeArea.height
-                                x: slide.x + (root._neighbourIndex > root.currentIndex ? 1.5 : -1.5) * swipeArea.width
-                                visible: slide.x !== 0 && root._neighbourIndex >= 0
-                                shot: root.neighbourData
-                            }
 
                             NumberAnimation {
                                 id: slideAnim
-                                target: slide; property: "x"; duration: 280; easing.type: Easing.OutCubic
+                                target: slide; property: "x"; duration: 380; easing.type: Easing.InOutCubic
                                 onFinished: {
-                                    if (slide.x !== 0) {
-                                        root.currentIndex = root._neighbourIndex
-                                        root._pendingShotId = root._neighbourShotId
-                                        if (root.neighbourData && root.neighbourData.id) root.shotData = root.neighbourData
-                                        else HistoryService.requestShot(root._pendingShotId)
-                                    }
-                                    root._neighbourIndex = -1
+                                    if (slide.x === 0) return
+                                    const toNext = slide.x < 0
+                                    root.currentIndex += toNext ? 1 : -1
+                                    root.shotData = toNext ? root.nextData : root.prevData
                                     slide.x = 0
+                                    root.prefetchNeighbours()
                                 }
                             }
 
                             // The whole graph is the swipe surface; a tap opens the shot.
                             DragHandler {
+                                id: drag
                                 target: null
                                 xAxis.enabled: true
                                 yAxis.enabled: false
                                 grabPermissions: PointerHandler.CanTakeOverFromAnything
-                                onActiveTranslationChanged: if (active) {
-                                    swipeArea.prepareNeighbour(activeTranslation.x)
-                                    slide.x = activeTranslation.x
-                                }
+                                onActiveTranslationChanged: if (active) slide.x = activeTranslation.x
                                 onActiveChanged: if (!active) swipeArea.finishDrag(slide.x)
                             }
                             TapHandler {
@@ -874,11 +1011,96 @@ Rectangle {
         }
     }
 
+    Rectangle {
+        id: copiedToast
+        visible: false
+        z: 60
+        x: copyButton.mapToItem(root, 0, 0).x
+        y: copyButton.mapToItem(root, 0, 0).y - height - 8 * root.u
+        width: copiedText.implicitWidth + 24 * root.u
+        height: copiedText.implicitHeight + 12 * root.u
+        radius: height / 2
+        color: Theme.cardBackgroundColor
+        border.color: Theme.borderColor
+        Text {
+            id: copiedText
+            anchors.centerIn: parent
+            text: TranslationManager.translate("lab.copy.copied", "Copied to Clipboard")
+            color: Theme.textColor
+            font.family: Theme.bodyFont.family
+            font.pixelSize: 14 * root.u
+        }
+    }
+    Timer { id: copiedHide; interval: 2500; onTriggered: copiedToast.visible = false }
+
+    Popup {
+        id: copyMenu
+        x: copyButton.mapToItem(root, 0, 0).x
+        y: copyButton.mapToItem(root, 0, 0).y - height - copiedToast.height - 16 * root.u
+        padding: 6 * root.u
+        background: Rectangle { color: Theme.cardBackgroundColor; border.color: Theme.borderColor; radius: 10 * root.u }
+        contentItem: Column {
+            spacing: 4 * root.u
+            Repeater {
+                model: [
+                    { label: TranslationManager.translate("lab.copy.saveNotes", "Save to shot notes"), act: "save" },
+                    { label: TranslationManager.translate("lab.copy.gmail", "Send to Gmail"), act: "mail" }
+                ]
+                delegate: Rectangle {
+                    id: menuRow
+                    required property var modelData
+                    width: Math.max(menuText.implicitWidth + 28 * root.u, 200 * root.u)
+                    height: 40 * root.u
+                    radius: 8 * root.u
+                    color: menuTap.isPressed ? Theme.borderColor : "transparent"
+                    Text {
+                        id: menuText
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: 14 * root.u
+                        text: menuRow.modelData.label
+                        color: Theme.textColor
+                        font.family: Theme.bodyFont.family
+                        font.pixelSize: 16 * root.u
+                    }
+                    AccessibleTapHandler {
+                        id: menuTap
+                        anchors.fill: parent
+                        accessibleName: menuRow.modelData.label
+                        onAccessibleClicked: {
+                            copyMenu.close()
+                            if (menuRow.modelData.act === "save") root.saveBoxTextToNotes()
+                            else root.emailBoxText()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Shown while the tank level is rising; hides a few seconds after it stops.
+    readonly property WeightCaptureState milk: PreparationService.state.milk
+    readonly property bool milkPromptVisible: openList === "steam" && milk.active && milk.seeded
+                                              && milk.rawWeight - milk.virtualZero < 50
+    property bool tankFilling: false
+    property int _lastWaterMl: -1
+    Connections {
+        target: DE1Device
+        function onWaterLevelChanged() {
+            const ml = DE1Device.waterLevelMl
+            if (root._lastWaterMl >= 0 && ml > root._lastWaterMl + 3) {
+                root.tankFilling = true
+                tankFillHide.restart()
+            }
+            root._lastWaterMl = ml
+        }
+    }
+    Timer { id: tankFillHide; interval: 4000; onTriggered: root.tankFilling = false }
+
     // Filling the tank: big, half-transparent water volume in the middle.
     Text {
         anchors.centerIn: parent
         z: 50
-        visible: MachineState.phase === MachineState.Phase.Refill
+        visible: root.tankFilling
         text: DE1Device.waterLevelMl + " " + TranslationManager.translate("waterlevel.unit.ml", "ml")
         font.family: Theme.bodyFont.family
         font.pixelSize: 140 * root.u
