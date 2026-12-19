@@ -750,7 +750,7 @@ Rectangle {
                     color: root.valueColor
                     font.family: Theme.bodyFont.family
                     font.pixelSize: 18 * root.u
-                    PromptPulse on opacity { running: parent.visible }
+                    PromptPulse on opacity { running: root.milkPromptVisible }
                 }
                 Column {
                     id: planColumn
