@@ -61,6 +61,7 @@ Item {
                 spacing: root.inventoryStyle.headerSpacing
 
                 Text {
+                    visible: false   // Decenza-Lab: the button says "Add equipment" itself
                     text: root.addLabel
                     font: root.inventoryStyle.bodyFont
                     color: root.inventoryStyle.textColor

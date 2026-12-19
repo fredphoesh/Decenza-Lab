@@ -9,6 +9,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Effects
+import QtQuick.Window
 import Decenza
 
 Rectangle {
@@ -896,7 +897,7 @@ Rectangle {
                         id: choiceAnim
                         duration: 260
                         easing.type: Easing.InOutCubic
-                        onRunningChanged: if (!running) graphCard.frozen = false
+                        onRunningChanged: if (!running) { graphCard.holdFrames = 2; graphCard.frozen = false }
                     }
                 }
                 clip: true
@@ -983,8 +984,20 @@ Rectangle {
                 ShaderEffectSource {
                     anchors.fill: parent
                     sourceItem: graphContent
-                    visible: graphCard.frozen
+                    // Full device resolution, so the picture matches the live graph.
+                    textureSize: Qt.size(graphContent.width * Screen.devicePixelRatio,
+                                         graphContent.height * Screen.devicePixelRatio)
+                    smooth: true
+                    visible: graphCard.frozen || graphCard.holdFrames > 0
                     hideSource: graphCard.frozen
+                }
+                // After the slide, keep the picture up for two frames so the graph's
+                // one redraw at its new size happens underneath it.
+                property int holdFrames: 0
+                Connections {
+                    target: graphCard.Window.window
+                    enabled: graphCard.holdFrames > 0
+                    function onFrameSwapped() { graphCard.holdFrames-- }
                 }
 
                 Item {
@@ -1152,6 +1165,7 @@ Rectangle {
                             }
                             AccessibleTapHandler {
                                 anchors.fill: parent
+                                anchors.margins: -16 * root.u
                                 accessibleName: lockButton.locked
                                     ? TranslationManager.translate("lab.home.unlock", "Stop comparing with this shot")
                                     : TranslationManager.translate("lab.home.lock", "Compare the next shot with this one")
@@ -1219,15 +1233,18 @@ Rectangle {
         property real restWidth: 0
         property real restHeight: 0
         x: root.boxExpanded ? 12 * root.u : restX
-        // Never under the keyboard: it rises above it if needed.
-        y: root.boxExpanded ? 12 * root.u
-                            : Math.max(12 * root.u, Math.min(restY, keyboardTop - restHeight - 12 * root.u))
+        // Between the status bar and the keyboard, always: Android pans the whole
+        // screen when the cursor is under the keyboard, and the status bar covers
+        // the top of the page.
+        readonly property real topLimit: Theme.pageTopMargin
+        readonly property real room: keyboardTop - topLimit - 12 * root.u
+        y: root.boxExpanded ? topLimit : Math.max(topLimit, Math.min(restY, keyboardTop - height - 12 * root.u))
         width: root.boxExpanded ? root.width * 0.62 : restWidth
         // Expanded, it ends above the keyboard so Android has no reason to push the
         // screen up (which hid its top line and the shrink button).
         readonly property real keyboardTop: Keyboard.visible
             ? root.mapFromItem(null, 0, Keyboard.rectangle.y).y : root.height
-        height: root.boxExpanded ? Math.max(120 * root.u, keyboardTop - 24 * root.u) : restHeight
+        height: root.boxExpanded ? room : Math.min(restHeight, room)
         Behavior on x { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }

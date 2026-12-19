@@ -732,12 +732,11 @@ T.Page {
                         Accessible.name: text
                     }
                     Item { Layout.fillWidth: true }
-                    AddLabel {}
                     AccessibleButton {
                         id: addRecipeButton
                         Layout.preferredHeight: Theme.scaled(44)
                         icon.source: "qrc:/icons/cup.svg"
-                        text: TranslationManager.translate("recipes.addButton.recipe", "Recipe")
+                        text: TranslationManager.translate("lab.recipes.addRecipe", "Add recipe")
                         accessibleName: TranslationManager.translate("recipes.accessible.add", "Add a new recipe")
                         enabled: recipesPage.recipeCommandsEnabled
                         onClicked: AppShell.recipeWizardRequested("create", {})

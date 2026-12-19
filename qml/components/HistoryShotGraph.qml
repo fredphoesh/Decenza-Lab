@@ -536,7 +536,7 @@ Item {
         LineSeries {
             id: pressureSeries
             color: Theme.pressureColor
-            width: Theme.scaled(3)
+            width: Theme.scaled(1.4)
             visible: Settings.graph.showPressure
         }
 
@@ -544,7 +544,7 @@ Item {
             id: flowSeries
             axisY: flowRange
             color: Theme.flowColor
-            width: Theme.scaled(3)
+            width: Theme.scaled(1.4)
             visible: Settings.graph.showFlow
         }
 
@@ -552,28 +552,28 @@ Item {
             id: weightFlowRateSeries
             axisY: flowRange
             color: Theme.weightFlowColor
-            width: Theme.scaled(2)
+            width: Theme.scaled(1.4)
             visible: Settings.graph.showWeightFlow
         }
 
         LineSeries {
             id: resistanceSeries
             color: Theme.resistanceColor
-            width: Theme.scaled(2)
+            width: Theme.scaled(1.4)
             visible: Settings.graph.showResistance && chart.advancedMode
         }
 
         LineSeries {
             id: conductanceSeries
             color: Theme.conductanceColor
-            width: Theme.scaled(2)
+            width: Theme.scaled(1.4)
             visible: Settings.graph.showConductance && chart.advancedMode
         }
 
         LineSeries {
             id: darcyResistanceSeries
             color: Theme.darcyResistanceColor
-            width: Theme.scaled(2)
+            width: Theme.scaled(1.4)
             visible: Settings.graph.showDarcyResistance && chart.advancedMode
         }
 
@@ -583,7 +583,7 @@ Item {
             id: temperatureSeries
             axisY: tempRange
             color: Theme.temperatureColor
-            width: Theme.scaled(3)
+            width: Theme.scaled(1.4)
             visible: Settings.graph.showTemperature
         }
 
@@ -591,7 +591,7 @@ Item {
             id: temperatureMixSeries
             axisY: tempRange
             color: Theme.temperatureMixColor
-            width: Theme.scaled(2)
+            width: Theme.scaled(1.4)
             visible: Settings.graph.showTemperatureMix && chart.advancedMode
         }
 
@@ -599,7 +599,7 @@ Item {
             id: weightSeries
             axisY: weightRange
             color: Theme.weightColor
-            width: Theme.scaled(3)
+            width: Theme.scaled(1.4)
             visible: Settings.graph.showWeight
         }
 
@@ -607,7 +607,7 @@ Item {
             id: conductanceDerivativeSeries
             axisY: dCdtAxis
             color: Theme.conductanceDerivativeColor
-            width: Theme.scaled(2)
+            width: Theme.scaled(1.4)
             visible: Settings.graph.showConductanceDerivative && chart.advancedMode
         }
 
@@ -617,7 +617,7 @@ Item {
             id: temperatureGoalSeries
             axisY: tempRange
             color: Theme.temperatureGoalColor
-            width: Theme.scaled(2)
+            width: Theme.scaled(1.4)
             strokeStyle: LineSeries.StrokeStyle.DashLine
             dashPattern: [4, 4]
             visible: Settings.graph.showTemperature
@@ -629,7 +629,7 @@ Item {
             id: temperatureMixGoalSeries
             axisY: tempRange
             color: Theme.temperatureMixGoalColor
-            width: Theme.scaled(2)
+            width: Theme.scaled(1.4)
             strokeStyle: LineSeries.StrokeStyle.DashLine
             dashPattern: [4, 4]
             visible: Settings.graph.showTemperatureMixGoal && chart.advancedMode && chart.temperatureMixGoalData.length > 0
@@ -645,7 +645,7 @@ Item {
             id: pressureGoalSegment
             required property var modelData
             color: Theme.pressureGoalColor
-            width: Theme.scaled(2)
+            width: Theme.scaled(1.4)
             strokeStyle: LineSeries.StrokeStyle.DashLine
             dashPattern: [4, 4]
             visible: Settings.graph.showPressure
@@ -662,7 +662,7 @@ Item {
             // Mapped through flowRange so the dashed target moves with the trace chasing it.
             axisY: flowRange
             color: Theme.flowGoalColor
-            width: Theme.scaled(2)
+            width: Theme.scaled(1.4)
             strokeStyle: LineSeries.StrokeStyle.DashLine
             dashPattern: [4, 4]
             visible: Settings.graph.showFlow

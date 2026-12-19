@@ -46,7 +46,7 @@ EquipmentDialogText {
     inventoryEmptyTitle: TranslationManager.translate("equipment.inventory.empty.title", "No equipment yet")
     inventoryEmptyHint: TranslationManager.translate("equipment.inventory.empty.grindHint",
         "Add your grinder to track its model, burrs and last-used grind.")
-    inventoryAddButton: TranslationManager.translate("equipment.inventory.addButton", "Equipment")
+    inventoryAddButton: TranslationManager.translate("lab.equipment.addEquipment", "Add equipment")
     inventoryAccessibleAdd: TranslationManager.translate("equipment.inventory.accessible.add",
         "Add a new equipment package")
     puckPrepLabels: PuckPrepLabels.labelsByKey

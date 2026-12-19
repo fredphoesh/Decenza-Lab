@@ -254,14 +254,12 @@ T.Page {
                     // dialog; tea searches past tea bags only (straight to the
                     // form when there are none). A matched pair after AddLabel, each
                     // with its kind's icon.
-                    AddLabel {}
-
                     AccessibleButton {
                         id: addBagButton
                         enabled: bagInventoryPage.commandsEnabled
                         Layout.preferredHeight: Theme.scaled(44)
                         icon.source: "qrc:/icons/coffeebeans.svg"
-                        text: TranslationManager.translate("beaninfo.inventory.bagOfCoffee", "Bag of Coffee")
+                        text: TranslationManager.translate("lab.beans.addBagOfCoffee", "Add bag of coffee")
                         accessibleName: TranslationManager.translate("beaninfo.inventory.accessible.addBag", "Add a new bag of beans")
                         onClicked: {
                             changeBeansDialog.bagKind = "coffee"
@@ -274,7 +272,7 @@ T.Page {
                         enabled: bagInventoryPage.commandsEnabled
                         Layout.preferredHeight: Theme.scaled(44)
                         icon.source: "qrc:/icons/tea.svg"
-                        text: TranslationManager.translate("beaninfo.inventory.bagOfTea", "Bag of Tea")
+                        text: TranslationManager.translate("lab.beans.bagOfTea", "Bag of tea")
                         accessibleName: TranslationManager.translate("beaninfo.inventory.accessible.addTea", "Add a new bag of tea")
                         onClicked: {
                             var hasTea = false
