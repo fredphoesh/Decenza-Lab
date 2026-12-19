@@ -227,6 +227,18 @@ Rectangle {
                + shortDate(Number(shotData && shotData.timestamp ? shotData.timestamp : 0))
     }
 
+    // With a grey master showing, a tap opens both shots in Compare; otherwise the shot.
+    function openShotOrComparison(): void {
+        if (!shotData || !shotData.id) return
+        const master = LabPrefs.lockedShotId
+        if (master > 0 && master !== Number(shotData.id) && lockedShot.id) {
+            ComparisonService.setShots([master, Number(shotData.id)])
+            AppShell.shotComparisonRequested()
+        } else {
+            AppShell.shotDetailRequested(shotData.id, shotIds)
+        }
+    }
+
     function widgetFor(type: string): var {
         const cfg = LayoutService.layoutConfiguration
         const zones = ["statusBar", "topLeft", "topRight", "centerStatus", "centerTop", "centerMiddle",
@@ -616,6 +628,41 @@ Rectangle {
                 radius: 10 * root.u
                 clip: true
 
+                // Microphone: fixed in the corner, outside the Flickable, so a scroll can
+                // never swallow the second tap of a double tap.
+                Image {
+                    z: 2
+                    x: 8 * root.u; y: 8 * root.u
+                    width: 26 * root.u; height: 26 * root.u
+                    source: Theme.emojiToImage("🎙️")
+                    sourceSize.height: 26 * root.u
+                    fillMode: Image.PreserveAspectFit
+                    layer.enabled: true
+                    layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -8 * root.u
+                        onClicked: {
+                            if (micSingle.running) {
+                                micSingle.stop()
+                                root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"), false)
+                            } else {
+                                micSingle.restart()
+                            }
+                        }
+                    }
+                    // Gesture disambiguation: a single tap only counts once no second tap follows.
+                    Timer {
+                        id: micSingle
+                        interval: Application.styleHints.mouseDoubleClickInterval
+                        onTriggered: root.startAiQuestion()
+                    }
+                    Accessible.role: Accessible.Button
+                    Accessible.name: TranslationManager.translate("lab.home.askAi", "Ask AI about this shot")
+                    Accessible.focusable: true
+                    Accessible.onPressAction: root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"), false)
+                }
+
                 Flickable {
                     anchors.fill: parent
                     anchors.margins: 8 * root.u
@@ -627,34 +674,8 @@ Rectangle {
                         width: parent.width
                         spacing: 6 * root.u
 
-                        Image {
-                            width: 26 * root.u; height: 26 * root.u
-                            source: Theme.emojiToImage("🎙️")
-                            sourceSize.height: 26 * root.u
-                            fillMode: Image.PreserveAspectFit
-                            layer.enabled: true
-                            layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
-                            TapHandler {
-                                onTapped: (eventPoint, button) => {
-                                    if (tapCount >= 2) {
-                                        micSingle.stop()
-                                        root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"), false)
-                                    } else {
-                                        micSingle.restart()
-                                    }
-                                }
-                            }
-                            // Gesture disambiguation: a single tap only counts once no second tap follows.
-                            Timer {
-                                id: micSingle
-                                interval: Application.styleHints.mouseDoubleClickInterval
-                                onTriggered: root.startAiQuestion()
-                            }
-                            Accessible.role: Accessible.Button
-                            Accessible.name: TranslationManager.translate("lab.home.askAi", "Ask AI about this shot")
-                            Accessible.focusable: true
-                            Accessible.onPressAction: root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"), false)
-                        }
+                        // Room for the microphone, which sits outside the scrolling area.
+                        Item { width: 1; height: 26 * root.u }
                         Text {
                             width: summaryColumn.width
                             visible: root.aiAsking || root.notes !== ""
@@ -865,20 +886,27 @@ Rectangle {
             Item {
                 id: choiceArea
                 Layout.fillWidth: true
-                Layout.preferredHeight: 0
-                z: 10
                 readonly property bool open: root.openList !== "" && !root.liveMode
+                // Pushes the graph down. The graph itself is not resized frame by frame
+                // (that redraw was the jerk): it is frozen and shown stretched until the
+                // slide ends, then laid out once.
+                Layout.preferredHeight: open ? 48 * root.u : 0
+                Behavior on Layout.preferredHeight {
+                    NumberAnimation {
+                        id: choiceAnim
+                        duration: 260
+                        easing.type: Easing.InOutCubic
+                        onRunningChanged: if (!running) graphCard.frozen = false
+                    }
+                }
+                clip: true
                 Rectangle {
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    y: 4 * root.u
+                    anchors.bottom: parent.bottom
                     height: 48 * root.u
                     color: Theme.backgroundColor
-                    opacity: choiceArea.open ? 1 : 0
-                    visible: opacity > 0
-                    transform: Translate { y: choiceArea.open ? 0 : -14 * root.u
-                        Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } } }
-                    Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                    visible: choiceArea.height > 0
             ListView {
                 id: choiceRow
                 anchors.fill: parent
@@ -943,7 +971,26 @@ Rectangle {
                 Layout.fillHeight: true
                 color: Theme.cardBackgroundColor
                 radius: 12 * root.u
+                property bool frozen: false
+                property real frozenHeight: 0
+                Connections {
+                    target: choiceArea
+                    function onOpenChanged() {
+                        graphCard.frozenHeight = graphCard.height
+                        graphCard.frozen = true
+                    }
+                }
+                ShaderEffectSource {
+                    anchors.fill: parent
+                    sourceItem: graphContent
+                    visible: graphCard.frozen
+                    hideSource: graphCard.frozen
+                }
 
+                Item {
+                    id: graphContent
+                    width: parent.width
+                    height: graphCard.frozen ? graphCard.frozenHeight : parent.height
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 6 * root.u
@@ -1072,8 +1119,7 @@ Rectangle {
                             }
                             TapHandler {
                                 grabPermissions: PointerHandler.CanTakeOverFromAnything
-                                onTapped: if (root.shotData && root.shotData.id)
-                                              AppShell.shotDetailRequested(root.shotData.id, root.shotIds)
+                                onTapped: root.openShotOrComparison()
                             }
                         }
 
@@ -1082,10 +1128,9 @@ Rectangle {
                         Rectangle {
                             id: lockButton
                             z: 5
-                            anchors.left: swipeArea.left
-                            anchors.bottom: swipeArea.bottom
-                            anchors.leftMargin: 4 * root.u
-                            anchors.bottomMargin: 4 * root.u
+                            // Inside the plot, in its bottom-left corner.
+                            x: swipeArea.x + homeGraph.plotArea.x + 3 * root.u
+                            y: swipeArea.y + homeGraph.plotArea.y + homeGraph.plotArea.height - height - 3 * root.u
                             width: 30 * root.u; height: 30 * root.u
                             radius: 6 * root.u
                             visible: !root.liveMode && !!root.shotData.id
@@ -1145,6 +1190,7 @@ Rectangle {
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -1173,9 +1219,15 @@ Rectangle {
         property real restWidth: 0
         property real restHeight: 0
         x: root.boxExpanded ? 12 * root.u : restX
-        y: root.boxExpanded ? 12 * root.u : restY
+        // Never under the keyboard: it rises above it if needed.
+        y: root.boxExpanded ? 12 * root.u
+                            : Math.max(12 * root.u, Math.min(restY, keyboardTop - restHeight - 12 * root.u))
         width: root.boxExpanded ? root.width * 0.62 : restWidth
-        height: root.boxExpanded ? root.height * 0.55 : restHeight
+        // Expanded, it ends above the keyboard so Android has no reason to push the
+        // screen up (which hid its top line and the shrink button).
+        readonly property real keyboardTop: Keyboard.visible
+            ? root.mapFromItem(null, 0, Keyboard.rectangle.y).y : root.height
+        height: root.boxExpanded ? Math.max(120 * root.u, keyboardTop - 24 * root.u) : restHeight
         Behavior on x { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
