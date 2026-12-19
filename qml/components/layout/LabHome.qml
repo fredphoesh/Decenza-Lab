@@ -353,6 +353,9 @@ Rectangle {
     property int _aiShotId: 0
     property string _aiNotesBase: ""
     property string _notesAtOpen: ""
+    property int _aiCountAtSend: 0
+    property string _aiReplyAtSend: ""
+    property bool _aiSent: false
 
     // Shown as plain text: drop code blocks and markdown emphasis.
     function cleanAnswer(text: string): string {
@@ -378,6 +381,7 @@ Rectangle {
         if (!shotData || !shotData.id || question.trim() === "") return
         closeQuestion()
         aiAsking = true
+        _aiSent = false
         _aiShotId = Number(shotData.id)
         _aiNotesBase = notes
         aiPendingQuestion = question
@@ -414,12 +418,20 @@ Rectangle {
             if (operation === "openShot" && requestId === root._aiOpenRequest) {
                 root._aiOpenRequest = ""
                 if (!success) { root.aiAsking = false; return }
+                // Only a reply that arrives after this question counts: the session still
+                // holds the previous answer, and taking it was how an old reply got shown.
+                root._aiCountAtSend = Number(ConversationSession.state.messageCount || 0)
+                root._aiReplyAtSend = ConversationSession.state.lastResponse || ""
+                root._aiSent = true
                 ConversationSession.request("sendMessage", { text: root.aiPendingQuestion })
             }
         }
         function onStateChanged() {
             const reply = ConversationSession.state.lastResponse || ""
-            if (root.aiAsking && reply !== "" && !ConversationSession.busy) {
+            if (root.aiAsking && root._aiSent && reply !== "" && !ConversationSession.busy
+                    && (Number(ConversationSession.state.messageCount || 0) >= root._aiCountAtSend + 2
+                        || reply !== root._aiReplyAtSend)) {
+                root._aiSent = false
                 root.aiAsking = false
                 const base = root._aiShotId === Number(root.shotData.id || 0) ? root.notes : root._aiNotesBase
                 const answer = "AI: " + root.cleanAnswer(reply)
