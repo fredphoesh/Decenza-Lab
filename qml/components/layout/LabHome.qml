@@ -249,7 +249,7 @@ Rectangle {
     Connections {
         target: MachineState
         function onPhaseChanged() {
-            if (MachineState.isOperating && root.openList !== "") {
+            if (MachineState.isFlowing && root.openList !== "") {
                 root.openList = ""
                 HomePresetActions.withdrawMilkSample("idleRow")
             }
