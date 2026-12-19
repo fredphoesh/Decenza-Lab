@@ -81,6 +81,7 @@ Item {
     property double maxTime: 60
     // Decenza-Lab: when > 0 the time axis is pinned here (the grey comparison under a live shot).
     property double fixedAxisMax: 0
+    readonly property real timeAxisMax: timeAxis.max
     onFixedAxisMaxChanged: updateTimeAxis()
 
     // === Reload pipeline ===

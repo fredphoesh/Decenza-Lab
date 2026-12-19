@@ -68,6 +68,9 @@
         <file>icons/AlignRight.svg</file>
         <file>icons/sleep.svg</file>
         <file>icons/chefhat.svg</file>
+        <file>icons/save.svg</file>
+        <file>icons/lock.svg</file>
+        <file>icons/unlock.svg</file>
         <file>icons/compass.svg</file>
         <file>icons/sparkle.svg</file>
         <file>icons/pin.svg</file>
