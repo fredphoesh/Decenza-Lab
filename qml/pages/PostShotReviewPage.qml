@@ -1830,6 +1830,91 @@ T.Page {
         }
     }
 
+    // Decenza-Lab: edit THIS shot (opened by tapping the plan).
+    DecenzaDialog {
+        id: labEditDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(Theme.scaled(480), postShotReviewPage.width * 0.95)
+        modal: true
+        padding: Theme.spacingMedium
+        contentItem: ColumnLayout {
+            spacing: Theme.spacingMedium
+            Text {
+                text: TranslationManager.translate("lab.review.editShot", "Edit this shot")
+                font: Theme.titleFont
+                color: Theme.textColor
+            }
+            AccessibleButton {
+                Layout.fillWidth: true
+                text: TranslationManager.translate("beans.button.change", "Change Beans")
+                accessibleName: TranslationManager.translate("beans.button.accessible.change", "Change the selected beans")
+                onClicked: { labEditDialog.close(); (changeBeansLoader.ensure() as ChangeBeansDialog)?.open() }
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: Theme.spacingMedium
+                rowSpacing: Theme.spacingSmall
+                Text { text: TranslationManager.translate("shotdetail.grind", "Grind"); font: Theme.labelFont; color: Theme.textSecondaryColor }
+                GrindField {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Theme.scaled(40)
+                    presentation: "field"
+                    fieldColor: Theme.cardBackgroundColor
+                    grinderBrand: postShotReviewPage.editGrinderBrand
+                    grinderModel: postShotReviewPage.editGrinderModel
+                    grindSetting: postShotReviewPage.editGrinderSetting
+                    rpmValue: postShotReviewPage.editRpm
+                    accessibleName: TranslationManager.translate("shotdetail.grind", "Grind")
+                    onGrindCommitted: function(v) {
+                        postShotReviewPage.editGrinderSetting = v
+                        postShotReviewPage.autosave("grinderSetting", true)
+                    }
+                    onRpmCommitted: function(rpm) {
+                        postShotReviewPage.editRpm = rpm
+                        postShotReviewPage.autosave("rpm", true)
+                    }
+                }
+                Text { text: TranslationManager.translate("postshotreview.label.dose", "Dose"); font: Theme.labelFont; color: Theme.textSecondaryColor }
+                ValueInput {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Theme.scaled(40)
+                    from: 0; to: 40; stepSize: 0.1; decimals: 1; suffix: "g"
+                    valueColor: Theme.dyeDoseColor
+                    value: postShotReviewPage.editDoseWeight
+                    accessibleName: TranslationManager.translate("postshotreview.label.dose", "Dose")
+                    onValueModified: function(newValue) {
+                        postShotReviewPage.editDoseWeight = newValue
+                        postShotReviewPage.calculateEy()
+                        postShotReviewPage.autosave("dose")
+                    }
+                }
+                Text { text: TranslationManager.translate("postshotreview.label.out", "Out"); font: Theme.labelFont; color: Theme.textSecondaryColor }
+                ValueInput {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Theme.scaled(40)
+                    from: 0; to: 500; stepSize: 0.1; decimals: 1; suffix: "g"
+                    valueColor: Theme.dyeOutputColor
+                    value: postShotReviewPage.editDrinkWeight
+                    accessibleName: TranslationManager.translate("postshotreview.accessible.output", "Output")
+                    onValueModified: function(newValue) {
+                        postShotReviewPage.editDrinkWeight = newValue
+                        postShotReviewPage.calculateEy()
+                        postShotReviewPage.autosave("out")
+                    }
+                }
+            }
+            AccessibleButton {
+                Layout.alignment: Qt.AlignRight
+                text: TranslationManager.translate("common.button.ok", "OK")
+                accessibleName: text
+                onClicked: { postShotReviewPage.finalizeEdit(); labEditDialog.close() }
+            }
+        }
+    }
+
+
     KeyboardAwareContainer {
         id: keyboardContainer
         anchors.fill: parent
@@ -2226,89 +2311,6 @@ T.Page {
                     anchors.fill: parent
                     accessibleName: TranslationManager.translate("lab.review.editShot", "Edit this shot")
                     onAccessibleClicked: labEditDialog.open()
-                }
-            }
-
-            DecenzaDialog {
-                id: labEditDialog
-                parent: Overlay.overlay
-                anchors.centerIn: parent
-                width: Math.min(Theme.scaled(480), postShotReviewPage.width * 0.95)
-                modal: true
-                padding: Theme.spacingMedium
-                contentItem: ColumnLayout {
-                    spacing: Theme.spacingMedium
-                    Text {
-                        text: TranslationManager.translate("lab.review.editShot", "Edit this shot")
-                        font: Theme.titleFont
-                        color: Theme.textColor
-                    }
-                    AccessibleButton {
-                        Layout.fillWidth: true
-                        text: TranslationManager.translate("beans.button.change", "Change Beans")
-                        accessibleName: TranslationManager.translate("beans.button.accessible.change", "Change the selected beans")
-                        onClicked: { labEditDialog.close(); (changeBeansLoader.ensure() as ChangeBeansDialog)?.open() }
-                    }
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: 2
-                        columnSpacing: Theme.spacingMedium
-                        rowSpacing: Theme.spacingSmall
-                        Text { text: TranslationManager.translate("shotdetail.grind", "Grind"); font: Theme.labelFont; color: Theme.textSecondaryColor }
-                        GrindField {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Theme.scaled(40)
-                            presentation: "field"
-                            fieldColor: Theme.cardBackgroundColor
-                            grinderBrand: postShotReviewPage.editGrinderBrand
-                            grinderModel: postShotReviewPage.editGrinderModel
-                            grindSetting: postShotReviewPage.editGrinderSetting
-                            rpmValue: postShotReviewPage.editRpm
-                            accessibleName: TranslationManager.translate("shotdetail.grind", "Grind")
-                            onGrindCommitted: function(v) {
-                                postShotReviewPage.editGrinderSetting = v
-                                postShotReviewPage.autosave("grinderSetting", true)
-                            }
-                            onRpmCommitted: function(rpm) {
-                                postShotReviewPage.editRpm = rpm
-                                postShotReviewPage.autosave("rpm", true)
-                            }
-                        }
-                        Text { text: TranslationManager.translate("postshotreview.label.dose", "Dose"); font: Theme.labelFont; color: Theme.textSecondaryColor }
-                        ValueInput {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Theme.scaled(40)
-                            from: 0; to: 40; stepSize: 0.1; decimals: 1; suffix: "g"
-                            valueColor: Theme.dyeDoseColor
-                            value: postShotReviewPage.editDoseWeight
-                            accessibleName: TranslationManager.translate("postshotreview.label.dose", "Dose")
-                            onValueModified: function(newValue) {
-                                postShotReviewPage.editDoseWeight = newValue
-                                postShotReviewPage.calculateEy()
-                                postShotReviewPage.autosave("dose")
-                            }
-                        }
-                        Text { text: TranslationManager.translate("postshotreview.label.out", "Out"); font: Theme.labelFont; color: Theme.textSecondaryColor }
-                        ValueInput {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Theme.scaled(40)
-                            from: 0; to: 500; stepSize: 0.1; decimals: 1; suffix: "g"
-                            valueColor: Theme.dyeOutputColor
-                            value: postShotReviewPage.editDrinkWeight
-                            accessibleName: TranslationManager.translate("postshotreview.accessible.output", "Output")
-                            onValueModified: function(newValue) {
-                                postShotReviewPage.editDrinkWeight = newValue
-                                postShotReviewPage.calculateEy()
-                                postShotReviewPage.autosave("out")
-                            }
-                        }
-                    }
-                    AccessibleButton {
-                        Layout.alignment: Qt.AlignRight
-                        text: TranslationManager.translate("common.button.ok", "OK")
-                        accessibleName: text
-                        onClicked: { postShotReviewPage.finalizeEdit(); labEditDialog.close() }
-                    }
                 }
             }
 

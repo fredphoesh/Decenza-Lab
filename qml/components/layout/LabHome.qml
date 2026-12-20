@@ -1008,7 +1008,7 @@ Rectangle {
                         font.pixelSize: 15 * root.u
                         font.bold: true
                         text: root.liveMode
-                              ? [ProfileService.currentProfileSummary.title || "", planColumn.beanName,
+                              ? [ProfileService.currentProfileSummary.title || "", planColumn.bean,
                                  TranslationManager.translate("lab.home.now", "now")].filter(x => x.length > 0).join("  -  ")
                               : [root.shotData.profileName || "",
                                  [root.shotData.beanBrand || "", root.shotData.beanType || ""].filter(x => x.length > 0).join(" "),

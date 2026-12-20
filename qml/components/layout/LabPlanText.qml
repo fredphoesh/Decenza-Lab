@@ -32,7 +32,6 @@ Column {
         maximumLineCount: 1
         color: Theme.textColor
         font.family: Theme.bodyFont.family
-        font.pixelSize: plan.fontSize
     }
 
     Item {
@@ -44,17 +43,20 @@ Column {
         readonly property real gaps: plan.gap * (hasRecipe ? 2 : 1)
         Segment {
             id: profileSeg
+            font.pixelSize: plan.fontSize
             width: Math.min(implicitWidth, firstLine.width * 0.4)
             text: plan.part(TranslationManager.translate("lab.plan.profile", "PROFILE"), plan.profile)
         }
         Segment {
             id: beanSeg
+            font.pixelSize: plan.fontSize
             x: profileSeg.width + plan.gap
             width: Math.max(0, Math.min(implicitWidth, firstLine.width - profileSeg.width - firstLine.recipeMin - firstLine.gaps))
             text: plan.part(TranslationManager.translate("lab.plan.bean", "BEAN"), plan.bean)
         }
         Segment {
             visible: firstLine.hasRecipe
+            font.pixelSize: plan.fontSize
             x: beanSeg.x + beanSeg.width + plan.gap
             width: Math.max(0, firstLine.width - x)
             text: plan.part(TranslationManager.translate("lab.plan.recipe", "RECIPE"), plan.recipe)
@@ -63,6 +65,7 @@ Column {
 
     Segment {
         width: plan.width
+        font.pixelSize: plan.fontSize
         text: plan.part(TranslationManager.translate("lab.plan.grind", "GRIND"),
                         plan.grind + (plan.rpm > 0 ? " + " + plan.rpm + "rpm" : ""))
               + "&nbsp;&nbsp;&nbsp;&nbsp;"
