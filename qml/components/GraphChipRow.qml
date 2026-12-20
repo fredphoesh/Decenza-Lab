@@ -33,7 +33,7 @@ Flow {
         let out = []
         for (const e of GraphSeries.entries) {
             if (e.portal && !portalAvailable) continue
-            if (e.advanced && !Settings.graph.advancedMode) continue
+            if (e.advanced && (!Settings.graph.advancedMode || root.basicOnly)) continue
             out.push(e)
         }
         return out
@@ -47,6 +47,11 @@ Flow {
     // Decenza-Lab: show every curve chip with its full name, no "+N" chip.
     property bool fullLabels: false
     property bool alwaysShowAll: false
+    // Decenza-Lab: the home screen keeps the basic curves whatever the advanced setting.
+    property bool basicOnly: false
+    // Decenza-Lab: one "Shot stages" chip shows or hides every phase label together.
+    property bool stagesAsOne: false
+    signal allPhasesToggled(bool show)
 
     signal phaseToggled(string label)
     signal alignToggled()
@@ -75,15 +80,25 @@ Flow {
         onToggled: root.showAllCurves = !root.showAllCurves
     }
 
+    GraphChip {
+        visible: root.stagesAsOne && root.phaseEntries.length > 0
+        readonly property bool anyShown: root.phaseEntries.some(e => !root.hiddenPhaseLabels[e.label])
+        label: TranslationManager.translate("lab.graph.shotStages", "Shot stages")
+        tip: label
+        dotColor: Theme.textSecondaryColor
+        active: anyShown
+        onToggled: root.allPhasesToggled(!anyShown)
+    }
+
     Rectangle {
-        visible: root.phaseEntries.length > 0
+        visible: root.phaseEntries.length > 0 && !root.stagesAsOne
         width: 1
         height: Theme.scaled(28)
         color: Theme.borderColor
     }
 
     Repeater {
-        model: root.phaseEntries
+        model: root.stagesAsOne ? [] : root.phaseEntries
         delegate: GraphChip {
             required property var modelData
             label: modelData.label

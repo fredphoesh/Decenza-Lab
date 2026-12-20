@@ -26,6 +26,13 @@ T.Page {
         if (Settings.graph.advancedMode)
             _refreshBaristaHistory()
         if (editShotId > 0) {
+            // Decenza-Lab: show the home screen's copy at once (no empty graph, no
+            // rating section flashing up first), then load as usual.
+            const cached = LabSession.cachedShot
+            if (cached && Number(cached.id) === editShotId)
+                _applyLoadedShot(editShotId, cached)
+            LabSession.cachedShot = null
+            labZoomIn()
             loadShotForEditing()
             // Edits here autosave field by field; they reach the upload
             // destinations once, when the page closes.
@@ -33,6 +40,24 @@ T.Page {
             _ensureReviewLease()
         }
     }
+    // Decenza-Lab: grow out of the spot tapped on the home graph.
+    function labZoomIn(): void {
+        const o = LabSession.zoomOrigin
+        LabSession.zoomOrigin = Qt.point(-1, -1)
+        if (o.x < 0) return
+        const local = postShotReviewPage.mapFromItem(null, o.x, o.y)
+        labZoomScale.origin.x = local.x
+        labZoomScale.origin.y = local.y
+        labZoomAnim.start()
+    }
+    transform: Scale { id: labZoomScale; xScale: 1; yScale: 1 }
+    ParallelAnimation {
+        id: labZoomAnim
+        NumberAnimation { target: labZoomScale; property: "xScale"; from: 0.15; to: 1; duration: 320; easing.type: Easing.OutCubic }
+        NumberAnimation { target: labZoomScale; property: "yScale"; from: 0.15; to: 1; duration: 320; easing.type: Easing.OutCubic }
+        NumberAnimation { target: postShotReviewPage; property: "opacity"; from: 0; to: 1; duration: 200 }
+    }
+
     property int _heldShotId: 0
     property string _reviewSessionId: ShotReviewActions.newRequestId()
     property string _leasedClientId: ""
@@ -474,6 +499,13 @@ T.Page {
 
     // Step to another shot in the list: the edit in hand is saved to the shot it was
     // made on, and undo, the upload hold and auto-close end with it.
+    // "19 Dec '26 11:24"
+    function labDate(secs: real): string {
+        if (secs <= 0) return ""
+        const d = new Date(secs * 1000)
+        return Qt.formatDateTime(d, "d MMM") + " \u2019" + Qt.formatDateTime(d, "yy hh:mm")
+    }
+
     function stepTo(index) {
         // Not while the previous step's shot is still loading: a second step would
         // drop both loads and leave the page faded out with nothing to save to.
@@ -1844,43 +1876,20 @@ T.Page {
                         Layout.fillWidth: true
                         spacing: Theme.spacingSmall
 
+                        // Decenza-Lab: the date, in white so it reads while scrolling shots,
+                        // and Load (this shot becomes the next shot).
                         Text {
-                            // StyledText so elide works (Qt ignores elide on RichText); still
-                            // renders the <font> highlight and emoji <img> tags.
-                            textFormat: Text.StyledText
-                            text: {
-                                var name = Theme.escapeHtml(postShotReviewPage.editShotData.profileName || "")
-                                var t = postShotReviewPage.editShotData.temperatureOverrideC
-                                var result
-                                if (t !== undefined && t !== null && t > 0) {
-                                    // The recorded temp is the effective brew temperature (present
-                                    // on every shot); highlight it only when it deviated from the
-                                    // shot-time profile's own default.
-                                    let tempStr = "(" + Math.round(Theme.cToDisplay(t)) + Theme.tempUnitSuffix() + ")"
-                                    if (postShotReviewPage._shotTempOverridden)
-                                        tempStr = "<font color=\"" + Theme.colorToHex(Theme.highlightColor) + "\">" + tempStr + "</font>"
-                                    result = name + " " + tempStr
-                                } else {
-                                    result = name
-                                }
-                                // allowMarkup: `name` is escaped above and tempStr is a
-                                // <font> span we build ourselves — escaping here would
-                                // render the highlight as raw tags.
-                                return Theme.replaceEmojiWithImg(result, Theme.titleFont.pixelSize, true)
-                            }
+                            text: Theme.escapeHtml(postShotReviewPage.labDate(postShotReviewPage.editShotData.timestamp || 0))
+                            textFormat: Text.PlainText
                             font: Theme.titleFont
-                            color: Theme.textColor
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
+                            color: "white"
                         }
-
-                        Text {
-                            text: postShotReviewPage.editShotData.dateTime || ""
-                            font: Theme.labelFont
-                            color: Theme.textSecondaryColor
-                            elide: Text.ElideRight
-                            Layout.maximumWidth: pageColumn.width * 0.35
+                        HeaderPillButton {
+                            text: TranslationManager.translate("lab.review.load", "Load")
+                            accessibleName: TranslationManager.translate("lab.review.loadAccessible", "Load this shot as the next shot")
+                            onClicked: HistoryService.loadShotWithMetadata(postShotReviewPage.editShotId)
                         }
+                        Item { Layout.fillWidth: true }
 
                         QualityBadges {
                             // No `visible` gate. The row used to be hidden unless a flag
@@ -2194,63 +2203,113 @@ T.Page {
             // edit state (the source of truth here), so it updates as the user
             // edits dose/grind/beans. Reuses the home-screen ShotPlanText
             // renderer so the format can't drift. Non-interactive.
-            ShotPlanText {
-                id: shotPlanSnapshot
+            // Decenza-Lab: the home screen's plan, with this shot's values.
+            // Tapping it edits THIS shot's record (Load makes it the next shot).
+            Item {
                 Layout.fillWidth: true
-                visible: text !== ""
-                sentence: false
-                maxLines: 2
-                // Fields + order come from the user's Shot Plan widget config;
-                // profile + temperature are filtered out (already in the title),
-                // so no temperature bindings are needed here.
-                itemOrder: postShotReviewPage._shotPlanItemOrder
-                profileName: postShotReviewPage.editShotData.profileName || ""
-                dose: postShotReviewPage.editDoseWeight || 0
-                // targetWeightG is the planned target (0 for volume/timer
-                // profiles) — fall back to the edited output so a yield still shows.
-                // Override state comes from THIS shot's frozen snapshot (recorded
-                // target vs the profile snapshot's default), never the live dial.
-                profileYield: postShotReviewPage._shotProfileYield
-                targetWeight: (postShotReviewPage.editShotData.targetWeightG || 0) > 0
-                    ? postShotReviewPage.editShotData.targetWeightG : (postShotReviewPage.editDrinkWeight || 0)
-                // The shot is poured, so lead the yield segment with what came
-                // out and keep the target behind it ("36.4g (target 36.0g)"). Bound to
-                // the LIVE edit state like the rest of this line, so correcting
-                // the out weight moves it. Collapses to one number on target,
-                // and when targetWeightG is 0 the target above already IS this.
-                actualYield: postShotReviewPage.editDrinkWeight || 0
-                yieldOverridden: (postShotReviewPage.editShotData.targetWeightG || 0) > 0
-                    && postShotReviewPage._shotProfileYield > 0
-                    && Math.abs(postShotReviewPage.editShotData.targetWeightG - postShotReviewPage._shotProfileYield) > 0.1
-                // THIS shot's recorded anchor, not the live dial's. These
-                // default to Settings.brew reads, so leaving them unbound
-                // would re-render the just-pulled shot against whatever the
-                // user dials next while the review page is still open.
-                yieldAnchorMode: postShotReviewPage.editShotData.yieldMode || "none"
-                yieldAnchorRatio: postShotReviewPage.editShotData.yieldMode === "ratio"
-                    ? (postShotReviewPage.editShotData.yieldAnchorValue || 0) : 0
-                // Temperature is filtered out of the line (it lives in the title,
-                // highlighted there when it deviated from the profile default);
-                // pin the flag off the live dial regardless.
-                tempOverridden: false
-                yieldTargetOnly: true
-                roasterBrand: postShotReviewPage.editBeanBrand
-                coffeeName: postShotReviewPage.editBeanType
-                roastDate: postShotReviewPage.editRoastDate
-                // THIS shot's frozen recipe (resolved from editShotData.recipeId),
-                // never the live active recipe — same resolver the recipe card
-                // uses. Empty when the shot had no recipe.
-                recipeName: recipeResolver.recipe.name || ""
-                grindSize: postShotReviewPage.editGrinderSetting
-                grindRpm: postShotReviewPage.editRpm
-                // Only show RPM for grinders that actually report it (a Niche
-                // Zero does not); a stale/spurious recorded RPM must not surface.
-                rpmCapable: postShotReviewPage.editRpmCapable
-                beverageType: postShotReviewPage.editBeverageType || "espresso"
-                isCleaning: false
-                Accessible.role: Accessible.StaticText
-                Accessible.name: text
-                Accessible.focusable: true
+                Layout.preferredHeight: shotPlanSnapshot.implicitHeight
+                LabPlanText {
+                    id: shotPlanSnapshot
+                    width: parent.width
+                    fontSize: Theme.scaled(16)
+                    profile: postShotReviewPage.editShotData.profileName || ""
+                    bean: [postShotReviewPage.editBeanBrand || "", postShotReviewPage.editBeanType || ""]
+                          .filter(x => x.length > 0).join(" ")
+                    recipe: recipeResolver.recipe.name || ""
+                    grind: postShotReviewPage.editGrinderSetting || ""
+                    rpm: postShotReviewPage.editRpmCapable ? (postShotReviewPage.editRpm || 0) : 0
+                    dose: postShotReviewPage.editDoseWeight || 0
+                    yieldG: postShotReviewPage.editDrinkWeight || 0
+                    tempC: postShotReviewPage.editShotData.temperatureOverrideC || 0
+                }
+                AccessibleTapHandler {
+                    anchors.fill: parent
+                    accessibleName: TranslationManager.translate("lab.review.editShot", "Edit this shot")
+                    onAccessibleClicked: labEditDialog.open()
+                }
+            }
+
+            DecenzaDialog {
+                id: labEditDialog
+                parent: Overlay.overlay
+                anchors.centerIn: parent
+                width: Math.min(Theme.scaled(480), postShotReviewPage.width * 0.95)
+                modal: true
+                padding: Theme.spacingMedium
+                contentItem: ColumnLayout {
+                    spacing: Theme.spacingMedium
+                    Text {
+                        text: TranslationManager.translate("lab.review.editShot", "Edit this shot")
+                        font: Theme.titleFont
+                        color: Theme.textColor
+                    }
+                    AccessibleButton {
+                        Layout.fillWidth: true
+                        text: TranslationManager.translate("beans.button.change", "Change Beans")
+                        accessibleName: TranslationManager.translate("beans.button.accessible.change", "Change the selected beans")
+                        onClicked: { labEditDialog.close(); (changeBeansLoader.ensure() as ChangeBeansDialog)?.open() }
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: Theme.spacingMedium
+                        rowSpacing: Theme.spacingSmall
+                        Text { text: TranslationManager.translate("shotdetail.grind", "Grind"); font: Theme.labelFont; color: Theme.textSecondaryColor }
+                        GrindField {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Theme.scaled(40)
+                            presentation: "field"
+                            fieldColor: Theme.cardBackgroundColor
+                            grinderBrand: postShotReviewPage.editGrinderBrand
+                            grinderModel: postShotReviewPage.editGrinderModel
+                            grindSetting: postShotReviewPage.editGrinderSetting
+                            rpmValue: postShotReviewPage.editRpm
+                            accessibleName: TranslationManager.translate("shotdetail.grind", "Grind")
+                            onGrindCommitted: function(v) {
+                                postShotReviewPage.editGrinderSetting = v
+                                postShotReviewPage.autosave("grinderSetting", true)
+                            }
+                            onRpmCommitted: function(rpm) {
+                                postShotReviewPage.editRpm = rpm
+                                postShotReviewPage.autosave("rpm", true)
+                            }
+                        }
+                        Text { text: TranslationManager.translate("postshotreview.label.dose", "Dose"); font: Theme.labelFont; color: Theme.textSecondaryColor }
+                        ValueInput {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Theme.scaled(40)
+                            from: 0; to: 40; stepSize: 0.1; decimals: 1; suffix: "g"
+                            valueColor: Theme.dyeDoseColor
+                            value: postShotReviewPage.editDoseWeight
+                            accessibleName: TranslationManager.translate("postshotreview.label.dose", "Dose")
+                            onValueModified: function(newValue) {
+                                postShotReviewPage.editDoseWeight = newValue
+                                postShotReviewPage.calculateEy()
+                                postShotReviewPage.autosave("dose")
+                            }
+                        }
+                        Text { text: TranslationManager.translate("postshotreview.label.out", "Out"); font: Theme.labelFont; color: Theme.textSecondaryColor }
+                        ValueInput {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Theme.scaled(40)
+                            from: 0; to: 500; stepSize: 0.1; decimals: 1; suffix: "g"
+                            valueColor: Theme.dyeOutputColor
+                            value: postShotReviewPage.editDrinkWeight
+                            accessibleName: TranslationManager.translate("postshotreview.accessible.output", "Output")
+                            onValueModified: function(newValue) {
+                                postShotReviewPage.editDrinkWeight = newValue
+                                postShotReviewPage.calculateEy()
+                                postShotReviewPage.autosave("out")
+                            }
+                        }
+                    }
+                    AccessibleButton {
+                        Layout.alignment: Qt.AlignRight
+                        text: TranslationManager.translate("common.button.ok", "OK")
+                        accessibleName: text
+                        onClicked: { postShotReviewPage.finalizeEdit(); labEditDialog.close() }
+                    }
+                }
             }
 
             // Resizable graph, with the crosshair values under the plot so a tap never
@@ -2259,7 +2318,7 @@ T.Page {
                 id: graphCard
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(Theme.scaled(100), Math.min(Theme.scaled(400), postShotReviewPage.graphHeight))
-                    + graphReadout.implicitHeight + resizeHandle.height + Theme.spacingSmall
+                    + Theme.spacingSmall
                 color: Theme.cardBackgroundColor
                 radius: Theme.cardRadius
                 visible: postShotReviewPage.hasCurves
@@ -2273,9 +2332,11 @@ T.Page {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.bottom: graphReadout.top
+                    anchors.bottom: parent.bottom
                     anchors.margins: Theme.spacingSmall
                     showPhaseLabels: Settings.graph.advancedMode
+                    // Decenza-Lab: shots never get near 12 bar; the room goes to the curves.
+                    pressureAxisMax: 10
                     pressureData: postShotReviewPage.editShotData.pressure || []
                     flowData: postShotReviewPage.editShotData.flow || []
                     temperatureData: postShotReviewPage.editShotData.temperature || []
@@ -2295,14 +2356,51 @@ T.Page {
                     maxTime: postShotReviewPage.editShotData.durationSec || 60
                 }
 
-                GraphReadout {
-                    id: graphReadout
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: resizeHandle.top
-                    anchors.leftMargin: Theme.spacingMedium
-                    anchors.rightMargin: Theme.spacingMedium
-                    graph: reviewGraph
+                // Decenza-Lab: the values under the cursor, floating on the side away from it.
+                Rectangle {
+                    id: valueBox
+                    z: 3
+                    visible: reviewGraph.inspecting && reviewGraph.readoutCurves.length > 0
+                    readonly property bool cursorRight: reviewGraph.inspectTime > reviewGraph.timeAxisMax / 2
+                    x: cursorRight ? reviewGraph.x + reviewGraph.plotArea.x + Theme.scaled(14)
+                                   : reviewGraph.x + reviewGraph.plotArea.x + reviewGraph.plotArea.width - width - Theme.scaled(14)
+                    y: reviewGraph.y + reviewGraph.plotArea.y + Theme.scaled(10)
+                    width: valueGrid.implicitWidth + Theme.scaled(24)
+                    height: valueGrid.implicitHeight + Theme.scaled(16)
+                    radius: Theme.scaled(10)
+                    color: Qt.rgba(0.08, 0.12, 0.19, 0.75)
+                    border.color: Qt.rgba(1, 1, 1, 0.18)
+                    Accessible.ignored: true
+                    Column {
+                        id: valueGrid
+                        anchors.centerIn: parent
+                        spacing: Theme.scaled(2)
+                        Repeater {
+                            model: reviewGraph.readoutCurves
+                            delegate: Row {
+                                id: valueRow
+                                required property var modelData
+                                spacing: Theme.scaled(14)
+                                Text {
+                                    width: Theme.scaled(44)
+                                    text: valueRow.modelData.shortLabel
+                                    font.family: Theme.bodyFont.family
+                                    font.pixelSize: Theme.scaled(16)
+                                    font.bold: true
+                                    color: valueRow.modelData.sColor
+                                }
+                                Text {
+                                    width: Theme.scaled(52)
+                                    horizontalAlignment: Text.AlignRight
+                                    text: reviewGraph.readoutText(0, valueRow.modelData.dataKey) || "–"
+                                    font.family: Theme.bodyFont.family
+                                    font.pixelSize: Theme.scaled(16)
+                                    font.features: ({ "tnum": 1 })
+                                    color: "white"
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Tap or drag to inspect; from a list, a horizontal swipe steps to the
@@ -2328,10 +2426,13 @@ T.Page {
 
                 Rectangle {
                     id: resizeHandle
+                    z: 4
+                    // Decenza-Lab: in the row of time numbers, centred, so it stays in reach.
                     anchors.bottom: parent.bottom
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: Theme.scaled(16)
+                    anchors.bottomMargin: Theme.scaled(2)
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Theme.scaled(80)
+                    height: Theme.scaled(18)
                     color: "transparent"
                     Accessible.ignored: true
 
@@ -2378,45 +2479,26 @@ T.Page {
                 }
             }
 
-            GraphChipRow {
+            // Decenza-Lab: centred on one line (an unsized Flow lays out in one row).
+            Item {
                 Layout.fillWidth: true
+                Layout.preferredHeight: reviewChips.height
                 visible: postShotReviewPage.hasCurves
+            GraphChipRow {
+                id: reviewChips
+                anchors.horizontalCenter: parent.horizontalCenter
                 portalAvailable: (postShotReviewPage.editShotData.portalSamples || []).length > 0
                 phaseEntries: reviewGraph.phaseEntries
                 hiddenPhaseLabels: reviewGraph.hiddenPhaseLabels
                 onPhaseToggled: label => reviewGraph.togglePhaseLabel(label)
+                // Decenza-Lab: every curve chip on one centred line, stages as one chip.
+                alwaysShowAll: true
+                stagesAsOne: true
+                onAllPhasesToggled: show => {
+                    for (const e of reviewGraph.phaseEntries)
+                        if (!!reviewGraph.hiddenPhaseLabels[e.label] === show) reviewGraph.togglePhaseLabel(e.label)
+                }
             }
-
-            // Newer / older in the list the page was opened from, newest first.
-            RowLayout {
-                visible: postShotReviewPage.shotIds.length > 1
-                Layout.fillWidth: true
-                spacing: Theme.spacingMedium
-
-                AccessibleButton {
-                    text: TranslationManager.translate("shotdetail.newershot", "Newer Shot")
-                    accessibleName: TranslationManager.translate("shotdetail.accessible.newershot", "Newer shot")
-                        + ", " + postShotReviewPage.positionText
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 10
-                    enabled: postShotReviewPage.canGoNewer
-                    onClicked: postShotReviewPage.stepTo(postShotReviewPage.currentIndex - 1)
-                }
-                Text {
-                    text: (postShotReviewPage.currentIndex + 1) + " / " + postShotReviewPage.shotIds.length
-                    font: Theme.labelFont
-                    color: Theme.textSecondaryColor
-                    Accessible.ignored: true
-                }
-                AccessibleButton {
-                    text: TranslationManager.translate("shotdetail.oldershot", "Older Shot")
-                    accessibleName: TranslationManager.translate("shotdetail.accessible.oldershot", "Older shot")
-                        + ", " + postShotReviewPage.positionText
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 10
-                    enabled: postShotReviewPage.canGoOlder
-                    onClicked: postShotReviewPage.stepTo(postShotReviewPage.currentIndex + 1)
-                }
             }
 
             RowLayout {
@@ -2425,6 +2507,8 @@ T.Page {
 
                 Tr {
                     id: ratingLabel
+                    // Decenza-Lab: shown inside the rating bar, after the 25-100 buttons.
+                    visible: false
                     key: "rating.quick.prompt"
                     fallback: "How was this shot?"
                     color: Theme.textColor
@@ -2452,6 +2536,7 @@ T.Page {
                         anchors.fill: parent
                         anchors.margins: Theme.scaled(4)
                         value: postShotReviewPage.editEnjoyment
+                        middleLabel: ratingLabel.text
                         accessibleName: TranslationManager.translate("rating.quick.prompt", "How was this shot?")
                         onValueModified: function(newValue) {
                             postShotReviewPage.editEnjoyment = newValue
@@ -2470,6 +2555,7 @@ T.Page {
                 id: tastePicker
                 Layout.fillWidth: true
                 showOverall: false
+                oneRow: true
                 tasteBalance: postShotReviewPage.editTasteBalance
                 tasteBody: postShotReviewPage.editTasteBody
                 onTasteBalanceModified: function(value) {
@@ -2501,7 +2587,7 @@ T.Page {
                 ExpandableTextArea {
                     id: notesExpandable
                     Layout.fillWidth: true
-                    inlineHeight: Theme.scaled(100)
+                    inlineHeight: Theme.scaled(170)
                     text: postShotReviewPage.editNotes
                     accessibleName: TranslationManager.translate("postshotreview.label.notes", "Notes")
                     textFont: Theme.bodyFont

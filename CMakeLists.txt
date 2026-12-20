@@ -1619,6 +1619,7 @@ endif()
 set_source_files_properties(qml/AppShell.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/layout/LabPrefs.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/components/layout/LabSession.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/SettingsTabs.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/SettingsSearchRegistry.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/layout/WidgetColor.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -1954,6 +1955,8 @@ set(QML_FILES
     qml/components/layout/LayoutItemDelegate.qml
     qml/components/layout/LabHome.qml
     qml/components/layout/LabPrefs.qml
+    qml/components/layout/LabPlanText.qml
+    qml/components/layout/LabSession.qml
     qml/components/layout/LayoutBarZone.qml
     qml/components/layout/LayoutCenterZone.qml
     qml/components/layout/LayoutPreview.qml

@@ -27,6 +27,8 @@ ColumnLayout {
     property string tasteBalance: ""
     property string tasteBody: ""
     property int overall: 0
+    // Decenza-Lab: taste and body side by side on one row, without their headings.
+    property bool oneRow: false
 
     // Row visibility — callers pass "only show what's unfilled".
     property bool showExtraction: true
@@ -52,6 +54,11 @@ ColumnLayout {
     Tr { id: trMedium;     key: "tasteIntake.medium";     fallback: "Medium"; visible: false }
     Tr { id: trHeavy;      key: "tasteIntake.heavy";      fallback: "Heavy"; visible: false }
 
+    GridLayout {
+    Layout.fillWidth: true
+    columns: root.oneRow ? 2 : 1
+    columnSpacing: Theme.spacingSmall
+    rowSpacing: root.spacing
     // ---- Extraction row --------------------------------------------------
     ColumnLayout {
         Layout.fillWidth: true
@@ -59,6 +66,7 @@ ColumnLayout {
         spacing: Theme.spacingSmall
 
         Text {
+            visible: !root.oneRow
             text: trExtraction.text
             font.pixelSize: Theme.scaled(13)
             color: Theme.textSecondaryColor
@@ -85,6 +93,7 @@ ColumnLayout {
         spacing: Theme.spacingSmall
 
         Text {
+            visible: !root.oneRow
             text: trBody.text
             font.pixelSize: Theme.scaled(13)
             color: Theme.textSecondaryColor
@@ -102,6 +111,8 @@ ColumnLayout {
                 delegate: bodyChipComponent
             }
         }
+    }
+
     }
 
     // ---- Overall row (reuses RatingInput — no parallel rating widget) ----

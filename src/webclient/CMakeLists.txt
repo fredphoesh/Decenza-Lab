@@ -151,6 +151,8 @@ set(shared_qml_files
     layout/LayoutItemDelegate.qml
     layout/LabHome.qml
     layout/LabPrefs.qml
+    layout/LabPlanText.qml
+    layout/LabSession.qml
     layout/LayoutBarZone.qml
     layout/LayoutCenterZone.qml
     layout/LayoutPreview.qml
@@ -219,7 +221,7 @@ endforeach()
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../../qml/components/SteamLabels.qml"
     PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
-foreach(singleton IN ITEMS LayoutActions WidgetColor LabPrefs)
+foreach(singleton IN ITEMS LayoutActions WidgetColor LabPrefs LabSession)
     set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../../qml/components/layout/${singleton}.qml"
         PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 endforeach()

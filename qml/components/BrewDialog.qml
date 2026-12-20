@@ -1076,7 +1076,7 @@ DecenzaDialog {
         // Profile selector — hidden in recipe mode (the recipe owns the profile;
         // an invisible layout child takes no vertical space, so the row collapses).
         RowLayout {
-            visible: !root.recipeActive
+            visible: true   // Decenza-Lab: profile can change on a recipe too (it then leaves the recipe)
             Layout.fillWidth: true
             Layout.leftMargin: Theme.scaled(20)
             Layout.rightMargin: Theme.scaled(20)
@@ -1167,7 +1167,7 @@ DecenzaDialog {
         // Beans: read-only summary of the active bag + Change Beans — hidden in
         // recipe mode (the recipe owns the bean link).
         RowLayout {
-            visible: !root.recipeActive
+            visible: true   // Decenza-Lab: beans can change on a recipe too (it then leaves the recipe)
             Layout.fillWidth: true
             Layout.leftMargin: Theme.scaled(20)
             Layout.rightMargin: Theme.scaled(20)

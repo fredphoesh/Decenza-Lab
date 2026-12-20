@@ -229,13 +229,16 @@ Rectangle {
     }
 
     // With a grey master showing, a tap opens both shots in Compare; otherwise the shot.
-    function openShotOrComparison(): void {
+    function openShotOrComparison(scenePos: point): void {
         if (!shotData || !shotData.id) return
         const master = LabPrefs.lockedShotId
         if (master > 0 && master !== Number(shotData.id) && lockedShot.id) {
             ComparisonService.setShots([master, Number(shotData.id)])
             AppShell.shotComparisonRequested()
         } else {
+            // Shot Review shows this copy at once and grows out of the tapped spot.
+            LabSession.cachedShot = shotData
+            LabSession.zoomOrigin = scenePos
             AppShell.shotDetailRequested(shotData.id, shotIds)
         }
     }
@@ -824,45 +827,26 @@ Rectangle {
                     font.pixelSize: 18 * root.u
                     PromptPulse on opacity { running: root.milkPromptVisible }
                 }
-                Column {
+                LabPlanText {
                     id: planColumn
                     visible: root.openList !== "steam"
                     width: parent.width
-                    function part(label: string, value: string): string {
-                        return "<b>" + label + "</b> - <font color='" + root.valueColor + "'>" + Theme.escapeHtml(value) + "</font>&nbsp;&nbsp;&nbsp;&nbsp;"
+                    fontSize: 16 * root.u
+                    valueColor: root.valueColor
+                    profile: ProfileService.currentProfileSummary.title || ""
+                    bean: [RecipeContext.preferences.dyeBeanBrand || "", RecipeContext.preferences.dyeBeanType || ""]
+                          .filter(x => x.length > 0).join(" ")
+                    // Shown only while the recipe is still being followed (chef's hat).
+                    recipe: {
+                        if (!root.followingRecipe) return ""
+                        const r = RecipeService.recipes.find(x => x.id === RecipeService.activeRecipeId)
+                        return r ? (r.name || "") : ""
                     }
-                    readonly property string beanName: [RecipeContext.preferences.dyeBeanBrand || "",
-                                                        RecipeContext.preferences.dyeBeanType || ""]
-                                                       .filter(x => x.length > 0).join(" ")
-                    readonly property int rpm: RecipeContext.preferences.dyeGrinderRpm || 0
-                    Text {
-                        width: parent.width
-                        elide: Text.ElideRight
-                        textFormat: Text.StyledText
-                        color: Theme.textColor
-                        font.family: Theme.bodyFont.family
-                        font.pixelSize: 16 * root.u
-                        text: planColumn.part(Theme.escapeHtml(TranslationManager.translate("lab.plan.profile", "PROFILE")),
-                                              ProfileService.currentProfileSummary.title || "–")
-                              + planColumn.part(Theme.escapeHtml(TranslationManager.translate("lab.plan.bean", "BEAN")), planColumn.beanName || "–")
-                    }
-                    Text {
-                        width: parent.width
-                        elide: Text.ElideRight
-                        textFormat: Text.StyledText
-                        color: Theme.textColor
-                        font.family: Theme.bodyFont.family
-                        font.pixelSize: 16 * root.u
-                        text: planColumn.part(Theme.escapeHtml(TranslationManager.translate("lab.plan.grind", "GRIND")),
-                                              (RecipeContext.preferences.dyeGrinderSetting || "–")
-                                              + (planColumn.rpm > 0 ? " + " + planColumn.rpm + "rpm" : ""))
-                              + planColumn.part(Theme.escapeHtml(TranslationManager.translate("lab.plan.dose", "DOSE")),
-                                                Number(RecipeContext.preferences.dyeBeanWeight || 0).toFixed(1) + "g")
-                              + planColumn.part(Theme.escapeHtml(TranslationManager.translate("lab.plan.yield", "YIELD")),
-                                                Number(ProfileManager.targetWeight || 0).toFixed(1) + "g")
-                              + planColumn.part(Theme.escapeHtml(TranslationManager.translate("lab.plan.temp", "TEMP")),
-                                                Number(root.brewTemperature()).toFixed(0) + "°C")
-                    }
+                    grind: RecipeContext.preferences.dyeGrinderSetting || ""
+                    rpm: RecipeContext.preferences.dyeGrinderRpm || 0
+                    dose: Number(RecipeContext.preferences.dyeBeanWeight || 0)
+                    yieldG: Number(ProfileManager.targetWeight || 0)
+                    tempC: Number(root.brewTemperature())
                 }
                 AccessibleTapHandler {
                     anchors.fill: parent
@@ -1137,7 +1121,7 @@ Rectangle {
                             }
                             TapHandler {
                                 grabPermissions: PointerHandler.CanTakeOverFromAnything
-                                onTapped: root.openShotOrComparison()
+                                onTapped: (eventPoint, button) => root.openShotOrComparison(eventPoint.scenePosition)
                             }
                         }
 
@@ -1204,6 +1188,7 @@ Rectangle {
                                 visible: root.hasCurves
                                 fullLabels: true
                                 alwaysShowAll: true
+                                basicOnly: true
                                 portalAvailable: (root.shotData.portalSamples || []).length > 0
                             }
                         }

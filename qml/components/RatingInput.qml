@@ -15,6 +15,8 @@ FocusScope {
     property int value: 0
     property string accessibleName: ""
     property bool compact: false  // true = 2x2 grid presets, false = single row
+    // Decenza-Lab: a label between the preset buttons and the slider.
+    property string middleLabel: ""
 
     implicitHeight: Theme.scaled(40)
 
@@ -135,6 +137,14 @@ FocusScope {
                     }
                 }
             }
+        }
+
+        Text {
+            visible: root.middleLabel !== ""
+            text: root.middleLabel
+            font: Theme.bodyFont
+            color: Theme.textColor
+            Accessible.ignored: true
         }
 
         // Slider

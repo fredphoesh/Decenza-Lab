@@ -634,6 +634,8 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/layout/LayoutBarZone.qml` | 22 | native + Wasm | presentation; `IdlePage.qml` (14) |
 | `qml/components/layout/LabHome.qml` | 22 | native + Wasm | presentation; Decenza-Lab home (`IdlePage.qml`, `EspressoPage.qml`) |
 | `qml/components/layout/LabPrefs.qml` | 26 | native + Wasm | state; Decenza-Lab home-screen choice (`IdlePage.qml`, `EspressoPage.qml`, `SettingsLayoutTab.qml`) |
+| `qml/components/layout/LabPlanText.qml` | 74 | native + Wasm | view; Decenza-Lab two-line shot plan (`LabHome.qml`, `PostShotReviewPage.qml`) |
+| `qml/components/layout/LabSession.qml` | 10 | native + Wasm | state; Decenza-Lab page hand-offs (`LabHome.qml`, `PostShotReviewPage.qml`) |
 | `qml/components/layout/LayoutCenterZone.qml` | 22 | native + Wasm | presentation; `IdlePage.qml` (14) |
 | `qml/components/layout/LayoutItemDelegate.qml` | 22 | native + Wasm | presentation; `IdlePage.qml` (14) |
 | `qml/components/layout/LayoutPreview.qml` | 22 | native + Wasm | presentation; `SettingsLayoutTab.qml` (22) |
