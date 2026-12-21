@@ -18,10 +18,8 @@ Item {
     // movement is a drag (emitted as moved), however far it goes.
     property bool flickOnly: false
     // Finger speed at release that counts as a flick, in pixels per millisecond.
-    property real flickSpeed: Theme.scaled(1.4)
-    property real _lastX: 0
-    property real _lastT: 0
-    property real _speedX: 0
+    property real flickSpeed: Theme.scaled(0.45)
+    property var _samples: []   // recent [time ms, x] pairs
     property real maxBounceDistance: 40  // Max elastic bounce at edges
 
     // Internal state
@@ -61,9 +59,7 @@ Item {
             swipeArea.isHorizontalSwipe = false
             swipeArea.directionDecided = false
             swipeArea.swipeOffset = 0
-            swipeArea._lastX = mouse.x
-            swipeArea._lastT = Date.now()
-            swipeArea._speedX = 0
+            swipeArea._samples = [[Date.now(), mouse.x]]
         }
 
         onPositionChanged: function(mouse) {
@@ -78,12 +74,10 @@ Item {
                 swipeArea.isHorizontalSwipe = Math.abs(deltaX) > Math.abs(deltaY)
             }
 
-            // Speed over the last move, smoothed a little.
             const now = Date.now()
-            const dt = Math.max(1, now - swipeArea._lastT)
-            swipeArea._speedX = 0.6 * ((mouse.x - swipeArea._lastX) / dt) + 0.4 * swipeArea._speedX
-            swipeArea._lastX = mouse.x
-            swipeArea._lastT = now
+            swipeArea._samples.push([now, mouse.x])
+            while (swipeArea._samples.length > 2 && now - swipeArea._samples[0][0] > 100)
+                swipeArea._samples.shift()
 
             if (swipeArea.flickOnly && swipeArea.directionDecided) {
                 swipeArea.moved(mouse.x, mouse.y)
@@ -120,8 +114,12 @@ Item {
             var deltaX = mouse.x - swipeArea.startX
 
             if (swipeArea.flickOnly) {
-                // Only a fast, mostly sideways flick turns the page.
-                const fast = Math.abs(swipeArea._speedX) >= swipeArea.flickSpeed
+                // Only a fast, mostly sideways flick turns the page: speed over the
+                // last ~100 ms before lift-off.
+                const now = Date.now()
+                const first = swipeArea._samples.length > 0 ? swipeArea._samples[0] : [now, mouse.x]
+                const speed = (mouse.x - first[1]) / Math.max(16, now - first[0])
+                const fast = Math.abs(speed) >= swipeArea.flickSpeed && Math.sign(speed) === Math.sign(deltaX)
                 if (swipeArea.isHorizontalSwipe && fast && deltaX < 0 && swipeArea.canSwipeLeft)
                     swipeArea.swipedLeft()
                 else if (swipeArea.isHorizontalSwipe && fast && deltaX > 0 && swipeArea.canSwipeRight)

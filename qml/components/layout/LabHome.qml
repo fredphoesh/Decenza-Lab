@@ -237,10 +237,10 @@ Rectangle {
             ComparisonService.setShots([master, Number(shotData.id)])
             AppShell.shotComparisonRequested()
         } else {
-            // Shot Review shows this copy at once and grows out of the tapped spot.
+            // Shot Review shows this copy at once. First the graph grows out of the
+            // tapped spot to fill the screen; the page opens when it gets there.
             LabSession.cachedShot = shotData
-            LabSession.zoomOrigin = scenePos
-            AppShell.shotDetailRequested(shotData.id, shotIds)
+            zoomOut.start(root.mapFromItem(null, scenePos.x, scenePos.y))
         }
     }
 
@@ -962,9 +962,12 @@ Rectangle {
                 radius: 12 * root.u
                 property bool frozen: false
                 property real frozenHeight: 0
+                property size snapSize: Qt.size(0, 0)
                 Connections {
                     target: choiceArea
                     function onOpenChanged() {
+                        graphCard.snapSize = Qt.size(graphCard.width * Screen.devicePixelRatio,
+                                                     graphCard.height * Screen.devicePixelRatio)
                         graphCard.frozenHeight = graphCard.height
                         graphCard.frozen = true
                     }
@@ -974,8 +977,9 @@ Rectangle {
                     anchors.fill: parent
                     sourceItem: graphContent
                     // Full device resolution, so the picture matches the live graph.
-                    textureSize: Qt.size(graphContent.width * Screen.devicePixelRatio,
-                                         graphContent.height * Screen.devicePixelRatio)
+                    // Fixed when frozen: a size that changed with the layout would
+                    // re-render the picture at the very moment it must hold still.
+                    textureSize: graphCard.snapSize
                     smooth: true
                     visible: graphCard.frozen || snapFade.running
                     hideSource: graphCard.frozen
@@ -1390,6 +1394,51 @@ Rectangle {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // The graph zooming out to full screen before Shot Review opens.
+    Item {
+        id: zoomOut
+        anchors.fill: parent
+        z: 90
+        visible: false
+        property real fromX: 0
+        property real fromY: 0
+        property real fromW: 0
+        property real fromH: 0
+        property real t: 0
+        function start(origin: point): void {
+            const r = graphCard.mapToItem(root, 0, 0, graphCard.width, graphCard.height)
+            fromX = r.x; fromY = r.y; fromW = r.width; fromH = r.height
+            zoomPic.scheduleUpdate()
+            t = 0
+            visible = true
+            zoomAnim.restart()
+        }
+        Rectangle {
+            anchors.fill: parent
+            color: Theme.backgroundColor
+            opacity: zoomOut.t
+        }
+        ShaderEffectSource {
+            id: zoomPic
+            sourceItem: graphCard
+            live: false
+            smooth: true
+            x: zoomOut.fromX * (1 - zoomOut.t)
+            y: zoomOut.fromY * (1 - zoomOut.t)
+            width: zoomOut.fromW + (root.width - zoomOut.fromW) * zoomOut.t
+            height: zoomOut.fromH + (root.height - zoomOut.fromH) * zoomOut.t
+        }
+        NumberAnimation {
+            id: zoomAnim
+            target: zoomOut; property: "t"; from: 0; to: 1
+            duration: 280; easing.type: Easing.InOutCubic
+            onFinished: {
+                AppShell.shotDetailRequested(root.shotData.id, root.shotIds)
+                zoomOut.visible = false
             }
         }
     }

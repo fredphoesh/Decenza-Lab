@@ -32,7 +32,6 @@ T.Page {
             if (cached && Number(cached.id) === editShotId)
                 _applyLoadedShot(editShotId, cached)
             LabSession.cachedShot = null
-            labZoomIn()
             loadShotForEditing()
             // Edits here autosave field by field; they reach the upload
             // destinations once, when the page closes.
@@ -40,38 +39,6 @@ T.Page {
             _ensureReviewLease()
         }
     }
-    // Decenza-Lab: grow out of the spot tapped on the home graph.
-    // Set up small and transparent while the page is built (building can outlast the
-    // animation), then grow once the page is actually on screen.
-    property bool _labZoomPending: false
-    function labZoomIn(): void {
-        const o = LabSession.zoomOrigin
-        LabSession.zoomOrigin = Qt.point(-1, -1)
-        if (o.x < 0) return
-        labZoomScale.origin.x = o.x
-        labZoomScale.origin.y = o.y
-        labZoomScale.xScale = 0.15
-        labZoomScale.yScale = 0.15
-        postShotReviewPage.opacity = 0
-        _labZoomPending = true
-    }
-    function labStartZoom(): void {
-        if (!_labZoomPending) return
-        _labZoomPending = false
-        // The page now has its real position; map the window point into it.
-        const local = postShotReviewPage.mapFromItem(null, labZoomScale.origin.x, labZoomScale.origin.y)
-        labZoomScale.origin.x = local.x
-        labZoomScale.origin.y = local.y
-        labZoomAnim.start()
-    }
-    transform: Scale { id: labZoomScale; xScale: 1; yScale: 1 }
-    ParallelAnimation {
-        id: labZoomAnim
-        NumberAnimation { target: labZoomScale; property: "xScale"; from: 0.15; to: 1; duration: 320; easing.type: Easing.OutCubic }
-        NumberAnimation { target: labZoomScale; property: "yScale"; from: 0.15; to: 1; duration: 320; easing.type: Easing.OutCubic }
-        NumberAnimation { target: postShotReviewPage; property: "opacity"; from: 0; to: 1; duration: 200 }
-    }
-
     property int _heldShotId: 0
     property string _reviewSessionId: ShotReviewActions.newRequestId()
     property string _leasedClientId: ""
@@ -198,7 +165,6 @@ T.Page {
     // The shot was deleted while another page covered this one: leave when uncovered.
     property bool _shotGone: false
     StackView.onActivated: {
-        labStartZoom()
         if (_shotGone) {
             AppShell.backRequested()
             return
@@ -2371,6 +2337,30 @@ T.Page {
                     temperatureMixGoalData: postShotReviewPage.editShotData.temperatureMixGoal || []
                     phaseMarkers: postShotReviewPage.editShotData.phases || []
                     maxTime: postShotReviewPage.editShotData.durationSec || 60
+                }
+
+                // Decenza-Lab: the running time where the cursor meets the bottom of the plot.
+                Rectangle {
+                    z: 3
+                    visible: reviewGraph.inspecting && reviewGraph.timeAxisMax > 0
+                    readonly property real cursorX: reviewGraph.x + reviewGraph.plotArea.x
+                        + reviewGraph.plotArea.width * Math.min(1, Math.max(0, reviewGraph.inspectTime / reviewGraph.timeAxisMax))
+                    x: Math.max(reviewGraph.x, Math.min(cursorX - width / 2, reviewGraph.x + reviewGraph.width - width))
+                    y: reviewGraph.y + reviewGraph.plotArea.y + reviewGraph.plotArea.height - height - Theme.scaled(2)
+                    width: timeTag.implicitWidth + Theme.scaled(12)
+                    height: timeTag.implicitHeight + Theme.scaled(4)
+                    radius: Theme.scaled(3)
+                    color: "white"
+                    Accessible.ignored: true
+                    Text {
+                        id: timeTag
+                        anchors.centerIn: parent
+                        text: reviewGraph.inspectTime.toFixed(1) + " s"
+                        font.family: Theme.bodyFont.family
+                        font.pixelSize: Theme.scaled(13)
+                        font.bold: true
+                        color: "black"
+                    }
                 }
 
                 // Decenza-Lab: the values under the cursor, floating on the side away from it.
