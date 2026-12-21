@@ -4341,7 +4341,7 @@ int main(int argc, char *argv[])
             const auto grabSeq = [shotWindow, dir](const QString& prefix, int count) {
                 auto step = std::make_shared<std::function<void(int)>>();
                 *step = [shotWindow, dir, prefix, count, step](int i) {
-                    qInfo().noquote() << "grab" << prefix << i << QTime::currentTime().toString(QStringLiteral("ss.zzz"));
+                    qInfo().noquote() << "grab" << prefix << i << QTime::currentTime().toString(QStringLiteral("ss.zzz")); // log-marker-exempt: CI screenshot timing only
                     shotWindow->grabWindow().save(dir + QStringLiteral("/%1-%2.png")
                         .arg(prefix).arg(i, 2, 10, QLatin1Char('0')));
                     if (i + 1 < count) QTimer::singleShot(100, shotWindow, [step, i]() { (*step)(i + 1); });

@@ -562,6 +562,7 @@ T.Page {
         requestReviewLeave(index)
     }
     function _performStep(index) {
+        _cameFromShotId = editShotId
         autosave()
         reviewGraph.dismissInspect()
         autoClose = false
@@ -578,7 +579,32 @@ T.Page {
         // Retain the current shot, draft and lease until the replacement loads.
         _stepping = true
         _pendingStepShotId = shotId
+        const cached = _neighbourShots[shotId]
+        if (cached) {
+            _shotLoadRequestId = "lab-neighbour"
+            _completeShotLoad("lab-neighbour", true, { shotId: shotId, shot: cached }, "")
+            return
+        }
         _shotLoadRequestId = HistoryService.requestShot(shotId)
+    }
+
+    // Decenza-Lab: the shots either side are read ahead, so a swipe shows the next
+    // one at once instead of waiting on the database with the page blank.
+    property var _neighbourShots: ({})
+    property var _neighbourRequests: ({})
+    // The shot just left may still be saving its edits, so it is not read ahead.
+    property int _cameFromShotId: 0
+    function _prefetchNeighbours(): void {
+        const keep = {}
+        for (const d of [-1, 1]) {
+            const i = currentIndex + d
+            if (i < 0 || i >= shotIds.length) continue
+            const id = Number(shotIds[i])
+            if (id === _cameFromShotId) continue
+            if (_neighbourShots[id]) { keep[id] = _neighbourShots[id]; continue }
+            _neighbourRequests[HistoryService.requestShot(id)] = id
+        }
+        _neighbourShots = keep
     }
 
     function _acceptSteppedShot(shotId) {
@@ -921,6 +947,7 @@ T.Page {
         if (postShotReviewPage.editShotData && postShotReviewPage.editShotData.id === shotId)
             return
         postShotReviewPage.editShotData = shot
+        Qt.callLater(postShotReviewPage._prefetchNeighbours)
         postShotReviewPage._visualizerId = postShotReviewPage.editShotData.visualizerId || ""
         HistoryService.requestDecentUploadState(shotId)
         refreshShotOutcome(shotId)
@@ -1113,6 +1140,14 @@ T.Page {
                 if (pendingMetadata !== undefined) return
             }
             if (operation === "shot") {
+                const neighbourId = postShotReviewPage._neighbourRequests[requestId]
+                if (neighbourId !== undefined) {
+                    delete postShotReviewPage._neighbourRequests[requestId]
+                    if (success && result.shot && Number(result.shot.id) === neighbourId
+                            && neighbourId !== postShotReviewPage.editShotId)
+                        postShotReviewPage._neighbourShots[neighbourId] = result.shot
+                    return
+                }
                 if (requestId === postShotReviewPage._beanRestoreRequestId) {
                     postShotReviewPage._beanRestoreRequestId = ""
                     if (success && result.shot && Number(result.shot.id) === postShotReviewPage.editShotId)
@@ -1879,6 +1914,105 @@ T.Page {
         }
     }
 
+    // ---- Decenza-Lab: Load also brings back the shot's recipe ----
+    // Only while the recipe still has this shot's profile and bean. If the shot's
+    // grind differs from the recipe's, the user chooses whether the recipe takes it.
+    property string _labLoadRequest: ""
+    property var _labLoad: null
+    function labLoadShot(): void {
+        const shot = editShotData || {}
+        _labLoad = { recipeId: Number(shot.recipeId || 0), profileName: shot.profileName || "",
+                     bagId: Number(shot.bagId || -1), grind: String(shot.grinderSetting || "").trim(),
+                     rpm: Number(shot.rpm || 0) }
+        _labLoadRequest = HistoryService.loadShotWithMetadata(editShotId)
+    }
+    function _labLoadedShotRecipe(): void {
+        const l = _labLoad
+        _labLoad = null
+        if (!l || l.recipeId <= 0) return
+        const r = RecipeService.recipes.find(x => Number(x.id) === l.recipeId)
+        if (!r || r.archived) return
+        if ((r.profileTitle || "") !== l.profileName) return
+        if (Number(r.bagId || 0) > 0 && Number(r.bagId) !== l.bagId) return
+        const recipeGrind = String(r.grindPinned || "").trim()
+        labRecipeGrindDialog.load = l
+        labRecipeGrindDialog.recipeName = r.name || ""
+        labRecipeGrindDialog.recipeGrind = recipeGrind
+        if (l.grind === "" || l.grind === recipeGrind) {
+            labRecipeGrindDialog.activate(false)
+        } else {
+            labRecipeGrindDialog.open()
+        }
+    }
+    Connections {
+        target: HistoryService
+        function onOperationCompleted(requestId, operation, success, result, reason) {
+            if (requestId !== postShotReviewPage._labLoadRequest) return
+            postShotReviewPage._labLoadRequest = ""
+            if (success) postShotReviewPage._labLoadedShotRecipe()
+        }
+    }
+    DecenzaDialog {
+        id: labRecipeGrindDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(Theme.scaled(480), postShotReviewPage.width * 0.95)
+        modal: true
+        padding: Theme.spacingMedium
+        property var load: null
+        property string recipeName: ""
+        property string recipeGrind: ""
+        property bool _takeGrind: false
+        // Turn the recipe on; its grind then comes from the recipe. Taking the shot's
+        // grind afterwards writes it to the dial, and the dial stamps the active recipe.
+        function activate(takeGrind: bool): void {
+            _takeGrind = takeGrind
+            RecipeService.requestActivateRecipe(load.recipeId)
+        }
+        Connections {
+            target: RecipeService
+            function onRecipeActivated(id, success) {
+                const d = labRecipeGrindDialog
+                if (!d.load || Number(id) !== d.load.recipeId) return
+                if (success && d._takeGrind && RecipeContext.ready) {
+                    const values = { "dyeGrinderSetting": d.load.grind }
+                    if (d.load.rpm > 0) values.dyeGrinderRpm = d.load.rpm
+                    RecipeContext.setPreference(RecipeContext.newRequestId(), "grindDialIn", values, RecipeContext.revision)
+                }
+                d.load = null
+                d._takeGrind = false
+            }
+        }
+        contentItem: ColumnLayout {
+            spacing: Theme.spacingMedium
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: TranslationManager.translate("lab.review.recipeGrindQuestion",
+                    "This shot used grind %1, but the recipe \"%2\" is set to %3. Use %1 for this recipe from now on?")
+                    .arg(labRecipeGrindDialog.load ? labRecipeGrindDialog.load.grind : "")
+                    .arg(labRecipeGrindDialog.recipeName)
+                    .arg(labRecipeGrindDialog.recipeGrind || "–")
+                font: Theme.bodyFont
+                color: Theme.textColor
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: Theme.spacingMedium
+                AccessibleButton {
+                    text: TranslationManager.translate("lab.review.keepRecipeGrind", "Keep recipe's grind")
+                    accessibleName: text
+                    onClicked: { labRecipeGrindDialog.activate(false); labRecipeGrindDialog.close() }
+                }
+                AccessibleButton {
+                    text: TranslationManager.translate("lab.review.useShotGrind", "Use this shot's grind")
+                    accessibleName: text
+                    onClicked: { labRecipeGrindDialog.activate(true); labRecipeGrindDialog.close() }
+                }
+            }
+        }
+    }
+
     // Decenza-Lab: edit THIS shot (opened by tapping the plan).
     DecenzaDialog {
         id: labEditDialog
@@ -2021,7 +2155,7 @@ T.Page {
                         HeaderPillButton {
                             text: TranslationManager.translate("lab.review.load", "Load")
                             accessibleName: TranslationManager.translate("lab.review.loadAccessible", "Load this shot as the next shot")
-                            onClicked: HistoryService.loadShotWithMetadata(postShotReviewPage.editShotId)
+                            onClicked: postShotReviewPage.labLoadShot()
                         }
                         Item { Layout.fillWidth: true }
 
@@ -2436,9 +2570,18 @@ T.Page {
                     id: valueBox
                     z: 3
                     visible: reviewGraph.inspecting && reviewGraph.readoutCurves.length > 0
-                    readonly property bool cursorRight: reviewGraph.inspectTime > reviewGraph.timeAxisMax / 2
-                    x: cursorRight ? reviewGraph.x + reviewGraph.plotArea.x + Theme.scaled(14)
-                                   : reviewGraph.x + reviewGraph.plotArea.x + reviewGraph.plotArea.width - width - Theme.scaled(14)
+                    // Stays on its side and hops across only when the cursor comes near it.
+                    property bool onLeft: false
+                    readonly property real leftX: reviewGraph.plotArea.x + Theme.scaled(14)
+                    readonly property real rightX: reviewGraph.plotArea.x + reviewGraph.plotArea.width - width - Theme.scaled(14)
+                    readonly property real cursorX: reviewGraph.plotArea.x
+                        + reviewGraph.inspectTime / Math.max(0.001, reviewGraph.timeAxisMax) * reviewGraph.plotArea.width
+                    onCursorXChanged: {
+                        const near = Theme.scaled(100)
+                        if (onLeft && cursorX < leftX + width + near) onLeft = false
+                        else if (!onLeft && cursorX > rightX - near) onLeft = true
+                    }
+                    x: reviewGraph.x + (onLeft ? leftX : rightX)
                     y: reviewGraph.y + reviewGraph.plotArea.y + Theme.scaled(10)
                     width: valueGrid.implicitWidth + Theme.scaled(24)
                     height: valueGrid.implicitHeight + Theme.scaled(16)
