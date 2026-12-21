@@ -1086,8 +1086,24 @@ Rectangle {
                                 }
                                 // The locked master shot, grey, under whichever shot is shown.
                                 ShotGraphFor {
+                                    id: masterGraph
                                     anchors.fill: parent
                                     visible: root.hasCurves && !!root.lockedShot.id && !lockButton.locked
+                                    phaseMarkers: []
+                                    // Without labels its plot is laid out larger; stretch that
+                                    // plot exactly onto the shown graph's plot.
+                                    transform: [
+                                        Scale {
+                                            xScale: masterGraph.plotArea.width > 0 ? homeGraph.plotArea.width / masterGraph.plotArea.width : 1
+                                            yScale: masterGraph.plotArea.height > 0 ? homeGraph.plotArea.height / masterGraph.plotArea.height : 1
+                                        },
+                                        Translate {
+                                            x: homeGraph.plotArea.x - masterGraph.plotArea.x
+                                               * (masterGraph.plotArea.width > 0 ? homeGraph.plotArea.width / masterGraph.plotArea.width : 1)
+                                            y: homeGraph.plotArea.y - masterGraph.plotArea.y
+                                               * (masterGraph.plotArea.height > 0 ? homeGraph.plotArea.height / masterGraph.plotArea.height : 1)
+                                        }
+                                    ]
                                     enabled: false
                                     opacity: 0.45
                                     shot: root.lockedShot
