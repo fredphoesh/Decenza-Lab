@@ -57,6 +57,7 @@ T.Page {
     }
     function labZoomPrepare(): void {
         const o = LabSession.zoomOrigin
+        console.log("labZoom prepare", o.x, o.y)
         LabSession.zoomOrigin = Qt.point(-1, -1)
         if (o.x < 0) return
         labBackdrop.source = LabSession.backdrop
@@ -82,6 +83,7 @@ T.Page {
             const local = postShotReviewPage.mapFromItem(null, labZoomScale.origin.x, labZoomScale.origin.y)
             labZoomScale.origin.x = local.x
             labZoomScale.origin.y = local.y
+            console.log("labZoom start")
             labZoomAnim.start()
         }
     }
