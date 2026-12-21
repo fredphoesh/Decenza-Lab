@@ -42,34 +42,38 @@ T.Page {
         }
     }
     // ---- Decenza-Lab: grow out of the spot tapped on the home graph ----
-    // The whole page grows from the tap point once it is on screen and drawn.
-    // A picture of the home screen sits behind it meanwhile, since the stack
-    // hides the home page as soon as this one is pushed.
+    // A still picture of this page zooms up from the tap point, then cuts to the
+    // live page as it lands: scaling one picture is cheap, while scaling the live
+    // page made slower tablets drop frames. The page is drawn into the picture
+    // (hidden) first, over a picture of the home screen, since the stack hides
+    // the home page as soon as this one is pushed.
     property point _labZoomOrigin: Qt.point(-1, -1)
-    property bool _labZoomWaitFrame: false
-    Scale { id: labZoomScale; xScale: 1; yScale: 1 }
+    property int _labZoomFrames: 0
     Image {
         id: labBackdrop
         visible: false
         z: postShotReviewPage.z - 1
     }
+    ShaderEffectSource {
+        id: labZoomSnap
+        visible: false
+        z: postShotReviewPage.z + 1
+        hideSource: true
+        smooth: true
+        transform: Scale { id: labZoomScale; xScale: 0.12; yScale: 0.12 }
+    }
     function labZoomPrepare(): void {
         _labZoomOrigin = LabSession.zoomOrigin
         LabSession.zoomOrigin = Qt.point(-1, -1)
-        if (_labZoomOrigin.x >= 0) labZoomHold()
+        if (_labZoomOrigin.x >= 0) postShotReviewPage.opacity = 0
     }
-    function labZoomHold(): void {
-        labZoomScale.xScale = 0.12
-        labZoomScale.yScale = 0.12
-        postShotReviewPage.transform = [labZoomScale]
-        postShotReviewPage.opacity = 0
-    }
-    StackView.onActivating: if (_labZoomOrigin.x >= 0) labZoomHold()
+    StackView.onActivating: if (_labZoomOrigin.x >= 0) postShotReviewPage.opacity = 0
     function labZoomActivated(): void {
         if (_labZoomOrigin.x < 0) return
-        labZoomHold()
-        if (postShotReviewPage.parent && LabSession.backdrop.toString() !== "") {
-            labBackdrop.parent = postShotReviewPage.parent
+        const host = postShotReviewPage.parent
+        if (!host) { _labZoomEnd(); return }
+        if (LabSession.backdrop.toString() !== "") {
+            labBackdrop.parent = host
             labBackdrop.x = -postShotReviewPage.x
             labBackdrop.y = -postShotReviewPage.y
             labBackdrop.width = postShotReviewPage.Window.width
@@ -78,32 +82,45 @@ T.Page {
             labBackdrop.visible = true
         }
         LabSession.backdrop = ""
-        // Map by the page's untransformed position: mapFromItem would include the scale.
-        const pagePos = postShotReviewPage.parent
-            ? postShotReviewPage.parent.mapToItem(null, postShotReviewPage.x, postShotReviewPage.y)
-            : Qt.point(0, 0)
+        const pagePos = host.mapToItem(null, postShotReviewPage.x, postShotReviewPage.y)
+        labZoomSnap.parent = host
+        labZoomSnap.x = postShotReviewPage.x
+        labZoomSnap.y = postShotReviewPage.y
+        labZoomSnap.width = postShotReviewPage.width
+        labZoomSnap.height = postShotReviewPage.height
         labZoomScale.origin.x = _labZoomOrigin.x - pagePos.x
         labZoomScale.origin.y = _labZoomOrigin.y - pagePos.y
-        _labZoomWaitFrame = true
+        labZoomScale.xScale = 0.12
+        labZoomScale.yScale = 0.12
+        labZoomSnap.opacity = 0
+        labZoomSnap.live = true
+        labZoomSnap.sourceItem = postShotReviewPage
+        labZoomSnap.visible = true
+        postShotReviewPage.opacity = 1   // drawn into the picture only (hideSource)
+        _labZoomFrames = 2
     }
     Connections {
-        target: postShotReviewPage._labZoomWaitFrame ? postShotReviewPage.Window.window : null
+        target: postShotReviewPage._labZoomFrames > 0 ? postShotReviewPage.Window.window : null
         function onFrameSwapped() {
-            postShotReviewPage._labZoomWaitFrame = false
+            if (--postShotReviewPage._labZoomFrames > 0) return
+            labZoomSnap.live = false
             labZoomAnim.start()
         }
+    }
+    function _labZoomEnd(): void {
+        _labZoomOrigin = Qt.point(-1, -1)
+        labZoomSnap.visible = false
+        labZoomSnap.sourceItem = null
+        postShotReviewPage.opacity = 1
+        labBackdrop.visible = false
+        labBackdrop.source = ""
     }
     ParallelAnimation {
         id: labZoomAnim
         NumberAnimation { target: labZoomScale; property: "xScale"; to: 1; duration: 340 * LabSession.slowMotion; easing.type: Easing.OutCubic }
         NumberAnimation { target: labZoomScale; property: "yScale"; to: 1; duration: 340 * LabSession.slowMotion; easing.type: Easing.OutCubic }
-        NumberAnimation { target: postShotReviewPage; property: "opacity"; to: 1; duration: 140 * LabSession.slowMotion }
-        onFinished: {
-            postShotReviewPage._labZoomOrigin = Qt.point(-1, -1)
-            postShotReviewPage.transform = []
-            labBackdrop.visible = false
-            labBackdrop.source = ""
-        }
+        NumberAnimation { target: labZoomSnap; property: "opacity"; to: 1; duration: 140 * LabSession.slowMotion }
+        onFinished: postShotReviewPage._labZoomEnd()
     }
 
     property int _heldShotId: 0
