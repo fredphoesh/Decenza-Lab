@@ -5,6 +5,7 @@ import QtQuick.Controls
 import QtQuick.Templates as T
 import QtQuick.Layouts
 import QtQuick.Effects
+import QtQuick.Window
 import Decenza
 import "../components/BagName.js" as BagName
 import "../components/DateUtils.js" as DateUtils
@@ -32,6 +33,7 @@ T.Page {
             if (cached && Number(cached.id) === editShotId)
                 _applyLoadedShot(editShotId, cached)
             LabSession.cachedShot = null
+            labZoomPrepare()
             loadShotForEditing()
             // Edits here autosave field by field; they reach the upload
             // destinations once, when the page closes.
@@ -39,6 +41,64 @@ T.Page {
             _ensureReviewLease()
         }
     }
+    // ---- Decenza-Lab: grow out of the spot tapped on the home graph ----
+    // The page is built before it can be seen, so it waits, tiny and see-through,
+    // until two frames have actually been drawn, then grows. The home screen's
+    // picture stays behind it meanwhile.
+    property int _labZoomFrames: 0
+    Scale { id: labZoomScale; xScale: 1; yScale: 1 }
+    Image {
+        id: labBackdrop
+        parent: postShotReviewPage
+        z: -10
+        anchors.fill: parent
+        visible: false
+        source: ""
+    }
+    function labZoomPrepare(): void {
+        const o = LabSession.zoomOrigin
+        LabSession.zoomOrigin = Qt.point(-1, -1)
+        if (o.x < 0) return
+        labBackdrop.source = LabSession.backdrop
+        LabSession.backdrop = ""
+        labBackdrop.visible = true
+        labZoomScale.origin.x = o.x
+        labZoomScale.origin.y = o.y
+        labZoomScale.xScale = 0.12
+        labZoomScale.yScale = 0.12
+        postShotReviewPage.contentItem.transform = [labZoomScale]
+        if (postShotReviewPage.background) {
+            postShotReviewPage.background.transform = [labZoomScale]
+            postShotReviewPage.background.opacity = 0
+        }
+        postShotReviewPage.contentItem.opacity = 0
+        _labZoomFrames = 2
+    }
+    Connections {
+        target: postShotReviewPage.Window.window
+        enabled: postShotReviewPage._labZoomFrames > 0
+        function onFrameSwapped() {
+            if (--postShotReviewPage._labZoomFrames > 0) return
+            const local = postShotReviewPage.mapFromItem(null, labZoomScale.origin.x, labZoomScale.origin.y)
+            labZoomScale.origin.x = local.x
+            labZoomScale.origin.y = local.y
+            labZoomAnim.start()
+        }
+    }
+    ParallelAnimation {
+        id: labZoomAnim
+        NumberAnimation { target: labZoomScale; property: "xScale"; to: 1; duration: 340; easing.type: Easing.OutCubic }
+        NumberAnimation { target: labZoomScale; property: "yScale"; to: 1; duration: 340; easing.type: Easing.OutCubic }
+        NumberAnimation { target: postShotReviewPage.contentItem; property: "opacity"; to: 1; duration: 160 }
+        NumberAnimation { target: postShotReviewPage.background; property: "opacity"; to: 1; duration: 160 }
+        onFinished: {
+            labBackdrop.visible = false
+            labBackdrop.source = ""
+            postShotReviewPage.contentItem.transform = []
+            if (postShotReviewPage.background) postShotReviewPage.background.transform = []
+        }
+    }
+
     property int _heldShotId: 0
     property string _reviewSessionId: ShotReviewActions.newRequestId()
     property string _leasedClientId: ""

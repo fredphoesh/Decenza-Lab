@@ -1670,6 +1670,7 @@ T.Page {
 
     // Decenza-Lab: the redesigned home screen, drawn over the layout-editor home.
     LabHome {
+        objectName: "labHomeIdle"
         anchors.fill: parent
         z: 1000
         visible: LabPrefs.newHome

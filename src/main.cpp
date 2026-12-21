@@ -197,6 +197,7 @@ extern "C" const char* __ubsan_default_options()
 #endif
 #include <QSysInfo>
 #include <memory>
+#include <functional>
 #include <vector>
 #include "core/storagelogging.h"
 #include <QElapsedTimer>
@@ -4334,11 +4335,37 @@ int main(int argc, char *argv[])
             const auto grab = [shotWindow, dir](const QString& name) {
                 shotWindow->grabWindow().save(dir + QLatin1Char('/') + name);
             };
+            // Back-to-back grabs while an animation runs: each grab takes real time,
+            // so the frames are spaced by whatever a grab costs, not evenly.
+            const auto grabSeq = [shotWindow, dir](const QString& prefix, int count) {
+                auto step = std::make_shared<std::function<void(int)>>();
+                *step = [shotWindow, dir, prefix, count, step](int i) {
+                    shotWindow->grabWindow().save(dir + QStringLiteral("/%1-%2.png")
+                        .arg(prefix).arg(i, 2, 10, QLatin1Char('0')));
+                    if (i + 1 < count) QTimer::singleShot(0, shotWindow, [step, i]() { (*step)(i + 1); });
+                };
+                (*step)(0);
+            };
+            // Drives the home screen through LabHome.labTest(step).
+            const auto lab = [shotWindow](const QString& step) {
+                if (QObject* home = shotWindow->findChild<QObject*>(QStringLiteral("labHomeIdle")))
+                    QMetaObject::invokeMethod(home, "labTest", Q_ARG(QVariant, step));
+            };
             QTimer::singleShot(12000, shotWindow, [grab]() { grab(QStringLiteral("1-idle.png")); });
             QTimer::singleShot(14000, &de1Device, [&de1Device]() { de1Device.startEspresso(); });
             QTimer::singleShot(24000, shotWindow, [grab]() { grab(QStringLiteral("2-live.png")); });
-            QTimer::singleShot(90000, shotWindow, [grab]() { grab(QStringLiteral("3-after.png")); });
-            QTimer::singleShot(92000, shotWindow, []() { QCoreApplication::exit(0); });
+            QTimer::singleShot(88000, shotWindow, [grab]() { grab(QStringLiteral("3-after.png")); });
+            // Second shot with the first locked as the grey master.
+            QTimer::singleShot(91000, shotWindow, [lab]() { lab(QStringLiteral("lockNewest")); });
+            QTimer::singleShot(94000, &de1Device, [&de1Device]() { de1Device.startEspresso(); });
+            QTimer::singleShot(110000, shotWindow, [grab]() { grab(QStringLiteral("4-live-master.png")); });
+            QTimer::singleShot(172000, shotWindow, [grab]() { grab(QStringLiteral("5-home-master.png")); });
+            QTimer::singleShot(174000, shotWindow, [lab]() { lab(QStringLiteral("unlock")); });
+            // Preset row opening and closing, then a tap on the graph.
+            QTimer::singleShot(176000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("openRecipes")); grabSeq(QStringLiteral("6-open"), 14); });
+            QTimer::singleShot(180000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("closeList")); grabSeq(QStringLiteral("7-close"), 14); });
+            QTimer::singleShot(184000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("tapGraph")); grabSeq(QStringLiteral("8-zoom"), 18); });
+            QTimer::singleShot(192000, shotWindow, []() { QCoreApplication::exit(0); });
         }
     }
 

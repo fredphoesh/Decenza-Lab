@@ -229,6 +229,18 @@ Rectangle {
                + shortDate(Number(shotData && shotData.timestamp ? shotData.timestamp : 0))
     }
 
+    // CI only: the screenshot run drives the home screen through these steps.
+    function labTest(step: var): void {
+        if (step === "lockNewest" && shotIds.length > 0) LabPrefs.lockedShotId = shotIds[0]
+        else if (step === "unlock") LabPrefs.lockedShotId = 0
+        else if (step === "openRecipes") toggleList("recipes")
+        else if (step === "closeList" && openList !== "") toggleList(openList)
+        else if (step === "tapGraph") {
+            const c = graphCard.mapToItem(null, graphCard.width / 2, graphCard.height / 2)
+            openShotOrComparison(Qt.point(c.x, c.y))
+        }
+    }
+
     // With a grey master showing, a tap opens both shots in Compare; otherwise the shot.
     function openShotOrComparison(scenePos: point): void {
         if (!shotData || !shotData.id) return
@@ -237,10 +249,15 @@ Rectangle {
             ComparisonService.setShots([master, Number(shotData.id)])
             AppShell.shotComparisonRequested()
         } else {
-            // Shot Review shows this copy at once. First the graph grows out of the
-            // tapped spot to fill the screen; the page opens when it gets there.
+            // Shot Review shows this copy at once and grows out of the tapped spot,
+            // over a picture of this screen (so nothing goes black behind it).
             LabSession.cachedShot = shotData
-            zoomOut.start(root.mapFromItem(null, scenePos.x, scenePos.y))
+            LabSession.zoomOrigin = scenePos
+            const id = shotData.id, ids = shotIds
+            root.grabToImage(result => {
+                LabSession.backdrop = result.url
+                AppShell.shotDetailRequested(id, ids)
+            })
         }
     }
 
@@ -960,48 +977,49 @@ Rectangle {
                 Layout.fillHeight: true
                 color: Theme.cardBackgroundColor
                 radius: 12 * root.u
-                property bool frozen: false
-                property real frozenHeight: 0
-                property size snapSize: Qt.size(0, 0)
+                // Push-down without a jump. The graph is never redrawn mid-slide: it is
+                // drawn at one fixed size and only stretched to the card's height. At
+                // the start, a picture of the old graph is taken and the real graph is
+                // redrawn once at its FINAL size underneath; while both slide, the
+                // picture dissolves into it, so the slide ends on the real graph with
+                // nothing left to swap.
+                property real contentHeight: 0     // 0 = follow the card
                 Connections {
                     target: choiceArea
                     function onOpenChanged() {
-                        graphCard.snapSize = Qt.size(graphCard.width * Screen.devicePixelRatio,
-                                                     graphCard.height * Screen.devicePixelRatio)
-                        graphCard.frozenHeight = graphCard.height
-                        graphCard.frozen = true
+                        const startH = graphCard.height
+                        const finalH = startH + (choiceArea.open ? -48 : 48) * root.u
+                        graphCard.contentHeight = startH   // hold still until the picture exists
+                        graphSnap.opacity = 1
+                        graphCard.grabToImage(result => {
+                            graphSnap.source = result.url
+                            graphSnap.visible = true
+                            graphCard.contentHeight = finalH
+                            snapFade.restart()
+                        })
                     }
                 }
-                ShaderEffectSource {
+                Image {
                     id: graphSnap
+                    z: 5
                     anchors.fill: parent
-                    sourceItem: graphContent
-                    // Full device resolution, so the picture matches the live graph.
-                    // Fixed when frozen: a size that changed with the layout would
-                    // re-render the picture at the very moment it must hold still.
-                    textureSize: graphCard.snapSize
+                    visible: false
                     smooth: true
-                    visible: graphCard.frozen || snapFade.running
-                    hideSource: graphCard.frozen
-                }
-                // At the end the real graph is laid out once at its new size; the
-                // picture, now held still, fades off it so the switch can't jump.
-                function release(): void {
-                    graphSnap.live = false
-                    graphCard.frozen = false
-                    snapFade.restart()
+                    cache: false
                 }
                 NumberAnimation {
                     id: snapFade
                     target: graphSnap; property: "opacity"; from: 1; to: 0
-                    duration: 180; easing.type: Easing.OutQuad
-                    onFinished: { graphSnap.opacity = 1; graphSnap.live = true }
+                    duration: 200; easing.type: Easing.InOutQuad
+                    onFinished: { graphSnap.visible = false; graphSnap.source = "" }
                 }
+                function release(): void { graphCard.contentHeight = 0 }
 
                 Item {
                     id: graphContent
                     width: parent.width
-                    height: graphCard.frozen ? graphCard.frozenHeight : parent.height
+                    height: graphCard.contentHeight > 0 ? graphCard.contentHeight : parent.height
+                    transform: Scale { yScale: graphContent.height > 0 ? graphCard.height / graphContent.height : 1 }
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 6 * root.u
@@ -1410,51 +1428,6 @@ Rectangle {
                         }
                     }
                 }
-            }
-        }
-    }
-
-    // The graph zooming out to full screen before Shot Review opens.
-    Item {
-        id: zoomOut
-        anchors.fill: parent
-        z: 90
-        visible: false
-        property real fromX: 0
-        property real fromY: 0
-        property real fromW: 0
-        property real fromH: 0
-        property real t: 0
-        function start(origin: point): void {
-            const r = graphCard.mapToItem(root, 0, 0, graphCard.width, graphCard.height)
-            fromX = r.x; fromY = r.y; fromW = r.width; fromH = r.height
-            zoomPic.scheduleUpdate()
-            t = 0
-            visible = true
-            zoomAnim.restart()
-        }
-        Rectangle {
-            anchors.fill: parent
-            color: Theme.backgroundColor
-            opacity: zoomOut.t
-        }
-        ShaderEffectSource {
-            id: zoomPic
-            sourceItem: graphCard
-            live: false
-            smooth: true
-            x: zoomOut.fromX * (1 - zoomOut.t)
-            y: zoomOut.fromY * (1 - zoomOut.t)
-            width: zoomOut.fromW + (root.width - zoomOut.fromW) * zoomOut.t
-            height: zoomOut.fromH + (root.height - zoomOut.fromH) * zoomOut.t
-        }
-        NumberAnimation {
-            id: zoomAnim
-            target: zoomOut; property: "t"; from: 0; to: 1
-            duration: 280; easing.type: Easing.InOutCubic
-            onFinished: {
-                AppShell.shotDetailRequested(root.shotData.id, root.shotIds)
-                zoomOut.visible = false
             }
         }
     }
