@@ -234,6 +234,7 @@ Rectangle {
         console.log("labTest", step, "shots", shotIds.length)
         if (step === "lockNewest" && shotIds.length > 0) LabPrefs.lockedShotId = shotIds[0]
         else if (step === "lockOlder" && shotIds.length > 1) LabPrefs.lockedShotId = shotIds[1]
+        else if (step === "slow") LabSession.slowMotion = 8
         else if (step === "unlock") LabPrefs.lockedShotId = 0
         else if (step === "openRecipes") toggleList("recipes")
         else if (step === "closeList" && openList !== "") toggleList(openList)
@@ -902,7 +903,7 @@ Rectangle {
                 Behavior on Layout.preferredHeight {
                     NumberAnimation {
                         id: choiceAnim
-                        duration: 260
+                        duration: 260 * LabSession.slowMotion
                         easing.type: Easing.InOutCubic
                         onRunningChanged: if (!running) graphCard.release()
                     }
@@ -1012,7 +1013,7 @@ Rectangle {
                 NumberAnimation {
                     id: snapFade
                     target: graphSnap; property: "opacity"; from: 1; to: 0
-                    duration: 200; easing.type: Easing.InOutQuad
+                    duration: 200 * LabSession.slowMotion; easing.type: Easing.InOutQuad
                     onFinished: { graphSnap.visible = false; graphSnap.source = "" }
                 }
                 function release(): void { graphCard.contentHeight = 0 }

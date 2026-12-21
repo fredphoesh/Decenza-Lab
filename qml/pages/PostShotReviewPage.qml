@@ -42,62 +42,66 @@ T.Page {
         }
     }
     // ---- Decenza-Lab: grow out of the spot tapped on the home graph ----
-    // The page is built before it can be seen, so it waits, tiny and see-through,
-    // until two frames have actually been drawn, then grows. The home screen's
-    // picture stays behind it meanwhile.
-    property int _labZoomFrames: 0
+    // The whole page grows from the tap point once it is on screen and drawn.
+    // A picture of the home screen sits behind it meanwhile, since the stack
+    // hides the home page as soon as this one is pushed.
+    property point _labZoomOrigin: Qt.point(-1, -1)
+    property bool _labZoomWaitFrame: false
     Scale { id: labZoomScale; xScale: 1; yScale: 1 }
     Image {
         id: labBackdrop
-        parent: postShotReviewPage
-        z: -10
-        anchors.fill: parent
         visible: false
-        source: ""
+        z: postShotReviewPage.z - 1
     }
     function labZoomPrepare(): void {
-        const o = LabSession.zoomOrigin
-        console.log("labZoom prepare", o.x, o.y)
+        _labZoomOrigin = LabSession.zoomOrigin
         LabSession.zoomOrigin = Qt.point(-1, -1)
-        if (o.x < 0) return
-        labBackdrop.source = LabSession.backdrop
-        LabSession.backdrop = ""
-        labBackdrop.visible = true
-        labZoomScale.origin.x = o.x
-        labZoomScale.origin.y = o.y
+        if (_labZoomOrigin.x >= 0) labZoomHold()
+    }
+    function labZoomHold(): void {
         labZoomScale.xScale = 0.12
         labZoomScale.yScale = 0.12
-        postShotReviewPage.contentItem.transform = [labZoomScale]
-        if (postShotReviewPage.background) {
-            postShotReviewPage.background.transform = [labZoomScale]
-            postShotReviewPage.background.opacity = 0
+        postShotReviewPage.transform = [labZoomScale]
+        postShotReviewPage.opacity = 0
+    }
+    StackView.onActivating: if (_labZoomOrigin.x >= 0) labZoomHold()
+    StackView.onActivated: {
+        if (_labZoomOrigin.x < 0) return
+        labZoomHold()
+        if (postShotReviewPage.parent && LabSession.backdrop.toString() !== "") {
+            labBackdrop.parent = postShotReviewPage.parent
+            labBackdrop.x = -postShotReviewPage.x
+            labBackdrop.y = -postShotReviewPage.y
+            labBackdrop.width = postShotReviewPage.Window.width
+            labBackdrop.height = postShotReviewPage.Window.height
+            labBackdrop.source = LabSession.backdrop
+            labBackdrop.visible = true
         }
-        postShotReviewPage.contentItem.opacity = 0
-        _labZoomFrames = 2
+        LabSession.backdrop = ""
+        const local = postShotReviewPage.mapFromItem(null, _labZoomOrigin.x, _labZoomOrigin.y)
+        labZoomScale.origin.x = local.x
+        labZoomScale.origin.y = local.y
+        _labZoomWaitFrame = true
+        console.log("labZoom activated", local.x, local.y)
     }
     Connections {
-        target: postShotReviewPage.Window.window
-        enabled: postShotReviewPage._labZoomFrames > 0
+        target: postShotReviewPage._labZoomWaitFrame ? postShotReviewPage.Window.window : null
         function onFrameSwapped() {
-            if (--postShotReviewPage._labZoomFrames > 0) return
-            const local = postShotReviewPage.mapFromItem(null, labZoomScale.origin.x, labZoomScale.origin.y)
-            labZoomScale.origin.x = local.x
-            labZoomScale.origin.y = local.y
+            postShotReviewPage._labZoomWaitFrame = false
             console.log("labZoom start")
             labZoomAnim.start()
         }
     }
     ParallelAnimation {
         id: labZoomAnim
-        NumberAnimation { target: labZoomScale; property: "xScale"; to: 1; duration: 340; easing.type: Easing.OutCubic }
-        NumberAnimation { target: labZoomScale; property: "yScale"; to: 1; duration: 340; easing.type: Easing.OutCubic }
-        NumberAnimation { target: postShotReviewPage.contentItem; property: "opacity"; to: 1; duration: 160 }
-        NumberAnimation { target: postShotReviewPage.background; property: "opacity"; to: 1; duration: 160 }
+        NumberAnimation { target: labZoomScale; property: "xScale"; to: 1; duration: 340 * LabSession.slowMotion; easing.type: Easing.OutCubic }
+        NumberAnimation { target: labZoomScale; property: "yScale"; to: 1; duration: 340 * LabSession.slowMotion; easing.type: Easing.OutCubic }
+        NumberAnimation { target: postShotReviewPage; property: "opacity"; to: 1; duration: 140 * LabSession.slowMotion }
         onFinished: {
+            postShotReviewPage._labZoomOrigin = Qt.point(-1, -1)
+            postShotReviewPage.transform = []
             labBackdrop.visible = false
             labBackdrop.source = ""
-            postShotReviewPage.contentItem.transform = []
-            if (postShotReviewPage.background) postShotReviewPage.background.transform = []
         }
     }
 

@@ -9,4 +9,6 @@ QtObject {
     property point zoomOrigin: Qt.point(-1, -1)
     // A picture of the home screen, shown behind Shot Review while it grows.
     property url backdrop
+    // The CI test run slows the Lab animations so its frame captures can see them.
+    property int slowMotion: 1
 }

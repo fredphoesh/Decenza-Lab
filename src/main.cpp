@@ -198,6 +198,7 @@ extern "C" const char* __ubsan_default_options()
 #include <QSysInfo>
 #include <memory>
 #include <functional>
+#include <QTime>
 #include <vector>
 #include "core/storagelogging.h"
 #include <QElapsedTimer>
@@ -4340,9 +4341,10 @@ int main(int argc, char *argv[])
             const auto grabSeq = [shotWindow, dir](const QString& prefix, int count) {
                 auto step = std::make_shared<std::function<void(int)>>();
                 *step = [shotWindow, dir, prefix, count, step](int i) {
+                    qInfo().noquote() << "grab" << prefix << i << QTime::currentTime().toString(QStringLiteral("ss.zzz"));
                     shotWindow->grabWindow().save(dir + QStringLiteral("/%1-%2.png")
                         .arg(prefix).arg(i, 2, 10, QLatin1Char('0')));
-                    if (i + 1 < count) QTimer::singleShot(40, shotWindow, [step, i]() { (*step)(i + 1); });
+                    if (i + 1 < count) QTimer::singleShot(100, shotWindow, [step, i]() { (*step)(i + 1); });
                 };
                 (*step)(0);
             };
@@ -4359,14 +4361,14 @@ int main(int argc, char *argv[])
             QTimer::singleShot(91000, shotWindow, [lab]() { lab(QStringLiteral("lockNewest")); });
             QTimer::singleShot(94000, &de1Device, [&de1Device]() { de1Device.startEspresso(); });
             QTimer::singleShot(110000, shotWindow, [grab]() { grab(QStringLiteral("4-live-master.png")); });
-            QTimer::singleShot(168000, shotWindow, [lab]() { lab(QStringLiteral("lockOlder")); });
+            QTimer::singleShot(168000, shotWindow, [lab]() { lab(QStringLiteral("lockOlder")); lab(QStringLiteral("slow")); });
             QTimer::singleShot(172000, shotWindow, [grab]() { grab(QStringLiteral("5-home-master.png")); });
             QTimer::singleShot(174000, shotWindow, [lab]() { lab(QStringLiteral("unlock")); });
             // Preset row opening and closing, then a tap on the graph (frames 40 ms apart).
-            QTimer::singleShot(176000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("openRecipes")); grabSeq(QStringLiteral("6-open"), 14); });
-            QTimer::singleShot(180000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("closeList")); grabSeq(QStringLiteral("7-close"), 14); });
-            QTimer::singleShot(184000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("tapGraph")); grabSeq(QStringLiteral("8-zoom"), 24); });
-            QTimer::singleShot(192000, shotWindow, []() { QCoreApplication::exit(0); });
+            QTimer::singleShot(176000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("openRecipes")); grabSeq(QStringLiteral("6-open"), 16); });
+            QTimer::singleShot(182000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("closeList")); grabSeq(QStringLiteral("7-close"), 16); });
+            QTimer::singleShot(188000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("tapGraph")); grabSeq(QStringLiteral("8-zoom"), 20); });
+            QTimer::singleShot(198000, shotWindow, []() { QCoreApplication::exit(0); });
         }
     }
 
