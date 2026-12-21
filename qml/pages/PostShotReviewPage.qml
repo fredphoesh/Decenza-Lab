@@ -65,7 +65,7 @@ T.Page {
         postShotReviewPage.opacity = 0
     }
     StackView.onActivating: if (_labZoomOrigin.x >= 0) labZoomHold()
-    StackView.onActivated: {
+    function labZoomActivated(): void {
         if (_labZoomOrigin.x < 0) return
         labZoomHold()
         if (postShotReviewPage.parent && LabSession.backdrop.toString() !== "") {
@@ -231,6 +231,7 @@ T.Page {
     // The shot was deleted while another page covered this one: leave when uncovered.
     property bool _shotGone: false
     StackView.onActivated: {
+        labZoomActivated()
         if (_shotGone) {
             AppShell.backRequested()
             return
