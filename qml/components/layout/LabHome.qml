@@ -231,7 +231,6 @@ Rectangle {
 
     // CI only: the screenshot run drives the home screen through these steps.
     function labTest(step: var): void {
-        console.log("labTest", step, "shots", shotIds.length)
         if (step === "lockNewest" && shotIds.length > 0) LabPrefs.lockedShotId = shotIds[0]
         else if (step === "lockOlder" && shotIds.length > 1) LabPrefs.lockedShotId = shotIds[1]
         else if (step === "slow") LabSession.slowMotion = 8

@@ -78,17 +78,18 @@ T.Page {
             labBackdrop.visible = true
         }
         LabSession.backdrop = ""
-        const local = postShotReviewPage.mapFromItem(null, _labZoomOrigin.x, _labZoomOrigin.y)
-        labZoomScale.origin.x = local.x
-        labZoomScale.origin.y = local.y
+        // Map by the page's untransformed position: mapFromItem would include the scale.
+        const pagePos = postShotReviewPage.parent
+            ? postShotReviewPage.parent.mapToItem(null, postShotReviewPage.x, postShotReviewPage.y)
+            : Qt.point(0, 0)
+        labZoomScale.origin.x = _labZoomOrigin.x - pagePos.x
+        labZoomScale.origin.y = _labZoomOrigin.y - pagePos.y
         _labZoomWaitFrame = true
-        console.log("labZoom activated", local.x, local.y)
     }
     Connections {
         target: postShotReviewPage._labZoomWaitFrame ? postShotReviewPage.Window.window : null
         function onFrameSwapped() {
             postShotReviewPage._labZoomWaitFrame = false
-            console.log("labZoom start")
             labZoomAnim.start()
         }
     }
