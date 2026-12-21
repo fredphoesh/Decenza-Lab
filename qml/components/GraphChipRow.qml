@@ -40,7 +40,8 @@ Flow {
     }
     readonly property int hiddenCurveCount: {
         let n = 0
-        for (const e of curveEntries) if (!(RecipeContext.preferences[e.key] ?? false)) n++
+        for (const e of curveEntries)
+            if (!(root.curveSource ? root.curveSource.curveOn(e.key) : (RecipeContext.preferences[e.key] ?? false))) n++
         return n
     }
 
@@ -49,6 +50,8 @@ Flow {
     property bool alwaysShowAll: false
     // Decenza-Lab: the home screen keeps the basic curves whatever the advanced setting.
     property bool basicOnly: false
+    // Decenza-Lab: when set, chips read and toggle this source's own line choice.
+    property var curveSource: null
     // Decenza-Lab: one "Shot stages" chip shows or hides every phase label together.
     property bool stagesAsOne: false
     signal allPhasesToggled(bool show)
@@ -66,9 +69,13 @@ Flow {
             label: root.fullLabels ? modelData.label : modelData.shortLabel
             tip: modelData.label + (modelData.tip ? ": " + modelData.tip : "")
             dotColor: modelData.sColor
-            active: RecipeContext.preferences[modelData.key] ?? false
-            enabled: tracePreferenceWrite.ready
-            onToggled: tracePreferenceWrite.submit(modelData.key, !active)
+            active: root.curveSource ? root.curveSource.curveOn(modelData.key)
+                                     : (RecipeContext.preferences[modelData.key] ?? false)
+            enabled: root.curveSource ? true : tracePreferenceWrite.ready
+            onToggled: {
+                if (root.curveSource) root.curveSource.setCurve(modelData.key, !active)
+                else tracePreferenceWrite.submit(modelData.key, !active)
+            }
         }
     }
     GraphChip {

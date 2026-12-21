@@ -41,11 +41,25 @@ T.Page {
         }
     }
     // Decenza-Lab: grow out of the spot tapped on the home graph.
+    // Set up small and transparent while the page is built (building can outlast the
+    // animation), then grow once the page is actually on screen.
+    property bool _labZoomPending: false
     function labZoomIn(): void {
         const o = LabSession.zoomOrigin
         LabSession.zoomOrigin = Qt.point(-1, -1)
         if (o.x < 0) return
-        const local = postShotReviewPage.mapFromItem(null, o.x, o.y)
+        labZoomScale.origin.x = o.x
+        labZoomScale.origin.y = o.y
+        labZoomScale.xScale = 0.15
+        labZoomScale.yScale = 0.15
+        postShotReviewPage.opacity = 0
+        _labZoomPending = true
+    }
+    function labStartZoom(): void {
+        if (!_labZoomPending) return
+        _labZoomPending = false
+        // The page now has its real position; map the window point into it.
+        const local = postShotReviewPage.mapFromItem(null, labZoomScale.origin.x, labZoomScale.origin.y)
         labZoomScale.origin.x = local.x
         labZoomScale.origin.y = local.y
         labZoomAnim.start()
@@ -184,6 +198,7 @@ T.Page {
     // The shot was deleted while another page covered this one: leave when uncovered.
     property bool _shotGone: false
     StackView.onActivated: {
+        labStartZoom()
         if (_shotGone) {
             AppShell.backRequested()
             return
@@ -2412,6 +2427,7 @@ T.Page {
                     enabled: postShotReviewPage.shotIds.length > 1
                     canSwipeLeft: postShotReviewPage.canGoOlder
                     canSwipeRight: postShotReviewPage.canGoNewer
+                    flickOnly: true
                     onSwipedLeft: postShotReviewPage.stepTo(postShotReviewPage.currentIndex + 1)
                     onSwipedRight: postShotReviewPage.stepTo(postShotReviewPage.currentIndex - 1)
                     onTapped: function(x, y) { postShotReviewPage.inspectGraphAt(x, y) }

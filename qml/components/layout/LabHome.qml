@@ -98,6 +98,7 @@ Rectangle {
 
     component ShotGraphFor: HistoryShotGraph {
         required property var shot
+        curveSource: LabPrefs
         pressureData: shot.pressure || []
         flowData: shot.flow || []
         temperatureData: shot.temperature || []
@@ -884,7 +885,7 @@ Rectangle {
                         id: choiceAnim
                         duration: 260
                         easing.type: Easing.InOutCubic
-                        onRunningChanged: if (!running) { graphCard.holdFrames = 2; graphCard.frozen = false }
+                        onRunningChanged: if (!running) graphCard.release()
                     }
                 }
                 clip: true
@@ -969,22 +970,28 @@ Rectangle {
                     }
                 }
                 ShaderEffectSource {
+                    id: graphSnap
                     anchors.fill: parent
                     sourceItem: graphContent
                     // Full device resolution, so the picture matches the live graph.
                     textureSize: Qt.size(graphContent.width * Screen.devicePixelRatio,
                                          graphContent.height * Screen.devicePixelRatio)
                     smooth: true
-                    visible: graphCard.frozen || graphCard.holdFrames > 0
+                    visible: graphCard.frozen || snapFade.running
                     hideSource: graphCard.frozen
                 }
-                // After the slide, keep the picture up for two frames so the graph's
-                // one redraw at its new size happens underneath it.
-                property int holdFrames: 0
-                Connections {
-                    target: graphCard.Window.window
-                    enabled: graphCard.holdFrames > 0
-                    function onFrameSwapped() { graphCard.holdFrames-- }
+                // At the end the real graph is laid out once at its new size; the
+                // picture, now held still, fades off it so the switch can't jump.
+                function release(): void {
+                    graphSnap.live = false
+                    graphCard.frozen = false
+                    snapFade.restart()
+                }
+                NumberAnimation {
+                    id: snapFade
+                    target: graphSnap; property: "opacity"; from: 1; to: 0
+                    duration: 180; easing.type: Easing.OutQuad
+                    onFinished: { graphSnap.opacity = 1; graphSnap.live = true }
                 }
 
                 Item {
@@ -1189,6 +1196,7 @@ Rectangle {
                                 fullLabels: true
                                 alwaysShowAll: true
                                 basicOnly: true
+                                curveSource: LabPrefs
                                 portalAvailable: (root.shotData.portalSamples || []).length > 0
                             }
                         }

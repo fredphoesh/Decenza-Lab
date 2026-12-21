@@ -10,6 +10,19 @@ QC.Settings {
     property int lockedShotId: 0
     // Live graph zooms to full screen when a shot starts.
     property bool fullScreenDuringShots: false
+    // The home screen's own line choice, separate from Shot Review's (JSON of show* keys).
+    property string homeCurves: '{"showPressure":true,"showFlow":true,"showTemperature":true,"showWeight":true}'
+
+    function curveOn(key: string): bool {
+        if (key === "advancedMode") return false
+        try { return JSON.parse(homeCurves)[key] === true } catch (e) { return false }
+    }
+    function setCurve(key: string, on: bool): void {
+        let map = {}
+        try { map = JSON.parse(homeCurves) } catch (e) {}
+        map[key] = on
+        homeCurves = JSON.stringify(map)
+    }
     // Recipe ids the AI must not learn from or compare with, comma-separated
     // (read as lab/aiExcludedRecipes by the AI's history blocks).
     property string aiExcludedRecipes: ""

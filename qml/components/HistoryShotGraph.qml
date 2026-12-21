@@ -37,7 +37,7 @@ Item {
     // which is why the review page appeared to work while the last-shot background chart
     // silently froze at its startup values after the first toggle.
 
-    property bool advancedMode: Settings.graph.advancedMode
+    property bool advancedMode: chart.curve("advancedMode")
 
     // Right axis: "weight", "temperature" or "flow".
     readonly property string rightAxisMode: RecipeContext.preferences.rightAxisMode || "weight"
@@ -81,6 +81,12 @@ Item {
     property double maxTime: 60
     // Decenza-Lab: when > 0 the time axis is pinned here (the grey comparison under a live shot).
     property double fixedAxisMax: 0
+    // Decenza-Lab: where this graph reads which lines are on. Null = the shared
+    // setting (Shot Review); the home screen passes LabPrefs, its own choice.
+    property var curveSource: null
+    function curve(key: string): bool {
+        return chart.curveSource ? chart.curveSource.curveOn(key) : !!Settings.graph[key]
+    }
     readonly property real timeAxisMax: timeAxis.max
     onFixedAxisMaxChanged: updateTimeAxis()
 
@@ -235,7 +241,7 @@ Item {
         for (const e of GraphSeries.entries) {
             if (e.advanced && !advancedMode) continue
             if (e.portal && portalSamples.length === 0) continue
-            if (!Settings.graph[e.key]) continue
+            if (!chart.curve(e.key)) continue
             out.push(e)
         }
         return out
@@ -302,17 +308,17 @@ Item {
         if (time < 0 || time > timeAxis.max) return
 
         var curves = [
-            { name: "Pressure", data: pressureData, show: Settings.graph.showPressure, unit: "bar" },
-            { name: "Flow", data: flowData, show: Settings.graph.showFlow, unit: "mL/s" },
-            { name: "Temp", data: temperatureData, show: Settings.graph.showTemperature, unit: Theme.tempUnitSuffix(), convert: function(c){ return Theme.cToDisplay(c) } },
-            { name: "Mix temp", data: temperatureMixData, show: Settings.graph.showTemperatureMix && chart.advancedMode, unit: Theme.tempUnitSuffix(), convert: function(c){ return Theme.cToDisplay(c) } },
-            { name: "Mix temp goal", data: temperatureMixGoalData, show: Settings.graph.showTemperatureMixGoal && chart.advancedMode, unit: Theme.tempUnitSuffix(), convert: function(c){ return Theme.cToDisplay(c) } },
-            { name: "Weight", data: weightData, show: Settings.graph.showWeight, unit: "g" },
-            { name: "Weight flow", data: weightFlowRateData, show: Settings.graph.showWeightFlow, unit: "g/s" },
-            { name: "Resistance", data: resistanceData, show: Settings.graph.showResistance && chart.advancedMode, unit: "" },
-            { name: "Darcy R", data: darcyResistanceData, show: Settings.graph.showDarcyResistance && chart.advancedMode, unit: "" },
-            { name: "Conductance", data: conductanceData, show: Settings.graph.showConductance && chart.advancedMode, unit: "" },
-            { name: "dC/dt", data: conductanceDerivativeData, show: Settings.graph.showConductanceDerivative && chart.advancedMode, unit: "" }
+            { name: "Pressure", data: pressureData, show: chart.curve("showPressure"), unit: "bar" },
+            { name: "Flow", data: flowData, show: chart.curve("showFlow"), unit: "mL/s" },
+            { name: "Temp", data: temperatureData, show: chart.curve("showTemperature"), unit: Theme.tempUnitSuffix(), convert: function(c){ return Theme.cToDisplay(c) } },
+            { name: "Mix temp", data: temperatureMixData, show: chart.curve("showTemperatureMix") && chart.advancedMode, unit: Theme.tempUnitSuffix(), convert: function(c){ return Theme.cToDisplay(c) } },
+            { name: "Mix temp goal", data: temperatureMixGoalData, show: chart.curve("showTemperatureMixGoal") && chart.advancedMode, unit: Theme.tempUnitSuffix(), convert: function(c){ return Theme.cToDisplay(c) } },
+            { name: "Weight", data: weightData, show: chart.curve("showWeight"), unit: "g" },
+            { name: "Weight flow", data: weightFlowRateData, show: chart.curve("showWeightFlow"), unit: "g/s" },
+            { name: "Resistance", data: resistanceData, show: chart.curve("showResistance") && chart.advancedMode, unit: "" },
+            { name: "Darcy R", data: darcyResistanceData, show: chart.curve("showDarcyResistance") && chart.advancedMode, unit: "" },
+            { name: "Conductance", data: conductanceData, show: chart.curve("showConductance") && chart.advancedMode, unit: "" },
+            { name: "dC/dt", data: conductanceDerivativeData, show: chart.curve("showConductanceDerivative") && chart.advancedMode, unit: "" }
         ]
 
         var parts = []
@@ -329,9 +335,9 @@ Item {
 
         var portal = portalValuesAtTime(time)
         if (portal) {
-            if (Settings.graph.showPortalEc && chart.advancedMode)
+            if (chart.curve("showPortalEc") && chart.advancedMode)
                 parts.push(portal.ec.label + " " + portal.ec.value.toFixed(portal.ec.decimals))
-            if (Settings.graph.showPortalTemperature && chart.advancedMode)
+            if (chart.curve("showPortalTemperature") && chart.advancedMode)
                 parts.push(portal.temperature.label + " " + portal.temperature.value.toFixed(1) + " " + portal.temperature.unit)
         }
         if (parts.length === 0) return
@@ -537,7 +543,7 @@ Item {
             id: pressureSeries
             color: Theme.pressureColor
             width: Theme.scaled(1.4)
-            visible: Settings.graph.showPressure
+            visible: chart.curve("showPressure")
         }
 
         LineSeries {
@@ -545,7 +551,7 @@ Item {
             axisY: flowRange
             color: Theme.flowColor
             width: Theme.scaled(1.4)
-            visible: Settings.graph.showFlow
+            visible: chart.curve("showFlow")
         }
 
         LineSeries {
@@ -553,28 +559,28 @@ Item {
             axisY: flowRange
             color: Theme.weightFlowColor
             width: Theme.scaled(1.4)
-            visible: Settings.graph.showWeightFlow
+            visible: chart.curve("showWeightFlow")
         }
 
         LineSeries {
             id: resistanceSeries
             color: Theme.resistanceColor
             width: Theme.scaled(1.4)
-            visible: Settings.graph.showResistance && chart.advancedMode
+            visible: chart.curve("showResistance") && chart.advancedMode
         }
 
         LineSeries {
             id: conductanceSeries
             color: Theme.conductanceColor
             width: Theme.scaled(1.4)
-            visible: Settings.graph.showConductance && chart.advancedMode
+            visible: chart.curve("showConductance") && chart.advancedMode
         }
 
         LineSeries {
             id: darcyResistanceSeries
             color: Theme.darcyResistanceColor
             width: Theme.scaled(1.4)
-            visible: Settings.graph.showDarcyResistance && chart.advancedMode
+            visible: chart.curve("showDarcyResistance") && chart.advancedMode
         }
 
         // === RIGHT-AXIS DATA LINES (each on its own hidden axis) ===
@@ -584,7 +590,7 @@ Item {
             axisY: tempRange
             color: Theme.temperatureColor
             width: Theme.scaled(1.4)
-            visible: Settings.graph.showTemperature
+            visible: chart.curve("showTemperature")
         }
 
         LineSeries {
@@ -592,7 +598,7 @@ Item {
             axisY: tempRange
             color: Theme.temperatureMixColor
             width: Theme.scaled(1.4)
-            visible: Settings.graph.showTemperatureMix && chart.advancedMode
+            visible: chart.curve("showTemperatureMix") && chart.advancedMode
         }
 
         LineSeries {
@@ -600,7 +606,7 @@ Item {
             axisY: weightRange
             color: Theme.weightColor
             width: Theme.scaled(1.4)
-            visible: Settings.graph.showWeight
+            visible: chart.curve("showWeight")
         }
 
         LineSeries {
@@ -608,7 +614,7 @@ Item {
             axisY: dCdtAxis
             color: Theme.conductanceDerivativeColor
             width: Theme.scaled(1.4)
-            visible: Settings.graph.showConductanceDerivative && chart.advancedMode
+            visible: chart.curve("showConductanceDerivative") && chart.advancedMode
         }
 
         // === DASHED GOAL CURVES ===
@@ -620,7 +626,7 @@ Item {
             width: Theme.scaled(1.4)
             strokeStyle: LineSeries.StrokeStyle.DashLine
             dashPattern: [4, 4]
-            visible: Settings.graph.showTemperature
+            visible: chart.curve("showTemperature")
         }
 
         // Mix temperature goal (SetMixTemp) — advanced. Shots recorded before this
@@ -632,7 +638,7 @@ Item {
             width: Theme.scaled(1.4)
             strokeStyle: LineSeries.StrokeStyle.DashLine
             dashPattern: [4, 4]
-            visible: Settings.graph.showTemperatureMixGoal && chart.advancedMode && chart.temperatureMixGoalData.length > 0
+            visible: chart.curve("showTemperatureMixGoal") && chart.advancedMode && chart.temperatureMixGoalData.length > 0
         }
     }
 
@@ -648,7 +654,7 @@ Item {
             width: Theme.scaled(1.4)
             strokeStyle: LineSeries.StrokeStyle.DashLine
             dashPattern: [4, 4]
-            visible: Settings.graph.showPressure
+            visible: chart.curve("showPressure")
             Component.onCompleted: pressureGoalSegment.replace(modelData)
         }
     }
@@ -665,7 +671,7 @@ Item {
             width: Theme.scaled(1.4)
             strokeStyle: LineSeries.StrokeStyle.DashLine
             dashPattern: [4, 4]
-            visible: Settings.graph.showFlow
+            visible: chart.curve("showFlow")
             Component.onCompleted: flowGoalSegment.replace(modelData)
         }
     }
