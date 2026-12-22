@@ -968,6 +968,7 @@ private slots:
         QJSValue result = engine.evaluate(QStringLiteral(R"JS(
             var postShotReviewPage = this;
             var _neighbourShots = {}, _neighbourRequests = {}, _labLoadRequest = "";
+            var _prefetchNeighbours = function() {};
             var editShotId = 101, _heldShotId = 101, _reviewSessionId = "old-view";
             var _leasedClientId = "client", _leaseRequestId = "", _pendingStepShotId = 0;
             var _shotLoadRequestId = "", _deleteRequestId = "", _baristaRequestId = "";
