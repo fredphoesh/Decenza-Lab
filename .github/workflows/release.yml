@@ -1590,23 +1590,28 @@ jobs:
           Write-Host "=== setupvars.iss ==="
           Get-Content installer\setupvars.iss
 
+      - name: Build Installer
+        shell: cmd
+        run: |
+          "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /O"installer\Output" installer\setup.iss
+
       - name: Lab start-up check (Windows)
         continue-on-error: true
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
           QT_LOGGING_RULES: "qt.qml.*.warning=true;qt.qml.typeresolution=true"
+          QML2_IMPORT_PATH: ""
+          QT_PLUGIN_PATH: ""
         run: |
-          $exe = Get-ChildItem -Recurse installer\deploy -Filter Decenza.exe | Select-Object -First 1
+          Get-ChildItem -Recurse -Filter Decenza.exe -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "found: $($_.FullName)" }
+          $exe = Get-ChildItem -Recurse installer -Filter Decenza.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$exe) { $exe = Get-ChildItem -Recurse build -Filter Decenza.exe | Select-Object -First 1 }
+          Write-Host "running: $($exe.FullName)"
           $p = Start-Process -FilePath $exe.FullName -RedirectStandardOutput lab-out.txt -RedirectStandardError lab-err.txt -PassThru
           Start-Sleep -Seconds 25
           if (!$p.HasExited) { Write-Host "STARTED OK (still running)"; Stop-Process -Id $p.Id -Force } else { Write-Host "EXITED code $($p.ExitCode)" }
           Get-Content lab-out.txt, lab-err.txt | Select-String -Pattern "qml|QML|Component|error|Error|CRASH|#\d+:" | Select-Object -Last 80
-
-      - name: Build Installer
-        shell: cmd
-        run: |
-          "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /O"installer\Output" installer\setup.iss
 
       - name: List output
         shell: bash
