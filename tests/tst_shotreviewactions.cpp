@@ -912,6 +912,7 @@ private slots:
             var editShotId = 101, editEquipmentId = 7, _heldShotId = 101;
             var _pendingAnchorSide = "", _pendingAnchorShotId = -1, _pendingAnchorPackageId = -1;
             var _pendingMetadataWrites = { save: { shotId: 101 } };
+            var _neighbourShots = {};
         )JS"));
         QVERIFY2(!fixture.isError(), qPrintable(fixture.toString()));
         const auto run = [&engine](const QString& script) { return engine.evaluate(script); };
@@ -966,6 +967,7 @@ private slots:
         }
         QJSValue result = engine.evaluate(QStringLiteral(R"JS(
             var postShotReviewPage = this;
+            var _neighbourShots = {}, _neighbourRequests = {}, _labLoadRequest = "";
             var editShotId = 101, _heldShotId = 101, _reviewSessionId = "old-view";
             var _leasedClientId = "client", _leaseRequestId = "", _pendingStepShotId = 0;
             var _shotLoadRequestId = "", _deleteRequestId = "", _baristaRequestId = "";

@@ -72,16 +72,15 @@ T.Page {
         if (_labZoomOrigin.x < 0) return
         const host = postShotReviewPage.parent
         if (!host) { _labZoomEnd(); return }
-        if (LabSession.backdrop.toString() !== "") {
+        {
             labBackdrop.parent = host
             labBackdrop.x = -postShotReviewPage.x
             labBackdrop.y = -postShotReviewPage.y
             labBackdrop.width = postShotReviewPage.Window.width
             labBackdrop.height = postShotReviewPage.Window.height
-            labBackdrop.source = LabSession.backdrop
+            labBackdrop.source = Qt.binding(() => LabSession.backdrop)
             labBackdrop.visible = true
         }
-        LabSession.backdrop = ""
         const pagePos = host.mapToItem(null, postShotReviewPage.x, postShotReviewPage.y)
         labZoomSnap.parent = host
         labZoomSnap.x = postShotReviewPage.x
@@ -97,7 +96,7 @@ T.Page {
         labZoomSnap.sourceItem = postShotReviewPage
         labZoomSnap.visible = true
         postShotReviewPage.opacity = 1   // drawn into the picture only (hideSource)
-        _labZoomFrames = 2
+        _labZoomFrames = 1
     }
     Connections {
         target: postShotReviewPage._labZoomFrames > 0 ? postShotReviewPage.Window.window : null
@@ -114,6 +113,7 @@ T.Page {
         postShotReviewPage.opacity = 1
         labBackdrop.visible = false
         labBackdrop.source = ""
+        LabSession.backdrop = ""
     }
     ParallelAnimation {
         id: labZoomAnim
@@ -1102,6 +1102,11 @@ T.Page {
                 AppShell.backRequested()
         }
         function onOperationCompleted(requestId, operation, success, result, reason) {
+            if (requestId !== "" && requestId === postShotReviewPage._labLoadRequest) {
+                postShotReviewPage._labLoadRequest = ""
+                if (success) postShotReviewPage._labLoadedShotRecipe()
+                return
+            }
             if (operation === "outcome") {
                 postShotReviewPage.completeShotOutcome(requestId, success, result)
                 return
@@ -1959,14 +1964,6 @@ T.Page {
             labRecipeGrindDialog.activate(false)
         } else {
             labRecipeGrindDialog.open()
-        }
-    }
-    Connections {
-        target: HistoryService
-        function onOperationCompleted(requestId, operation, success, result, reason) {
-            if (requestId !== postShotReviewPage._labLoadRequest) return
-            postShotReviewPage._labLoadRequest = ""
-            if (success) postShotReviewPage._labLoadedShotRecipe()
         }
     }
     DecenzaDialog {

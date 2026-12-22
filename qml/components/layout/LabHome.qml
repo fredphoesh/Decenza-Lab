@@ -237,7 +237,7 @@ Rectangle {
         else if (step === "unlock") LabPrefs.lockedShotId = 0
         else if (step === "openRecipes") toggleList("recipes")
         else if (step === "closeList" && openList !== "") toggleList(openList)
-        else if (step === "tapGraph") {
+        else if (step === "tapGraph") { grabBackdrop();
             const c = graphCard.mapToItem(null, graphCard.width / 2, graphCard.height / 2)
             openShotOrComparison(Qt.point(c.x, c.y))
         }
@@ -255,12 +255,11 @@ Rectangle {
             // over a picture of this screen (so nothing goes black behind it).
             LabSession.cachedShot = shotData
             LabSession.zoomOrigin = scenePos
-            const id = shotData.id, ids = shotIds
-            root.grabToImage(result => {
-                LabSession.backdrop = result.url
-                AppShell.shotDetailRequested(id, ids)
-            })
+            AppShell.shotDetailRequested(shotData.id, shotIds)
         }
+    }
+    function grabBackdrop(): void {
+        root.grabToImage(result => { LabSession.backdrop = result.url })
     }
 
     function widgetFor(type: string): var {
@@ -1168,6 +1167,9 @@ Rectangle {
                             }
                             TapHandler {
                                 grabPermissions: PointerHandler.CanTakeOverFromAnything
+                                // The home picture behind the zoom is taken on touch-down, so the
+                                // tap itself can open Shot Review without waiting for it.
+                                onPressedChanged: if (pressed) root.grabBackdrop()
                                 onTapped: (eventPoint, button) => root.openShotOrComparison(eventPoint.scenePosition)
                             }
                         }
