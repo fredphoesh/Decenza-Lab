@@ -1590,6 +1590,19 @@ jobs:
           Write-Host "=== setupvars.iss ==="
           Get-Content installer\setupvars.iss
 
+      - name: Lab start-up check (Windows)
+        continue-on-error: true
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_LOGGING_RULES: "qt.qml.*.warning=true;qt.qml.typeresolution=true"
+        run: |
+          $exe = Get-ChildItem -Recurse installer\deploy -Filter Decenza.exe | Select-Object -First 1
+          $p = Start-Process -FilePath $exe.FullName -RedirectStandardOutput lab-out.txt -RedirectStandardError lab-err.txt -PassThru
+          Start-Sleep -Seconds 25
+          if (!$p.HasExited) { Write-Host "STARTED OK (still running)"; Stop-Process -Id $p.Id -Force } else { Write-Host "EXITED code $($p.ExitCode)" }
+          Get-Content lab-out.txt, lab-err.txt | Select-String -Pattern "qml|QML|Component|error|Error|CRASH|#\d+:" | Select-Object -Last 80
+
       - name: Build Installer
         shell: cmd
         run: |
