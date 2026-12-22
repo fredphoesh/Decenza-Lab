@@ -1599,7 +1599,6 @@ jobs:
         continue-on-error: true
         shell: pwsh
         env:
-          QT_QPA_PLATFORM: offscreen
           QML2_IMPORT_PATH: ""
           QT_PLUGIN_PATH: ""
         run: |
