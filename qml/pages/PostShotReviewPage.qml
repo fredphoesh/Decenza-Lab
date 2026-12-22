@@ -60,7 +60,7 @@ T.Page {
         z: postShotReviewPage.z + 1
         hideSource: true
         smooth: true
-        transform: Scale { id: labZoomScale; xScale: 0.12; yScale: 0.12 }
+        transform: Scale { id: labZoomScale; xScale: LabSession.zoomScale; yScale: LabSession.zoomScale }
     }
     function labZoomPrepare(): void {
         _labZoomOrigin = LabSession.zoomOrigin
@@ -89,22 +89,33 @@ T.Page {
         labZoomSnap.height = postShotReviewPage.height
         labZoomScale.origin.x = _labZoomOrigin.x - pagePos.x
         labZoomScale.origin.y = _labZoomOrigin.y - pagePos.y
-        labZoomScale.xScale = 0.12
-        labZoomScale.yScale = 0.12
         labZoomSnap.opacity = 0
         labZoomSnap.live = true
         labZoomSnap.sourceItem = postShotReviewPage
         labZoomSnap.visible = true
         postShotReviewPage.opacity = 1   // drawn into the picture only (hideSource)
-        _labZoomFrames = 1
+        _labZoomFrames = 2
     }
     Connections {
         target: postShotReviewPage._labZoomFrames > 0 ? postShotReviewPage.Window.window : null
         function onFrameSwapped() {
             if (--postShotReviewPage._labZoomFrames > 0) return
             labZoomSnap.live = false
-            labZoomAnim.start()
+            labZoomSnapFade.start()
+            LabSession.reviewReady = true
+            postShotReviewPage._labZoomMaybeEnd()
         }
+    }
+    // The page's picture follows the zoom the home screen started, and the live page
+    // takes over once the picture is in and the zoom has landed.
+    Connections {
+        target: LabSession
+        enabled: postShotReviewPage._labZoomOrigin.x >= 0
+        function onZoomScaleChanged() { postShotReviewPage._labZoomMaybeEnd() }
+    }
+    function _labZoomMaybeEnd(): void {
+        if (_labZoomOrigin.x >= 0 && LabSession.reviewReady && LabSession.zoomScale >= 1 && !labZoomSnapFade.running)
+            _labZoomEnd()
     }
     function _labZoomEnd(): void {
         _labZoomOrigin = Qt.point(-1, -1)
@@ -115,12 +126,17 @@ T.Page {
         labBackdrop.source = ""
         LabSession.backdrop = ""
     }
-    ParallelAnimation {
-        id: labZoomAnim
-        NumberAnimation { target: labZoomScale; property: "xScale"; to: 1; duration: 340 * LabSession.slowMotion; easing.type: Easing.OutCubic }
-        NumberAnimation { target: labZoomScale; property: "yScale"; to: 1; duration: 340 * LabSession.slowMotion; easing.type: Easing.OutCubic }
-        NumberAnimation { target: labZoomSnap; property: "opacity"; to: 1; duration: 140 * LabSession.slowMotion }
-        onFinished: postShotReviewPage._labZoomEnd()
+    NumberAnimation {
+        id: labZoomSnapFade
+        target: labZoomSnap; property: "opacity"; to: 1; duration: 160 * LabSession.slowMotion
+        onFinished: postShotReviewPage._labZoomMaybeEnd()
+    }
+    // Keep a picture of this page for the next zoom's stand-in.
+    function labSaveStandIn(): void {
+        if (Qt.platform.os === "wasm") return
+        const pos = postShotReviewPage.mapToItem(null, 0, 0)
+        LabSession.reviewRect = Qt.rect(pos.x, pos.y, postShotReviewPage.width, postShotReviewPage.height)
+        postShotReviewPage.grabToImage(r => r.saveToFile(LabSession.standInPath()))
     }
 
     property int _heldShotId: 0
@@ -289,6 +305,7 @@ T.Page {
     // Also end the refractometer hunt — continuous scanning is scoped to this
     // page being the active page — and withdraw the milk sample offered here.
     StackView.onDeactivating: {
+        labSaveStandIn()
         // The host keeps hunting while another review still observes the device.
         _huntAfterFrame = false
         _reviewActive = false
