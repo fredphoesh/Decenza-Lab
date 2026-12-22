@@ -1609,11 +1609,12 @@ jobs:
             $p = Start-Process -FilePath $exe -RedirectStandardOutput out.txt -RedirectStandardError err.txt -PassThru
             Start-Sleep -Seconds 25
             if (!$p.HasExited) { Write-Host "STARTED OK"; Stop-Process -Id $p.Id -Force; Start-Sleep 2 } else { Write-Host "EXITED $($p.ExitCode)" }
-            Get-Content out.txt, err.txt | Where-Object { $_ -notmatch "^\[(Font|Profiles|Steam|Network|Storage|AI|Battery|Scale|DE1|Accessibility|MCP|Recipes|Equipment|Visualizer)\]" } | Select-Object -Last 40
+            Get-Content out.txt, err.txt | Where-Object { $_ -notmatch "^\[(Font|Profiles|Steam|Network|Storage|AI|Battery|Scale|DE1|Accessibility|MCP|Recipes|Equipment|Visualizer)\]" } | Select-Object -Last 150
           }
-          Try-Start "plain"
-          $env:QML_DISABLE_DISK_CACHE = "1"; Try-Start "no compiled QML cache"; Remove-Item Env:QML_DISABLE_DISK_CACHE
-          $env:QT_QUICK_BACKEND = "software"; Try-Start "software renderer"; Remove-Item Env:QT_QUICK_BACKEND
+          Try-Start "first run"
+          $env:QML_IMPORT_TRACE = "1"
+          $env:QT_LOGGING_RULES = "qt.qml*=true"
+          Try-Start "second run with QML tracing"
 
       - name: List output
         shell: bash
