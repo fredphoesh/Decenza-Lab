@@ -790,7 +790,7 @@ private slots:
         // Every series-visibility property the chart reads...
         QStringList drawn = graphKeysIn(
             "qml/components/HistoryShotGraph.qml",
-            QRegularExpression(R"RX((?:Settings\.graph\.|curve\(")(show[A-Za-z]+))RX"));
+            QRegularExpression(QStringLiteral("(?:Settings\\.graph\\.|curve\\(\")(show[A-Za-z]+)")));
         QVERIFY2(drawn.size() >= 10,
                  qPrintable(QString("only found %1 curve settings in HistoryShotGraph — the "
                                     "pattern that finds them has probably gone stale")
