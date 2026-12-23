@@ -200,9 +200,9 @@ T.Page {
                             visible: inputSummary.index > 0
                             Layout.alignment: Qt.AlignVCenter
                             Layout.rightMargin: Theme.spacingSmall
-                            width: Theme.scaled(8)
-                            height: width
-                            radius: width / 2
+                            Layout.preferredWidth: Theme.scaled(8)
+                            Layout.preferredHeight: Theme.scaled(8)
+                            radius: Theme.scaled(4)
                             color: Theme.textSecondaryColor
                         }
                         ComparisonLineSwatch {
