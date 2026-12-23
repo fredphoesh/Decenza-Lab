@@ -72,6 +72,14 @@
         name the culprit of a crash like #1927/#1937 only when the corrupted
         allocation was sampled; the ART heap (#1963) is not covered.
     -->
+    <!-- Decenza-Lab: lets the share button read the name of the app shared to last. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
+    </queries>
+
     <application
         android:name="org.qtproject.qt.android.bindings.QtApplication"
         android:label="Lab"

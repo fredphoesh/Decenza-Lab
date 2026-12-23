@@ -18,8 +18,15 @@ public class LabShare {
         public void onReceive(Context context, Intent intent) {
             ComponentName c = intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT);
             if (c == null) return;
+            String label = "";
+            try {
+                PackageManager pm = context.getPackageManager();
+                label = pm.getActivityInfo(c, 0).loadLabel(pm).toString();
+                String app = pm.getApplicationLabel(pm.getApplicationInfo(c.getPackageName(), 0)).toString();
+                if (!app.isEmpty()) label = app;
+            } catch (Exception e) { }
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                    .putString("package", c.getPackageName()).apply();
+                    .putString("package", c.getPackageName()).putString("label", label).apply();
         }
     }
 
@@ -61,12 +68,13 @@ public class LabShare {
     public static String lastLabel(Context context) {
         String pkg = lastPackage(context);
         if (pkg.isEmpty()) return "Gmail";
+        String saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("label", "");
         try {
             PackageManager pm = context.getPackageManager();
             ApplicationInfo info = pm.getApplicationInfo(pkg, 0);
             return pm.getApplicationLabel(info).toString();
         } catch (Exception e) {
-            return "Gmail";
+            return saved.isEmpty() ? "last app" : saved;
         }
     }
 }

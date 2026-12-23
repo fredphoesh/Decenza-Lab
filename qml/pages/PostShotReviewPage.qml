@@ -2312,12 +2312,12 @@ T.Page {
 
                     readonly property string labelText: {
                         if (!selectedUsable)
-                            return TranslationManager.translate("postshotreview.milk.choosePitcher", "Choose pitcher")
+                            return TranslationManager.translate("postshotreview.milk.choosePitcher", "Choose jug")
                         if (armed && !(milkCapture.isCaptured && sessionMilk > 0)) {
                             if (showPitcherName)
                                 return pitcherName
                             if (!milkCapture.loadPresent)
-                                return TranslationManager.translate("postshotreview.milk.placePitcher", "Place pitcher")
+                                return TranslationManager.translate("postshotreview.milk.placePitcher", "Place jug")
                             const hint = SteamLabels.captureHint(milkCapture)
                             return hint !== "" ? hint
                                 : TranslationManager.translate("postshotreview.milk.weighing", "Weighing…")
@@ -2334,7 +2334,7 @@ T.Page {
                         if (!armed || milkCapture.isCaptured || !AccessibilityManager.enabled)
                             return
                         AccessibilityManager.announce(milkCapture.loadPresent ? labelText
-                            : TranslationManager.translate("idle.label.placeOrReplacePitcher", "Place (or lift and replace) the milk pitcher on the scale"))
+                            : TranslationManager.translate("idle.label.placeOrReplacePitcher", "Place (or lift and replace) the milk jug on the scale"))
                     }
 
                     visible: SteamService.state.milkAutoCaptureEnabled && usablePitchers.length > 0 && realScale

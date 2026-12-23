@@ -836,7 +836,7 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     visible: root.milkPromptVisible
                     wrapMode: Text.Wrap
-                    text: TranslationManager.translate("idle.label.placeOrReplacePitcher", "Place (or lift and replace) the milk pitcher on the scale")
+                    text: TranslationManager.translate("idle.label.placeOrReplacePitcher", "Place (or lift and replace) the milk jug on the scale")
                     color: root.valueColor
                     font.family: Theme.bodyFont.family
                     font.pixelSize: 18 * root.u
@@ -1433,8 +1433,8 @@ Rectangle {
     readonly property WeightCaptureState milk: PreparationService.state.milk
     readonly property bool milkPromptVisible: openList === "steam" && milk.active && milk.seeded
                                               && milk.rawWeight - milk.virtualZero < 50
-    // Shown once the level has risen 150 ml from its lowest point since the machine last changed state (sensor wobble stays
-    // below that), kept up while it keeps rising, gone 6 s after the last rise.
+    // Shown once the level has risen 100 ml from its lowest point since the machine last changed state (sensor wobble stays
+    // below that), kept up while it keeps rising, gone as soon as it stops rising or the screen is touched.
     property bool tankFilling: false
     property int _waterBaseline: -1
     property int _lastWaterMl: -1
@@ -1443,14 +1443,14 @@ Rectangle {
         function onWaterLevelChanged() {
             const ml = DE1Device.waterLevelMl
             if (root._waterBaseline < 0 || ml < root._waterBaseline) root._waterBaseline = ml
-            if (!root.tankFilling && ml >= root._waterBaseline + 150) root.tankFilling = true
+            if (!root.tankFilling && ml >= root._waterBaseline + 100) root.tankFilling = true
             if (root.tankFilling && ml > root._lastWaterMl) tankFillHide.restart()
             root._lastWaterMl = ml
         }
     }
     Timer {
         id: tankFillHide
-        interval: 6000
+        interval: 1500
         onTriggered: { root.tankFilling = false; root._waterBaseline = root._lastWaterMl }
     }
 
@@ -1465,6 +1465,20 @@ Rectangle {
         font.bold: true
         color: Theme.primaryColor
         opacity: 0.5
+    }
+
+    // Any touch anywhere on the home screen, or a change of mode, clears the big readouts.
+    function hideBigReadouts(): void {
+        if (root.tankFilling) { tankFillHide.stop(); root.tankFilling = false; root._waterBaseline = root._lastWaterMl }
+        if (root.scaleBig) { scaleBigHide.stop(); root.scaleBig = false }
+    }
+    PointHandler {
+        onActiveChanged: if (active) root.hideBigReadouts()
+    }
+    onOpenListChanged: hideBigReadouts()
+    Connections {
+        target: MachineState
+        function onPhaseChanged() { root.hideBigReadouts() }
     }
 
     // After a tare at idle: the scale weight big and half-transparent in the middle, like

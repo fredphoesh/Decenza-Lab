@@ -198,12 +198,12 @@ T.Page {
             const weight = result.weightG
             steamPage.showPitcherToast(TranslationManager.translate(
                 "steam.toast.pitcherWeightStored",
-                "%1 g stored as empty %2 pitcher weight")
+                "%1 g stored as empty %2 jug weight")
                 .arg(Number(weight).toFixed(1)).arg(presetName))
         } else if (pendingOperation === "clear-pitcher-weight") {
             steamPage.showPitcherToast(TranslationManager.translate(
                 "steam.toast.pitcherWeightCleared",
-                "Empty %1 pitcher weight cleared").arg(presetName))
+                "Empty %1 jug weight cleared").arg(presetName))
         }
     }
 
@@ -656,7 +656,7 @@ T.Page {
                                     label += ", " + TranslationManager.translate("steam.accessibility.presetOff", "turns steam heater off")
                                 var pitcherWt = livePitcherPill.modelData.pitcherWeightG ?? 0
                                 if (pitcherWt > 0 && !livePitcherPill.pitcherDisabled)
-                                    label += ", " + TranslationManager.translate("steam.accessibility.pitcherWeight", "pitcher") + " " + pitcherWt.toFixed(0) + "g"
+                                    label += ", " + TranslationManager.translate("steam.accessibility.pitcherWeight", "jug") + " " + pitcherWt.toFixed(0) + "g"
                                 if (livePitcherPill.pitcherSelected)
                                     label += ", " + TranslationManager.translate("accessibility.selected", "selected")
                                 return label
@@ -1326,7 +1326,7 @@ T.Page {
                                             label += ", " + TranslationManager.translate("steam.accessibility.presetOff", "turns steam heater off")
                                         var pitcherWt = pitcherDelegate.modelData.pitcherWeightG ?? 0
                                         if (pitcherWt > 0 && !pitcherDisabled)
-                                            label += ", " + TranslationManager.translate("steam.accessibility.pitcherWeight", "pitcher") + " " + pitcherWt.toFixed(0) + "g"
+                                            label += ", " + TranslationManager.translate("steam.accessibility.pitcherWeight", "jug") + " " + pitcherWt.toFixed(0) + "g"
                                         if (pitcherSelected)
                                             label += ", " + TranslationManager.translate("accessibility.selected", "selected")
                                         return label
@@ -1745,14 +1745,14 @@ T.Page {
                             spacing: Theme.scaled(4)
                             Tr {
                                 key: "steam.label.pitcherWeight"
-                                fallback: "Milk pitcher"
+                                fallback: "Milk jug"
                                 color: Theme.textColor
                                 font.pixelSize: Theme.scaled(24)
                                 Accessible.ignored: true
                             }
                             Tr {
                                 key: "steam.hint.pitcherWeight"
-                                fallback: "Empty pitcher weight"
+                                fallback: "Empty jug weight"
                                 color: Theme.textSecondaryColor
                                 font: Theme.labelFont
                             }
@@ -1787,7 +1787,7 @@ T.Page {
                         ValueInput {
                             id: pitcherWeightInput
                             SettingsSearch.route: "steam"
-                            SettingsSearch.title: TranslationManager.translate("steam.label.pitcherWeight.accessible", "Milk pitcher weight")
+                            SettingsSearch.title: TranslationManager.translate("steam.label.pitcherWeight.accessible", "Milk jug weight")
                             SettingsSearch.keywords: ["steam", "empty", "jug", "tare"]
                             Layout.preferredWidth: Theme.scaled(150)
                             from: 0
@@ -1797,7 +1797,7 @@ T.Page {
                             suffix: " g"
                             value: steamPage.currentPitcher.pitcherWeightG ?? 0
                             valueColor: Theme.weightColor
-                            accessibleName: TranslationManager.translate("steam.label.pitcherWeight.accessible", "Milk pitcher weight")
+                            accessibleName: TranslationManager.translate("steam.label.pitcherWeight.accessible", "Milk jug weight")
                             // tareBtn lives in the scale-gated sub-row; skip straight to
                             // the steam-rate field when no scale is connected so Tab
                             // never lands on a hidden element.
@@ -1871,8 +1871,8 @@ T.Page {
                                 activeFocusOnTab: true
                                 Accessible.role: Accessible.Button
                                 Accessible.name: isClear
-                                    ? TranslationManager.translate("steam.label.clearPitcherWeight", "Clear pitcher weight")
-                                    : TranslationManager.translate("steam.accessible.weighPitcher", "Weigh empty pitcher from the scale")
+                                    ? TranslationManager.translate("steam.label.clearPitcherWeight", "Clear jug weight")
+                                    : TranslationManager.translate("steam.accessible.weighPitcher", "Weigh empty jug from the scale")
                                 Accessible.focusable: true
                                 Accessible.onPressAction: savePitcherWtMa.clicked(null)
                                 Keys.onReturnPressed: function(event) { savePitcherWtMa.clicked(null); event.accepted = true }
@@ -1929,7 +1929,7 @@ T.Page {
                         Tr {
                             Layout.fillWidth: true
                             key: "steam.weightTimed.summaryPerPitcher"
-                            fallback: "Weigh the milk before steaming. The app uses that weight to set the steam time; hold and move the pitcher while steaming. Calibrate each pitcher using a weighed steam or enter its steam rate by hand."
+                            fallback: "Weigh the milk before steaming. The app uses that weight to set the steam time; hold and move the jug while steaming. Calibrate each jug using a weighed steam or enter its steam rate by hand."
                             wrapMode: Text.WordWrap
                             color: Theme.textSecondaryColor
                             font.pixelSize: Theme.labelFont.pixelSize
@@ -2073,7 +2073,7 @@ T.Page {
                                       : steamRateSection.lastPitcherName !== ""
                                         ? TranslationManager.translate("steam.lastSteam.otherPitcher", "The last steam was with %1. Select it to calibrate from that steam.")
                                               .arg(steamRateSection.lastPitcherName)
-                                        : TranslationManager.translate("steam.lastSteam.none", "Steam a weighed pitcher to your liking first, then come back here.")
+                                        : TranslationManager.translate("steam.lastSteam.none", "Steam a weighed jug to your liking first, then come back here.")
                                 color: Theme.textSecondaryColor
                                 font: Theme.labelFont
                                 wrapMode: Text.WordWrap
@@ -2082,7 +2082,7 @@ T.Page {
                             AccessibleButton {
                                 Layout.preferredHeight: Theme.scaled(44)
                                 text: TranslationManager.translate("steam.lastSteam.use", "Use last steam")
-                                accessibleName: TranslationManager.translate("steam.lastSteam.useAccessiblePitcher", "Calibrate this pitcher's steam rate from your last steam session")
+                                accessibleName: TranslationManager.translate("steam.lastSteam.useAccessiblePitcher", "Calibrate this jug's steam rate from your last steam session")
                                 primary: true
                                 enabled: steamRateSection.lastIsThisPitcher
                                 onClicked: {
@@ -2142,7 +2142,7 @@ T.Page {
                         Tr {
                             Layout.fillWidth: true
                             key: "steam.coaching.summary"
-                            fallback: "Short cues while steaming — stretch, roll, almost there, done. Coaching needs the milk weight: enable weight-timed steaming and rest the pitcher on the scale before steaming, or no cues are given. Applies to every pitcher. The banner and the voice are separate switches; the voice speaks even when accessibility is off."
+                            fallback: "Short cues while steaming — stretch, roll, almost there, done. Coaching needs the milk weight: enable weight-timed steaming and rest the jug on the scale before steaming, or no cues are given. Applies to every jug. The banner and the voice are separate switches; the voice speaks even when accessibility is off."
                             wrapMode: Text.WordWrap
                             color: Theme.textSecondaryColor
                             font.pixelSize: Theme.labelFont.pixelSize
@@ -2277,7 +2277,7 @@ T.Page {
     }
 
     // Hidden translation helper for "No pitcher"
-    Tr { id: noPitcherText; key: "steam.label.noPitcher"; fallback: "No pitcher"; visible: false }
+    Tr { id: noPitcherText; key: "steam.label.noPitcher"; fallback: "No jug"; visible: false }
 
     BottomBar {
         title: steamPage.getCurrentPitcherName() || noPitcherText.text

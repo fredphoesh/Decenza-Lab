@@ -48,7 +48,7 @@ Item {
             // surgery) so translators control word order in both forms.
             let tpl = _pitcherName.toLowerCase().indexOf("pitcher") >= 0
                 ? TranslationManager.translate("steamplan.sentenceNamedPitcher", "Steam %1 of milk, using the %2 for %3")
-                : TranslationManager.translate("steamplan.sentence", "Steam %1 of milk, using the %2 pitcher for %3")
+                : TranslationManager.translate("steamplan.sentence", "Steam %1 of milk, using the %2 jug for %3")
             return tpl.arg(fmt(_milkStr, true)).arg(fmt(_pitcherName, true)).arg(fmt(_durStr, true))
         }
         // Degrade gracefully when a piece is missing.

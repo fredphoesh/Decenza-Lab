@@ -3536,7 +3536,7 @@ T.Page {
                             Label {
                                 Layout.fillWidth: true
                                 text: TranslationManager.translate("recipes.composer.pitcherHeatHint",
-                                      "Pick the pitcher you steam this drink with — its preset sets the "
+                                      "Pick the jug you steam this drink with — its preset sets the "
                                       + "steam time and flow. You'll weigh the milk when you steam. With "
                                       + "Let the recipe decide on, heating starts at selection unless you choose to wait for the shot on the summary. "
                                       + "Pick Heater off to keep the boiler cold.")

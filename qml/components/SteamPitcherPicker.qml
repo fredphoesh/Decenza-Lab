@@ -76,7 +76,7 @@ Column {
         horizontalAlignment: Text.AlignHCenter
         visible: root.milk.active && root.milk.seeded
                  && root.milk.rawWeight - root.milk.virtualZero < 50
-        text: TranslationManager.translate("idle.label.placeOrReplacePitcher", "Place (or lift and replace) the milk pitcher on the scale") + "\n"
+        text: TranslationManager.translate("idle.label.placeOrReplacePitcher", "Place (or lift and replace) the milk jug on the scale") + "\n"
             + (RecipeContext.preferences.doseCaptureSoundEnabled
                 ? TranslationManager.translate("idle.label.placePitcherHint", "(and wait for the beep before removing)")
                 : TranslationManager.translate("idle.label.placeHintNoSound", "(hold still until the weight registers)"))

@@ -479,7 +479,7 @@ KeyboardAwareContainer {
                             Layout.rightMargin: Theme.scaled(60)
                             text: TranslationManager.translate(
                                 "settings.preferences.letRecipeDecidePitcherDesc",
-                                "Recipes with a pitcher heat on selection or at the first shot, as set in the recipe. Recipes without a pitcher select Heater off.")
+                                "Recipes with a jug heat on selection or at the first shot, as set in the recipe. Recipes without a jug select Heater off.")
                             color: Theme.textSecondaryColor
                             font.family: Theme.bodyFont.family
                             font.pixelSize: Theme.scaled(12)

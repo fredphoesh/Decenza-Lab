@@ -285,8 +285,8 @@ Rectangle {
                       ? TranslationManager.translate("steam.completion.rateSaved", "Rate saved")
                       : TranslationManager.translate("steam.completion.saveRate", "Save rate")
                 accessibleName: root._rateSaved
-                      ? TranslationManager.translate("steam.completion.rateSavedAccessible", "Steam rate saved for this pitcher")
-                      : TranslationManager.translate("steam.completion.saveRateAccessible", "Save this steam as this pitcher's steam rate")
+                      ? TranslationManager.translate("steam.completion.rateSavedAccessible", "Steam rate saved for this jug")
+                      : TranslationManager.translate("steam.completion.saveRateAccessible", "Save this steam as this jug's steam rate")
                 onClicked: root._saveRate()
             }
             AccessibleButton {

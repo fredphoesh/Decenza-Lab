@@ -2796,7 +2796,7 @@ T.ApplicationWindow {
     Tr {
         id: trSteamHeaterOffSteaming
         key: "steam.toast.heaterOffSteaming"
-        fallback: "Heater off is selected — steaming with the last used pitcher settings"
+        fallback: "Heater off is selected — steaming with the last used jug settings"
         visible: false
     }
     StatusToast { id: steamHeaterOffToast }

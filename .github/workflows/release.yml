@@ -666,7 +666,7 @@ jobs:
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             echo "Creating release $TAG"
             gh release create "$TAG" \
-              --title "Decenza $TAG" \
+              --title "Decenza Lab $TAG" \
               --generate-notes
           fi
 
@@ -1647,10 +1647,13 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
           else
-            TAG="v${VERSION}"
+            TAG="${VERSION}"
           fi
 
           echo "Uploading to release: $TAG"
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --title "Decenza Lab $TAG" --generate-notes
+          fi
           gh release upload "$TAG" "$INSTALLER" --clobber
 
   build-linux:

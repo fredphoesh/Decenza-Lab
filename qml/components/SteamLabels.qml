@@ -49,7 +49,7 @@ QtObject {
             return pitcherName(preset)
         if (!name || name.toLowerCase().indexOf("pitcher") >= 0)
             return name
-        return name + " " + TranslationManager.translate("idle.label.pitcherSuffix", "Pitcher")
+        return name + " " + TranslationManager.translate("idle.label.pitcherSuffix", "Jug")
     }
 
     // The net milk currently on the scale for pitcher `index`, as a pill suffix.
