@@ -2,13 +2,15 @@ import QtQuick
 import Decenza
 
 SharedBottomBarStyle {
+    // Decenza-Lab: a slim bar, the thickness of the status bar at the top.
+    property bool compact: false
     scaleFactor: Theme.scale
-    barHeight: Theme.bottomBarHeight
+    barHeight: compact ? Theme.statusBarHeight : Theme.bottomBarHeight
     chartMarginSmall: Theme.chartMarginSmall
     spacingLarge: Theme.spacingLarge
     spacingMedium: Theme.spacingMedium
-    titleFontSize: Theme.scaled(20)
-    backIconSize: Theme.scaled(28)
+    titleFontSize: compact ? Theme.scaled(16) : Theme.scaled(20)
+    backIconSize: compact ? Theme.scaled(22) : Theme.scaled(28)
     focusRadius: Theme.scaled(4)
     bodyFont: Theme.bodyFont
     defaultBarColor: Theme.bottomBarColor

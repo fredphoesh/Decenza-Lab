@@ -177,9 +177,13 @@ T.Page {
 
             // Per-shot inputs use the recorded values, not the tolerance-collapsed
             // unchanged line in the detailed comparison.
-            ColumnLayout {
+            // Decenza-Lab: the shots' summaries sit side by side, a dot between them,
+            // and wrap onto another line only when they do not fit.
+            RowLayout {
+            Layout.fillWidth: true
+            Flow {
                 Layout.fillWidth: true
-                spacing: Theme.spacingSmall
+                spacing: Theme.spacingMedium
 
                 Repeater {
                     model: shotComparisonPage.comparisonModel.shotCount
@@ -190,18 +194,26 @@ T.Page {
                             let version = shotComparisonPage._summaryVersion
                             return shotComparisonPage.comparisonModel.getShotInfo(index)
                         }
-                        Layout.fillWidth: true
                         spacing: Theme.spacingSmall
 
+                        Rectangle {
+                            visible: inputSummary.index > 0
+                            Layout.alignment: Qt.AlignVCenter
+                            Layout.rightMargin: Theme.spacingSmall
+                            width: Theme.scaled(8)
+                            height: width
+                            radius: width / 2
+                            color: Theme.textSecondaryColor
+                        }
                         ComparisonLineSwatch {
                             shotIndex: inputSummary.index
                             heavy: inputSummary.info.isBase === true
                         }
                         Text {
-                            Layout.fillWidth: true
+                            Layout.maximumWidth: shotComparisonPage.width - Theme.scaled(120)
+                            wrapMode: Text.Wrap
                             font: Theme.captionFont
                             color: Theme.textSecondaryColor
-                            wrapMode: Text.Wrap
                             text: {
                                 const i = inputSummary.info
                                 const grind = i.grinderSetting || "—"
@@ -217,12 +229,13 @@ T.Page {
                             Accessible.role: Accessible.StaticText
                             Accessible.name: text
                         }
-                        GraphOptionsButton {
-                            visible: inputSummary.index === 0 && !graphHeader.visible
-                            Layout.alignment: Qt.AlignTop
-                        }
                     }
                 }
+            }
+            GraphOptionsButton {
+                visible: !graphHeader.visible
+                Layout.alignment: Qt.AlignTop
+            }
             }
 
             Rectangle {
@@ -382,6 +395,7 @@ T.Page {
 
     BottomBar {
         id: bottomBar
+        compact: true
         title: TranslationManager.translate("comparison.title", "Compare Shots")
         rightText: shotComparisonPage.comparisonModel.totalShots + " " + TranslationManager.translate("comparison.shots", "shots")
         onBackClicked: AppShell.backRequested()

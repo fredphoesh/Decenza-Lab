@@ -4,7 +4,9 @@ import Decenza
 // Native theme/accessibility adapter for the shared bottom navigation bar.
 // Navigation remains owned by each page's existing backClicked handler.
 SharedBottomBar {
-    barStyle: NativeBottomBarStyle {}
+    id: nativeBottomBar
+    property bool compact: false
+    barStyle: NativeBottomBarStyle { compact: nativeBottomBar.compact }
     interaction: NativeButtonInteraction {}
     resolvedContentColor: Theme.contentColorOn(barColor, Theme.iconColor)
     backAccessibleName: TranslationManager.translate(

@@ -4291,6 +4291,7 @@ T.Page {
     // Bottom bar (stays visible under keyboard)
     BottomBar {
         id: bottomBar
+        compact: true
         title: TranslationManager.translate("postshotreview.title", "Shot Review")
         onBackClicked: postShotReviewPage.handleBack()
 

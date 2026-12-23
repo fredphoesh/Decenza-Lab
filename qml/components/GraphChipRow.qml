@@ -47,6 +47,20 @@ Flow {
 
     // Decenza-Lab: show every curve chip with its full name, no "+N" chip.
     property bool fullLabels: false
+    // Decenza-Lab: otherwise the curve chips still use their full names whenever the
+    // whole row then fits on one line.
+    readonly property bool _useFullLabels: fullLabels || _fullLabelsFit
+    readonly property bool _fullLabelsFit: {
+        const pad = Theme.scaled(18) + Theme.scaled(5) + Theme.scaled(7)
+        let total = 0
+        for (let i = 0; i < children.length; ++i) {
+            const c = children[i]
+            if (!c.visible || c.width === 0) continue
+            total += (c.curveLabel !== undefined ? labelMetrics.advanceWidth(c.curveLabel) + pad : c.implicitWidth) + spacing
+        }
+        return total - spacing <= width
+    }
+    FontMetrics { id: labelMetrics; font: Theme.captionFont }
     property bool alwaysShowAll: false
     // Decenza-Lab: the home screen keeps the basic curves whatever the advanced setting.
     property bool basicOnly: false
@@ -66,7 +80,8 @@ Flow {
         delegate: GraphChip {
             required property var modelData
             visible: active || root.showAllCurves || root.alwaysShowAll
-            label: root.fullLabels ? modelData.label : modelData.shortLabel
+            readonly property string curveLabel: modelData.label
+            label: root._useFullLabels ? modelData.label : modelData.shortLabel
             tip: modelData.label + (modelData.tip ? ": " + modelData.tip : "")
             dotColor: modelData.sColor
             active: root.curveSource ? root.curveSource.curveOn(modelData.key)

@@ -254,7 +254,6 @@ Rectangle {
             // Shot Review shows this copy at once and grows out of the tapped spot,
             // over a picture of this screen (so nothing goes black behind it).
             LabSession.cachedShot = shotData
-            LabSession.zoomOrigin = scenePos
             AppShell.shotDetailRequested(shotData.id, shotIds)
         }
     }
@@ -1465,6 +1464,38 @@ Rectangle {
         font.pixelSize: 140 * root.u
         font.bold: true
         color: Theme.primaryColor
+        opacity: 0.5
+    }
+
+    // After a tare at idle: the scale weight big and half-transparent in the middle, like
+    // the tank volume, kept up while the weight changes and gone 6 s after it settles.
+    property bool scaleBig: false
+    property real _lastWeight: 0
+    Connections {
+        target: MachineState
+        function onScaleWeightChanged() {
+            const w = MachineState.scaleWeight
+            const tared = Math.abs(w) < 0.3 && Math.abs(root._lastWeight) >= 1
+            const idle = !MachineState.isFlowing
+            if (idle && tared) { root.scaleBig = true; scaleBigHide.restart() }
+            else if (root.scaleBig && Math.abs(w - root._lastWeight) >= 0.1) scaleBigHide.restart()
+            root._lastWeight = w
+        }
+    }
+    Timer {
+        id: scaleBigHide
+        interval: 6000
+        onTriggered: root.scaleBig = false
+    }
+    Text {
+        anchors.centerIn: parent
+        z: 50
+        visible: root.scaleBig && !root.tankFilling
+        text: MachineState.scaleWeight.toFixed(1) + " " + TranslationManager.translate("common.unit.grams", "g")
+        font.family: Theme.bodyFont.family
+        font.pixelSize: 140 * root.u
+        font.bold: true
+        color: Theme.weightColor
         opacity: 0.5
     }
 
