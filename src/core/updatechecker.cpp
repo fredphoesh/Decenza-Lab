@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <appmodel.h>
 #endif
+
+static bool isStorePackage();
 #include "core/applogging.h"
 #include "core/logcollapse.h"
 
