@@ -1,0 +1,34 @@
+name: Fetch translations (one-off)
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download every language from the Decenza translation service
+        run: |
+          set -e
+          mkdir out && cd out
+          curl -sf https://api.decenza.coffee/v1/translations/languages -o languages.json
+          python3 - <<'PY'
+          import json, urllib.request
+          data = json.load(open('languages.json'))
+          items = data.get('languages', data) if isinstance(data, dict) else data
+          codes = []
+          for it in items:
+              code = it.get('code') if isinstance(it, dict) else it
+              if code: codes.append(code)
+          print('codes:', codes)
+          for c in codes:
+              with urllib.request.urlopen(f'https://api.decenza.coffee/v1/translations/languages/{c}') as r:
+                  open(f'{c}.json', 'wb').write(r.read())
+          PY
+          ls -la
+      - name: Push to the translations-snapshot branch
+        run: |
+          cd out
+          git init -q -b translations-snapshot
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          git add -A && git commit -qm "Translations snapshot"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" translations-snapshot
