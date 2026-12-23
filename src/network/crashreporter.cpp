@@ -48,6 +48,14 @@ void CrashReporter::submitReport(const QString& crashLog,
                                   const QString& userNotes,
                                   const QString& debugLogTail)
 {
+    // Decendant: never send crash reports. api.decenza.coffee is the Decenza
+    // project's service; reports from this fork land on its developer.
+    constexpr bool kSendCrashReports = false;
+    if (!kSendCrashReports) {
+        DIAG_INFO(APP, "CrashReporter") << "Crash report not sent: Decendant does not send crash reports";
+        return;
+    }
+
     if (m_submitting) {
         DIAG_WARN(APP, "CrashReporter") << "Already submitting a report";
         return;

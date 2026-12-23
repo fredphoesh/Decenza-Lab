@@ -87,13 +87,17 @@ Item {
         }
     }
 
+    // Decendant: crash reports are never sent (see CrashReporter::submitReport).
+    readonly property bool crashReportsSent: false
+
     Connections {
         target: GlobalSupportService
         function onStateChanged() { root.syncDialogs() }
         function onOperationCompleted(requestId, operation, success, result, reason) {
             if (requestId === root.crashOpenRequestId && operation === "openCrashReport") {
                 root.crashOpenRequestId = ""
-                if (success && GlobalSupportService.state.crashAvailable) {
+                // Decendant: crash reports are not sent, so the prompt is not shown.
+                if (root.crashReportsSent && success && GlobalSupportService.state.crashAvailable) {
                     crashDialog.crashLog = result.crashLog || ""
                     crashDialog.debugLogTail = result.debugLogTail || ""
                     crashDialog.open()
