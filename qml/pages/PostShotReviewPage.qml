@@ -118,6 +118,7 @@ T.Page {
             _labZoomEnd()
     }
     function _labZoomEnd(): void {
+        labSaveStandIn()
         _labZoomOrigin = Qt.point(-1, -1)
         labZoomSnap.visible = false
         labZoomSnap.sourceItem = null
@@ -131,7 +132,9 @@ T.Page {
         target: labZoomSnap; property: "opacity"; to: 1; duration: 160 * LabSession.slowMotion
         onFinished: postShotReviewPage._labZoomMaybeEnd()
     }
-    // Keep a picture of this page for the next zoom's stand-in.
+    // Keep a picture of this page for the next zoom's stand-in. Taken as the zoom lands,
+    // never while the page is being left: a grab still in flight when the page is
+    // destroyed crashed the app on Android.
     function labSaveStandIn(): void {
         if (Qt.platform.os === "wasm") return
         const pos = postShotReviewPage.mapToItem(null, 0, 0)
@@ -305,7 +308,6 @@ T.Page {
     // Also end the refractometer hunt — continuous scanning is scoped to this
     // page being the active page — and withdraw the milk sample offered here.
     StackView.onDeactivating: {
-        labSaveStandIn()
         // The host keeps hunting while another review still observes the device.
         _huntAfterFrame = false
         _reviewActive = false
