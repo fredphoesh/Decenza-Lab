@@ -1,4 +1,8 @@
 #include "updatechecker.h"
+#if defined(Q_OS_WIN)
+#include <windows.h>
+#include <appmodel.h>
+#endif
 #include "core/applogging.h"
 #include "core/logcollapse.h"
 
@@ -256,6 +260,7 @@ void UpdateChecker::checkForUpdates()
 #endif
 
     if (m_checking || m_downloading) return;
+    if (isStorePackage()) return;
 
     m_checking = true;
     m_errorMessage.clear();
@@ -1315,12 +1320,23 @@ bool UpdateChecker::canDownloadUpdate() const
 #endif
 }
 
+// Decendant: the Microsoft Store build updates through the Store, never the app.
+static bool isStorePackage()
+{
+#if defined(Q_OS_WIN)
+    UINT32 length = 0;
+    return GetCurrentPackageFullName(&length, nullptr) != APPMODEL_ERROR_NO_PACKAGE;
+#else
+    return false;
+#endif
+}
+
 bool UpdateChecker::canCheckForUpdates() const
 {
 #if defined(Q_OS_IOS)
     return false;  // iOS updates via App Store only
 #else
-    return true;
+    return !isStorePackage();
 #endif
 }
 

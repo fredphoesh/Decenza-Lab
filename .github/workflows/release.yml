@@ -1620,6 +1620,29 @@ jobs:
           $env:QT_LOGGING_RULES = "qt.qml*=true"
           Try-Start "second run with QML tracing"
 
+      - name: Microsoft Store package (MSIX)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(Decenza VERSION (\d+\.\d+\.\d+)').Matches[0].Groups[1].Value
+          $stage = "msix-stage"
+          Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+          Copy-Item -Recurse installer\deploy $stage
+          Copy-Item -Recurse installer\msix\Assets "$stage\Assets"
+          (Get-Content installer\msix\AppxManifest.xml.in) -replace '@VERSION@', $version | Set-Content -Encoding utf8 "$stage\AppxManifest.xml"
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          New-Item -ItemType Directory -Force msix-out | Out-Null
+          & $makeappx.FullName pack /d $stage /p "msix-out\Decendant_$version.msix" /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx failed" }
+          Get-ChildItem msix-out
+
+      - name: Upload Microsoft Store package
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: Decendant-Microsoft-Store-package
+          path: msix-out/*.msix
+
       - name: List output
         shell: bash
         run: |
