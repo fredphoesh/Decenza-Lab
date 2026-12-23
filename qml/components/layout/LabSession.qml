@@ -21,9 +21,4 @@ QtObject {
     // zoomed up as a stand-in while the real page is built.
     property url standInUrl
     property var standInGrab: null   // keeps the grabbed image alive for its url
-    // Where Shot Review sits in the window, so its stand-in lines up with it.
-    property rect reviewRect: Qt.rect(0, 0, 0, 0)
-    // A picture of the last Shot Review page shown, zoomed up as a stand-in while the
-    // real page is built.
-    readonly property url standInUrl: StandardPaths.writableLocation(StandardPaths.AppDataLocation) + "/lab-review-standin.png"
 }
