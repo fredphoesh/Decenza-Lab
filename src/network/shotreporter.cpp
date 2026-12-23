@@ -95,7 +95,9 @@ bool ShotReporter::isGpsEnabled() const
 
 void ShotReporter::reportShot(const QString& profileName, const QString& machineModel)
 {
-    if (!m_enabled) {
+    // Decendant: the shot map is the Decenza project's service; never report to it.
+    constexpr bool kShotMapReporting = false;
+    if (!kShotMapReporting || !m_enabled) {
         DIAG_DEBUG(APP, "ShotReporter") << "Not enabled, skipping";
         return;
     }

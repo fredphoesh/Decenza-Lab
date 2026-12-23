@@ -74,11 +74,6 @@ KeyboardAwareContainer {
         onFailed: function(message) { preferenceError.show(message) }
     }
     PreferenceWrite {
-        id: shotMapPreferenceWrite
-        domain: "shotMap"
-        onFailed: function(message) { preferenceError.show(message) }
-    }
-    PreferenceWrite {
         id: contextPreferenceWrite
         onFailed: function(message) { preferenceError.show(message) }
     }
@@ -585,138 +580,6 @@ KeyboardAwareContainer {
                     }
                 }
 
-                // Shot Map Settings
-                SettingsCard {
-                    searchId: "shotMap"
-                    title: TranslationManager.translate("settings.shotmap.title", "Shot Map")
-                    description: TranslationManager.translate("settings.shotmap.description", "Share your shots on the global map at decenza.coffee")
-                    showDescription: true
-                    keywords: ["map", "location", "gps", "share", "global"]
-                    spacing: Theme.scaled(10)
-
-                    RowLayout {
-                        Layout.fillWidth: true
-
-                        Text {
-                            text: TranslationManager.translate("settings.shotmap.enable", "Enable Shot Map")
-                            color: Theme.textColor
-                            font.family: Theme.bodyFont.family
-                            font.pixelSize: Theme.scaled(14)
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        StyledSwitch {
-                            checked: shotMapPreferenceWrite.displayedValue(
-                                         "enabled", machineTab.scalarPreference("shotMap.enabled", false))
-                            enabled: shotMapPreferenceWrite.ready
-                            accessibleName: TranslationManager.translate("settings.shotmap.enable", "Enable Shot Map")
-                            onClicked: {
-                                shotMapPreferenceWrite.submit("enabled", checked)
-                                if (checked && !machineTab.scalarPreference("shotMap.gpsEnabled", false))
-                                    SettingsPreferencesService.openShotMapLocationSettings()
-                            }
-                        }
-                    }
-
-                    // These fields are host-owned. Coordinates are rounded by
-                    // ShotReporter before they cross the authenticated session.
-                    Text {
-                        Layout.fillWidth: true
-                        visible: shotMapPreferenceWrite.displayedValue(
-                                     "enabled", machineTab.scalarPreference("shotMap.enabled", false))
-                                 && machineTab.scalarPreference("shotMap.hasLocation", false)
-                        text: {
-                            var city = machineTab.scalarPreference("shotMap.city", "")
-                            var country = machineTab.scalarPreference("shotMap.countryCode", "")
-                            var prefix = machineTab.scalarPreference("shotMap.usingManualCity", false)
-                                ? TranslationManager.translate("settings.preferences.manualPrefix", "Manual") + ": "
-                                : TranslationManager.translate("settings.preferences.gpsPrefix", "GPS") + ": "
-                            var lat = Number(machineTab.scalarPreference("shotMap.latitude", 0)).toFixed(1)
-                            var lon = Number(machineTab.scalarPreference("shotMap.longitude", 0)).toFixed(1)
-                            return prefix + city + (country ? ", " + country : "") + " (" + lat + ", " + lon + ")"
-                        }
-                        color: Theme.textColor
-                        font.family: Theme.bodyFont.family
-                        font.pixelSize: Theme.scaled(12)
-                        wrapMode: Text.WordWrap
-                    }
-
-                    // Location access and OS permissions stay on the host.
-                    Text {
-                        Layout.fillWidth: true
-                        visible: shotMapPreferenceWrite.displayedValue(
-                                     "enabled", machineTab.scalarPreference("shotMap.enabled", false))
-                                 && !machineTab.scalarPreference("shotMap.hasLocation", false)
-                        text: machineTab.scalarPreference("shotMap.gpsEnabled", false)
-                            ? TranslationManager.translate("settings.preferences.gpsAcquiring", "Acquiring location…")
-                            : TranslationManager.translate("settings.preferences.gpsDisabled", "Location is off - tap to open host Settings")
-                        color: Theme.primaryColor
-                        font.family: Theme.bodyFont.family
-                        font.pixelSize: Theme.scaled(12)
-                        font.underline: true
-                        wrapMode: Text.WordWrap
-
-                        AccessibleMouseArea {
-                            id: locationEnableArea
-                            anchors.fill: parent
-                            accessibleName: parent.text
-                            SettingsSearch.title: TranslationManager.translate("settings.search.locationAccess", "Location access")
-                            onAccessibleClicked: {
-                                SettingsPreferencesService.refreshShotMapLocation()
-                                if (!machineTab.scalarPreference("shotMap.gpsEnabled", false))
-                                    SettingsPreferencesService.openShotMapLocationSettings()
-                            }
-                        }
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: shotMapPreferenceWrite.displayedValue(
-                                     "enabled", machineTab.scalarPreference("shotMap.enabled", false))
-                        spacing: Theme.scaled(5)
-
-                        Text {
-                            text: TranslationManager.translate("settings.preferences.manualCityLabel", "Manual city (fallback if GPS unavailable):")
-                            color: Theme.textSecondaryColor
-                            font.family: Theme.captionFont.family
-                            font.pixelSize: Theme.captionFont.pixelSize
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.scaled(8)
-
-                            StyledTextField {
-                                id: manualCityField
-                                Layout.fillWidth: true
-                                enabled: shotMapPreferenceWrite.ready
-                                accessibleName: TranslationManager.translate("settings.preferences.manualCity.accessible", "Manual city for the shot map")
-                                placeholder: TranslationManager.translate("settings.preferences.cityPlaceholder", "e.g. Copenhagen, Denmark")
-                                text: shotMapPreferenceWrite.displayedValue(
-                                          "manualCity", machineTab.scalarPreference("shotMap.manualCity", ""))
-                                onEditingFinished: shotMapPreferenceWrite.submit("manualCity", text)
-                            }
-
-                            AccessibleButton {
-                                text: machineTab.scalarPreference("shotMap.hasLocation", false)
-                                    ? TranslationManager.translate("settings.preferences.test", "Test")
-                                    : TranslationManager.translate("settings.preferences.retry", "Retry")
-                                accessibleName: machineTab.scalarPreference("shotMap.hasLocation", false)
-                                    ? TranslationManager.translate("settings.options.testLocation", "Test location on shot map")
-                                    : TranslationManager.translate("settings.preferences.retryLocation", "Retry location request")
-                                SettingsSearch.title: TranslationManager.translate("settings.options.testLocation", "Test location on shot map")
-                                enabled: shotMapPreferenceWrite.ready
-                                onClicked: {
-                                    if (machineTab.scalarPreference("shotMap.hasLocation", false))
-                                        mapTestPopup.open()
-                                    else
-                                        SettingsPreferencesService.refreshShotMapLocation()
-                                }
-                            }
-                        }
-                    }
-                }
 
                 // Maintenance card
                 SettingsCard {
@@ -1519,38 +1382,6 @@ KeyboardAwareContainer {
                     }
                 }
 
-                // Pocket Integration (remote control via Pocket app)
-                SettingsCard {
-                    searchId: "pocketIntegration"
-                    title: TranslationManager.translate("settings.machine.pocketIntegrationTitle", "Pocket Integration")
-                    description: TranslationManager.translate("settings.machine.pocketIntegrationDesc", "Allow the Pocket app to view and control your screen remotely. Requires an active Pocket pairing.")
-                    showDescription: true
-                    keywords: ["pocket", "remote", "pair", "control", "screen"]
-
-                    RowLayout {
-                        Layout.fillWidth: true
-
-                        Text {
-                            text: TranslationManager.translate("settings.machine.pocketIntegration", "Enable Pocket Integration")
-                            color: Theme.textColor
-                            font.family: Theme.bodyFont.family
-                            font.pixelSize: Theme.scaled(14)
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        StyledSwitch {
-                            checked: appPreferenceWrite.displayedValue(
-                                         "screenCaptureEnabled",
-                                         machineTab.scalarPreference("app.screenCaptureEnabled", false))
-                            enabled: appPreferenceWrite.ready
-                            accessibleName: TranslationManager.translate("settings.machine.pocketIntegration", "Enable Pocket Integration")
-                            onClicked: {
-                                appPreferenceWrite.submit("screenCaptureEnabled", checked)
-                            }
-                        }
-                    }
-                }
 
                 // Simulation Mode — absent on builds with no simulator compiled in (tablet release).
                 SettingsCard {

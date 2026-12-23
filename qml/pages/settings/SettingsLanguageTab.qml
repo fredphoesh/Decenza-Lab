@@ -515,26 +515,6 @@ Item {
                 }
 
                 // Submit to community button (not for English, developer mode only)
-                AccessibleButton {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Theme.scaled(40)
-                    activeFocusOnTab: false
-                    text: LanguageService.uploading
-                        ? TranslationManager.translate("language.button.uploading", "Uploading...")
-                        : TranslationManager.translate("language.button.submit", "Submit to Community")
-                    SettingsSearch.title: TranslationManager.translate("language.button.submit", "Submit to Community")
-                    accessibleName: LanguageService.uploading ? TranslationManager.translate("language.accessible.uploading", "Uploading translation") : TranslationManager.translate("language.accessible.submit", "Submit to community")
-                    accessibleDescription: TranslationManager.translate("language.accessible.submit.description", "Share your translations with the community")
-                    primary: true
-                    visible: TranslationManager.currentLanguage !== "en"
-                        && appPreferenceWrite.displayedValue("developerTranslationUpload",
-                            languageTab.scalarPreference("app.developerTranslationUpload", false))
-                    enabled: !LanguageService.uploading
-                    onClicked: {
-                        if (languageTab.pendingSubmitRequest === "")
-                            languageTab.pendingSubmitRequest = LanguageService.execute("submitTranslation")
-                    }
-                }
 
                 }
             }

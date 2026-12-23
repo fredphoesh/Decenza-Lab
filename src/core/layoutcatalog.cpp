@@ -176,7 +176,7 @@ const QVector<WidgetCatalogEntry>& widgetCatalogTable() {
         { "screensaverAttractor", 3, "layoutEditor.widgetAttractors", "Attractors", "layoutEditor.chipAttractor", "Attractor", "screensaver", true },
         { "screensaverFlipClock", 3, "layoutEditor.widgetFlipClock",  "Flip Clock", "layoutEditor.chipClock",     "Clock",     "screensaver", true },
         { "lastShot",             3, "layoutEditor.widgetLastShot",   "Last Shot",  "layoutEditor.chipLastShot",  "Last Shot", "screensaver", true },
-        { "screensaverShotMap",   3, "layoutEditor.widgetShotMap",    "Shot Map",   "layoutEditor.chipMap",       "Map",       "screensaver", true },
+        { "screensaverShotMap",   3, "layoutEditor.widgetShotMap",    "Shot Map",   "layoutEditor.chipMap",       "Map",       "screensaver", false },  // Decendant: Decenza project map service
     };
     return kCatalog;
 }

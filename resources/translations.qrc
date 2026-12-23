@@ -1,0 +1,44 @@
+<RCC>
+    <qresource prefix="/">
+        <file>translations/ar.json</file>
+        <file>translations/bg.json</file>
+        <file>translations/ca.json</file>
+        <file>translations/cs.json</file>
+        <file>translations/da.json</file>
+        <file>translations/de.json</file>
+        <file>translations/el.json</file>
+        <file>translations/en-GB.json</file>
+        <file>translations/es.json</file>
+        <file>translations/et.json</file>
+        <file>translations/fa.json</file>
+        <file>translations/fi.json</file>
+        <file>translations/fr.json</file>
+        <file>translations/he.json</file>
+        <file>translations/hi.json</file>
+        <file>translations/hr.json</file>
+        <file>translations/hu.json</file>
+        <file>translations/id.json</file>
+        <file>translations/it.json</file>
+        <file>translations/ja.json</file>
+        <file>translations/ko.json</file>
+        <file>translations/languages.json</file>
+        <file>translations/lt.json</file>
+        <file>translations/lv.json</file>
+        <file>translations/ms.json</file>
+        <file>translations/nb.json</file>
+        <file>translations/nl.json</file>
+        <file>translations/pl.json</file>
+        <file>translations/pt.json</file>
+        <file>translations/ro.json</file>
+        <file>translations/ru.json</file>
+        <file>translations/sk.json</file>
+        <file>translations/sl.json</file>
+        <file>translations/sr.json</file>
+        <file>translations/sv.json</file>
+        <file>translations/th.json</file>
+        <file>translations/tr.json</file>
+        <file>translations/uk.json</file>
+        <file>translations/vi.json</file>
+        <file>translations/zh.json</file>
+    </qresource>
+</RCC>

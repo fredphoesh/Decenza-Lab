@@ -1131,10 +1131,10 @@ Item {
                         TranslationManager.translate("settings.screensaver.type.videos", "Videos & Images"),
                         TranslationManager.translate("settings.screensaver.type.pipes", "3D Pipes"),
                         TranslationManager.translate("settings.screensaver.type.flipclock", "Flip Clock"),
-                        TranslationManager.translate("settings.screensaver.type.attractor", "Strange Attractors"),
-                        TranslationManager.translate("settings.screensaver.type.shotmap", "Shot Map")
+                        TranslationManager.translate("settings.screensaver.type.attractor", "Strange Attractors")
                     ]
-                    readonly property var typeValues: ["disabled", "videos", "pipes", "flipclock", "attractor", "shotmap"]
+                    // Decendant: no "Shot Map" (it shows the Decenza project's map service).
+                    readonly property var typeValues: ["disabled", "videos", "pipes", "flipclock", "attractor"]
                     // Shows the pending pick only while the clear-cache dialog is up, so
                     // every way of closing it (either button, Escape, tap outside) falls
                     // back to the type actually in force.

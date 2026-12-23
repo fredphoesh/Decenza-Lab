@@ -116,7 +116,9 @@ void RelayClient::shutdown()
 
 void RelayClient::connectToRelay()
 {
-    if (!m_enabled || !m_settings)
+    // Decendant: the relay is the Decenza project's service; never connect to it.
+    constexpr bool kUseDecenzaRelay = false;
+    if (!kUseDecenzaRelay || !m_enabled || !m_settings)
         return;
 
     QString deviceId = m_settings->app()->deviceId();

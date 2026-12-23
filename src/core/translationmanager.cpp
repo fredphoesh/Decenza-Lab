@@ -1009,7 +1009,7 @@ void TranslationManager::downloadLanguageList()
     m_downloading = true;
     emit downloadingChanged();
 
-    QString url = QString("%1/v1/translations/languages").arg(TRANSLATION_API_BASE);
+    QString url = QStringLiteral("qrc:/translations/languages.json");
     DIAG_DEBUG(APP, "TranslationManager") << "Fetching language list from:" << url;
 
     QNetworkRequest request{QUrl(url)};
@@ -1033,7 +1033,7 @@ void TranslationManager::downloadLanguage(const QString& langCode)
     m_downloadingLangCode = langCode;
     emit downloadingChanged();
 
-    QString url = QString("%1/v1/translations/languages/%2").arg(TRANSLATION_API_BASE, langCode);
+    QString url = QStringLiteral("qrc:/translations/%1.json").arg(langCode);
     DIAG_DEBUG(APP, "TranslationManager") << "Fetching language file from:" << url;
 
     QNetworkRequest request{QUrl(url)};
@@ -1062,7 +1062,7 @@ void TranslationManager::onLanguageListFetched(QNetworkReply* reply)
 
             // Schedule retry after delay
             QTimer::singleShot(RETRY_DELAY_MS, this, [this]() {
-                QString url = QString("%1/v1/translations/languages").arg(TRANSLATION_API_BASE);
+                QString url = QStringLiteral("qrc:/translations/languages.json");
                 DIAG_DEBUG(APP, "TranslationManager") << "Retrying language list from:" << url;
 
                 QNetworkRequest request{QUrl(url)};
@@ -1356,7 +1356,7 @@ void TranslationManager::onLanguageFileFetched(QNetworkReply* reply)
 
             // Schedule retry after delay (keep m_downloading true and m_downloadingLangCode set)
             QTimer::singleShot(RETRY_DELAY_MS, this, [this, langCode]() {
-                QString url = QString("%1/v1/translations/languages/%2").arg(TRANSLATION_API_BASE, langCode);
+                QString url = QStringLiteral("qrc:/translations/%1.json").arg(langCode);
                 DIAG_DEBUG(APP, "TranslationManager") << "Retrying download from:" << url;
 
                 QNetworkRequest request{QUrl(url)};
@@ -1750,6 +1750,12 @@ QJsonObject TranslationManager::currentLanguageDocument(const QJsonObject& trans
 
 void TranslationManager::submitTranslation()
 {
+    // Decendant: translations are bundled; there is no server to submit to.
+    constexpr bool kCommunityUpload = false;
+    if (!kCommunityUpload) {
+        emit translationSubmitted(false, tr("Submitting translations is not available in Decendant."));
+        return;
+    }
     if (m_uploading) {
         // Silent no-op, and the batch has no other way to advance: if this is ever reached from
         // the batch it stalls with m_batchProcessing stuck true, which then blocks every future
@@ -3547,7 +3553,7 @@ void TranslationManager::checkForLanguageUpdate()
     DIAG_DEBUG(APP, "TranslationManager") << "Checking for language update:" << m_currentLanguage;
 
     // Fetch the latest version from server
-    QString url = QString("%1/v1/translations/languages/%2").arg(TRANSLATION_API_BASE, m_currentLanguage);
+    QString url = QStringLiteral("qrc:/translations/%1.json").arg(m_currentLanguage);
     QNetworkRequest request{QUrl(url)};
     QNetworkReply* reply = m_networkManager->get(request);
 

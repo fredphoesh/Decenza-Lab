@@ -1357,6 +1357,8 @@ file(CONFIGURE OUTPUT "${DECENZA_PROFILES_QRC}" CONTENT "${_profiles_qrc_body}" 
 qt_add_resources(RESOURCES "${DECENZA_PROFILES_QRC}")
 qt_add_resources(RESOURCES resources/emoji.qrc)
 qt_add_resources(RESOURCES resources/ai.qrc)
+# Decendant: every language is bundled (no translation server).
+qt_add_resources(RESOURCES resources/translations.qrc)
 
 # Main executable
 qt_add_executable(Decenza

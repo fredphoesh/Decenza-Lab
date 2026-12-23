@@ -21,6 +21,8 @@ Item {
     property string de1AcknowledgeRequestId: ""
     property string profileDismissRequestId: ""
     property string mcpResolveRequestId: ""
+    // Decendant: crash reports are never sent (see CrashReporter::submitReport).
+    readonly property bool crashReportsSent: false
 
     signal crashPromptFinished()
     signal blockingDialogClosed()
@@ -86,9 +88,6 @@ Item {
             mcpDialog.close()
         }
     }
-
-    // Decendant: crash reports are never sent (see CrashReporter::submitReport).
-    readonly property bool crashReportsSent: false
 
     Connections {
         target: GlobalSupportService
