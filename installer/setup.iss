@@ -12,6 +12,8 @@
 ; windeployqt misses Qt Graphs' internal QtGraphs2D.impl module, which GraphsView imports
 ; at run time ("No module named QtGraphs2D.impl"), so every graph failed to load on Windows.
 #expr Exec("cmd.exe", "/c for /d %d in (""" + QtDir + "\qml\QtGraphs*"") do xcopy /e /i /y /q ""%d"" """ + AppDeployDir + "\qml\%~nxd""", , , SW_HIDE)
+; ...and the Qt Graphs libraries that plugin links against, which windeployqt also skips.
+#expr Exec("cmd.exe", "/c copy /y """ + QtDir + "\bin\Qt6Graphs*.dll"" """ + AppDeployDir + "\""", , , SW_HIDE)
 
 ; Copy OpenSSL DLLs (required for TLS in Remote Access)
 #ifdef OpenSslDir

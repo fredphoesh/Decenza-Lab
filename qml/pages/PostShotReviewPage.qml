@@ -41,55 +41,54 @@ T.Page {
             _ensureReviewLease()
         }
     }
-    // ---- Decenza-Lab: grow out of the spot tapped on the home graph ----
-    // A still picture of this page zooms up from the tap point, then cuts to the
-    // live page as it lands: scaling one picture is cheap, while scaling the live
-    // page made slower tablets drop frames. The page is drawn into the picture
-    // (hidden) first, over a picture of the home screen, since the stack hides
-    // the home page as soon as this one is pushed.
-    property point _labZoomOrigin: Qt.point(-1, -1)
+    // ---- Decenza-Lab: a short zoom-in when opened from the home graph ----
+    // The page appears at 70% size and grows to full screen. A still picture of it is
+    // what grows (scaling the live page dropped frames on slower tablets); the live
+    // page takes over as it lands.
+    property bool _labZoom: false
     property int _labZoomFrames: 0
-    Image {
-        id: labBackdrop
+    Rectangle {
+        id: labZoomBackground
         visible: false
-        z: postShotReviewPage.z - 1
+        color: Theme.backgroundColor
     }
     ShaderEffectSource {
         id: labZoomSnap
         visible: false
-        z: postShotReviewPage.z + 1
         hideSource: true
         smooth: true
-        transform: Scale { id: labZoomScale; xScale: LabSession.zoomScale; yScale: LabSession.zoomScale }
+        transform: Scale {
+            id: labZoomScale
+            origin.x: labZoomSnap.width / 2
+            origin.y: labZoomSnap.height / 2
+        }
     }
     function labZoomPrepare(): void {
-        _labZoomOrigin = LabSession.zoomOrigin
+        _labZoom = LabSession.zoomOrigin.x >= 0
         LabSession.zoomOrigin = Qt.point(-1, -1)
-        if (_labZoomOrigin.x >= 0) postShotReviewPage.opacity = 0
+        if (_labZoom) postShotReviewPage.opacity = 0
     }
-    StackView.onActivating: if (_labZoomOrigin.x >= 0) postShotReviewPage.opacity = 0
+    StackView.onActivating: if (_labZoom) postShotReviewPage.opacity = 0
     function labZoomActivated(): void {
-        if (_labZoomOrigin.x < 0) return
+        if (!_labZoom) return
         const host = postShotReviewPage.parent
         if (!host) { _labZoomEnd(); return }
-        {
-            labBackdrop.parent = host
-            labBackdrop.x = -postShotReviewPage.x
-            labBackdrop.y = -postShotReviewPage.y
-            labBackdrop.width = postShotReviewPage.Window.width
-            labBackdrop.height = postShotReviewPage.Window.height
-            labBackdrop.source = Qt.binding(() => LabSession.backdrop)
-            labBackdrop.visible = true
-        }
-        const pagePos = host.mapToItem(null, postShotReviewPage.x, postShotReviewPage.y)
+        labZoomBackground.parent = host
+        labZoomBackground.z = postShotReviewPage.z - 1
+        labZoomBackground.x = postShotReviewPage.x
+        labZoomBackground.y = postShotReviewPage.y
+        labZoomBackground.width = postShotReviewPage.width
+        labZoomBackground.height = postShotReviewPage.height
+        labZoomBackground.visible = true
         labZoomSnap.parent = host
+        labZoomSnap.z = postShotReviewPage.z + 1
         labZoomSnap.x = postShotReviewPage.x
         labZoomSnap.y = postShotReviewPage.y
         labZoomSnap.width = postShotReviewPage.width
         labZoomSnap.height = postShotReviewPage.height
-        labZoomScale.origin.x = _labZoomOrigin.x - pagePos.x
-        labZoomScale.origin.y = _labZoomOrigin.y - pagePos.y
-        labZoomSnap.opacity = 0
+        labZoomScale.xScale = 0.7
+        labZoomScale.yScale = 0.7
+        labZoomSnap.opacity = 1
         labZoomSnap.live = true
         labZoomSnap.sourceItem = postShotReviewPage
         labZoomSnap.visible = true
@@ -101,45 +100,21 @@ T.Page {
         function onFrameSwapped() {
             if (--postShotReviewPage._labZoomFrames > 0) return
             labZoomSnap.live = false
-            labZoomSnapFade.start()
-            LabSession.reviewReady = true
-            postShotReviewPage._labZoomMaybeEnd()
+            labZoomAnim.start()
         }
     }
-    // The page's picture follows the zoom the home screen started, and the live page
-    // takes over once the picture is in and the zoom has landed.
-    Connections {
-        target: LabSession
-        enabled: postShotReviewPage._labZoomOrigin.x >= 0
-        function onZoomScaleChanged() { postShotReviewPage._labZoomMaybeEnd() }
-    }
-    function _labZoomMaybeEnd(): void {
-        if (_labZoomOrigin.x >= 0 && LabSession.reviewReady && LabSession.zoomScale >= 1 && !labZoomSnapFade.running)
-            _labZoomEnd()
+    ParallelAnimation {
+        id: labZoomAnim
+        NumberAnimation { target: labZoomScale; property: "xScale"; to: 1; duration: 220 * LabSession.slowMotion; easing.type: Easing.OutCubic }
+        NumberAnimation { target: labZoomScale; property: "yScale"; to: 1; duration: 220 * LabSession.slowMotion; easing.type: Easing.OutCubic }
+        onFinished: postShotReviewPage._labZoomEnd()
     }
     function _labZoomEnd(): void {
-        labSaveStandIn()
-        _labZoomOrigin = Qt.point(-1, -1)
+        _labZoom = false
         labZoomSnap.visible = false
         labZoomSnap.sourceItem = null
+        labZoomBackground.visible = false
         postShotReviewPage.opacity = 1
-        labBackdrop.visible = false
-        labBackdrop.source = ""
-        LabSession.backdrop = ""
-    }
-    NumberAnimation {
-        id: labZoomSnapFade
-        target: labZoomSnap; property: "opacity"; to: 1; duration: 160 * LabSession.slowMotion
-        onFinished: postShotReviewPage._labZoomMaybeEnd()
-    }
-    // Keep a picture of this page for the next zoom's stand-in. Taken as the zoom lands,
-    // never while the page is being left: a grab still in flight when the page is
-    // destroyed crashed the app on Android.
-    function labSaveStandIn(): void {
-        if (Qt.platform.os === "wasm") return
-        const pos = postShotReviewPage.mapToItem(null, 0, 0)
-        LabSession.reviewRect = Qt.rect(pos.x, pos.y, postShotReviewPage.width, postShotReviewPage.height)
-        postShotReviewPage.grabToImage(r => { LabSession.standInGrab = r; LabSession.standInUrl = r.url })
     }
 
     property int _heldShotId: 0

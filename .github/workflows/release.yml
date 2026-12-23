@@ -1603,6 +1603,10 @@ jobs:
           QT_PLUGIN_PATH: ""
         run: |
           $exe = (Get-ChildItem -Recurse installer\deploy -Filter Decenza.exe | Select-Object -First 1).FullName
+          # Hide the Qt kit from PATH so only what the installer ships is found, as on a user's PC.
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch '\\Qt\\' }) -join ';'
+          $plugin = Get-ChildItem -Recurse installer\deploy -Filter qtgraphs2dimplplugin.dll | Select-Object -First 1
+          if ($plugin) { & dumpbin /dependents $plugin.FullName | Select-String "\.dll" }
           function Try-Start($label) {
             Write-Host "===== $label ====="
             Remove-Item -Force -ErrorAction SilentlyContinue "$env:APPDATA\crash.log"

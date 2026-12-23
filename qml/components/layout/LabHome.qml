@@ -237,7 +237,7 @@ Rectangle {
         else if (step === "unlock") LabPrefs.lockedShotId = 0
         else if (step === "openRecipes") toggleList("recipes")
         else if (step === "closeList" && openList !== "") toggleList(openList)
-        else if (step === "tapGraph") { grabBackdrop();
+        else if (step === "tapGraph") {
             const c = graphCard.mapToItem(null, graphCard.width / 2, graphCard.height / 2)
             openShotOrComparison(Qt.point(c.x, c.y))
         }
@@ -255,57 +255,8 @@ Rectangle {
             // over a picture of this screen (so nothing goes black behind it).
             LabSession.cachedShot = shotData
             LabSession.zoomOrigin = scenePos
-            LabSession.reviewReady = false
-            startStandIn(scenePos)
             AppShell.shotDetailRequested(shotData.id, shotIds)
         }
-    }
-    // The zoom starts on the tap with a picture of the last Shot Review page; the real
-    // page dissolves in over it once it has been drawn (LabSession.reviewReady).
-    function startStandIn(scenePos: point): void {
-        zoomGrow.stop()
-        standInFade.stop()
-        LabSession.zoomScale = 0.12   // shrunk from the very first frame
-        standIn.opacity = 1
-        standIn.source = LabSession.standInUrl
-        standIn.visible = LabSession.standInUrl.toString() !== ""
-        standInScale.origin.x = scenePos.x - standIn.x
-        standInScale.origin.y = scenePos.y - standIn.y
-        zoomGrow.restart()
-    }
-    Image {
-        id: standIn
-        parent: Overlay.overlay
-        z: 10000
-        readonly property bool known: LabSession.reviewRect.width > 0
-        x: known ? LabSession.reviewRect.x : 0
-        y: known ? LabSession.reviewRect.y : 0
-        width: known ? LabSession.reviewRect.width : (parent ? parent.width : 0)
-        height: known ? LabSession.reviewRect.height : (parent ? parent.height : 0)
-        visible: false
-        asynchronous: false
-        smooth: true
-        transform: Scale { id: standInScale; xScale: LabSession.zoomScale; yScale: LabSession.zoomScale }
-    }
-    NumberAnimation {
-        id: zoomGrow
-        target: LabSession; property: "zoomScale"; from: 0.12; to: 1
-        duration: 340 * LabSession.slowMotion; easing.type: Easing.OutCubic
-    }
-    NumberAnimation {
-        id: standInFade
-        target: standIn; property: "opacity"; to: 0; duration: 260 * LabSession.slowMotion
-        onFinished: { standIn.visible = false; standIn.source = "" }
-    }
-    Connections {
-        target: LabSession
-        function onReviewReadyChanged() {
-            if (!LabSession.reviewReady) return
-            if (standIn.visible) standInFade.restart()
-        }
-    }
-    function grabBackdrop(): void {
-        root.grabToImage(result => { LabSession.backdrop = result.url })
     }
 
     function widgetFor(type: string): var {
@@ -1213,9 +1164,6 @@ Rectangle {
                             }
                             TapHandler {
                                 grabPermissions: PointerHandler.CanTakeOverFromAnything
-                                // The home picture behind the zoom is taken on touch-down, so the
-                                // tap itself can open Shot Review without waiting for it.
-                                onPressedChanged: if (pressed) root.grabBackdrop()
                                 onTapped: (eventPoint, button) => root.openShotOrComparison(eventPoint.scenePosition)
                             }
                         }
