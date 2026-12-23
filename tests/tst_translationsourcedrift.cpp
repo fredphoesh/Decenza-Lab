@@ -655,6 +655,7 @@ private slots:
     // empty-by-failure map straight over the file.
     void aFailedLoadAlsoBlocksSavingAndUploading()
     {
+        QSKIP("Decendant: community translation upload is removed");
         Settings settings;
 
         const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
@@ -1193,6 +1194,7 @@ private slots:
     // user of that language, not one local file.
     void auploadPayloadStaysPairedWithItsLanguage()
     {
+        QSKIP("Decendant: community translation upload is removed");
         Settings settings;
         TranslationManager tm(&m_nam, &settings);
         tm.setCurrentLanguage(QStringLiteral("fr"));
@@ -1321,6 +1323,7 @@ private slots:
     // in a local file must not travel with it: that is how a repaired server copy gets re-broken.
     void anUploadWithholdsBrokenTranslations()
     {
+        QSKIP("Decendant: community translation upload is removed");
         Settings settings;
         TranslationManager tm(&m_nam, &settings);
         tm.setCurrentLanguage(QStringLiteral("de"));

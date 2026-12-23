@@ -96,18 +96,6 @@
     },
     {
       "tabId": "machine",
-      "cardId": "shotMap",
-      "title": "Shot Map",
-      "keywords": [
-        "map",
-        "location",
-        "gps",
-        "share",
-        "global"
-      ]
-    },
-    {
-      "tabId": "machine",
       "cardId": "maintenance",
       "title": "Maintenance",
       "keywords": [
@@ -284,18 +272,6 @@
         "unlock",
         "gui",
         "disconnect"
-      ]
-    },
-    {
-      "tabId": "machine",
-      "cardId": "pocketIntegration",
-      "title": "Pocket Integration",
-      "keywords": [
-        "pocket",
-        "remote",
-        "pair",
-        "control",
-        "screen"
       ]
     },
     {
