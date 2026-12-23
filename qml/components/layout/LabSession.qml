@@ -1,6 +1,5 @@
 pragma Singleton
 import QtQuick
-import QtCore
 
 // Decenza-Lab: hand-offs between pages for this session only (never saved).
 QtObject {
@@ -18,11 +17,13 @@ QtObject {
     property bool reviewReady: false
     // Where Shot Review sits in the window, so its stand-in lines up with it.
     property rect reviewRect: Qt.rect(0, 0, 0, 0)
+    // A picture of the last Shot Review page shown (kept in memory, this session only),
+    // zoomed up as a stand-in while the real page is built.
+    property url standInUrl
+    property var standInGrab: null   // keeps the grabbed image alive for its url
+    // Where Shot Review sits in the window, so its stand-in lines up with it.
+    property rect reviewRect: Qt.rect(0, 0, 0, 0)
     // A picture of the last Shot Review page shown, zoomed up as a stand-in while the
     // real page is built.
     readonly property url standInUrl: StandardPaths.writableLocation(StandardPaths.AppDataLocation) + "/lab-review-standin.png"
-    function standInPath(): string {
-        const u = standInUrl.toString()
-        return Qt.platform.os === "windows" ? u.replace(/^file:\/\/\//, "") : u.replace(/^file:\/\//, "")
-    }
 }

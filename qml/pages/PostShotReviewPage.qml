@@ -136,7 +136,7 @@ T.Page {
         if (Qt.platform.os === "wasm") return
         const pos = postShotReviewPage.mapToItem(null, 0, 0)
         LabSession.reviewRect = Qt.rect(pos.x, pos.y, postShotReviewPage.width, postShotReviewPage.height)
-        postShotReviewPage.grabToImage(r => r.saveToFile(LabSession.standInPath()))
+        postShotReviewPage.grabToImage(r => { LabSession.standInGrab = r; LabSession.standInUrl = r.url })
     }
 
     property int _heldShotId: 0

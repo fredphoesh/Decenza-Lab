@@ -263,10 +263,12 @@ Rectangle {
     // The zoom starts on the tap with a picture of the last Shot Review page; the real
     // page dissolves in over it once it has been drawn (LabSession.reviewReady).
     function startStandIn(scenePos: point): void {
+        zoomGrow.stop()
+        standInFade.stop()
+        LabSession.zoomScale = 0.12   // shrunk from the very first frame
         standIn.opacity = 1
-        standIn.source = ""
         standIn.source = LabSession.standInUrl
-        standIn.visible = standIn.status === Image.Ready
+        standIn.visible = LabSession.standInUrl.toString() !== ""
         standInScale.origin.x = scenePos.x - standIn.x
         standInScale.origin.y = scenePos.y - standIn.y
         zoomGrow.restart()
@@ -282,7 +284,6 @@ Rectangle {
         height: known ? LabSession.reviewRect.height : (parent ? parent.height : 0)
         visible: false
         asynchronous: false
-        cache: false
         smooth: true
         transform: Scale { id: standInScale; xScale: LabSession.zoomScale; yScale: LabSession.zoomScale }
     }
@@ -293,7 +294,7 @@ Rectangle {
     }
     NumberAnimation {
         id: standInFade
-        target: standIn; property: "opacity"; to: 0; duration: 160 * LabSession.slowMotion
+        target: standIn; property: "opacity"; to: 0; duration: 260 * LabSession.slowMotion
         onFinished: { standIn.visible = false; standIn.source = "" }
     }
     Connections {
