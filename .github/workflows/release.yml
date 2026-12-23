@@ -666,7 +666,7 @@ jobs:
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             echo "Creating release $TAG"
             gh release create "$TAG" \
-              --title "Decenza Lab $TAG" \
+              --title "Decendant $TAG" \
               --generate-notes
           fi
 
@@ -1569,7 +1569,7 @@ jobs:
           #define VersionNumber "$VERSION"
           #define TargetName "Decenza"
           #define TargetArch "x64"
-          #define TargetProduct "Decenza-Lab"
+          #define TargetProduct "Decendant"
           #define TargetCompany "Decenza"
           "@ | Out-File -FilePath "installer\version.iss" -Encoding ASCII
 
@@ -1652,7 +1652,7 @@ jobs:
 
           echo "Uploading to release: $TAG"
           if ! gh release view "$TAG" > /dev/null 2>&1; then
-            gh release create "$TAG" --title "Decenza Lab $TAG" --generate-notes
+            gh release create "$TAG" --title "Decendant $TAG" --generate-notes
           fi
           gh release upload "$TAG" "$INSTALLER" --clobber
 
