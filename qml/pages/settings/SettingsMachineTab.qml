@@ -13,7 +13,7 @@ import Decenza
 
 KeyboardAwareContainer {
     id: machineTab
-    textFields: [manualCityField]
+    textFields: []
     targetFlickable: contentFlickable
 
     // Local properties
