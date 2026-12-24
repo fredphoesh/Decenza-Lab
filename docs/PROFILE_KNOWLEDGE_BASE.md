@@ -39,7 +39,7 @@ UGS is a **relative scale**, not a unit of grinder adjustment. Mapping UGS dista
 | 1.25 | Flat 9 Bar (E61) | Constant 9 bar, no pre-infusion. |
 | 1.5 | A-Flow | Long soak "heals" a slightly coarser, faster-flowing puck. |
 | 2 | Gentle & Sweet | Constant 6 bar, 2–3 ml/s flow. |
-| 2.5 | Extractamundo Dos | Low pressure (6 bar) allows this slightly coarser, "juicier" window. |
+| 2 | Extractamundo Dos | Low pressure (6 bar) allows this slightly coarser, "juicier" window. |
 | 5 | Turbo Shot | The "clarity jump" — ~15s with 6-bar ceiling. |
 | 6 | TurboTurbo | Even less resistance; leans toward Allongé flow rate. |
 | 8 | **Rao Allongé** | Coarse anchor. Max flow (~4.5 ml/s). |

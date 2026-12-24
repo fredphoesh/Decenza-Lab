@@ -2599,11 +2599,11 @@ private slots:
             QCOMPARE(turbo.value(QStringLiteral("ugsDelta")).toDouble(), 4.0);
             QCOMPARE(turbo.value(QStringLiteral("ugsDirection")).toString(), QStringLiteral("coarser"));
             QVERIFY(!turbo.contains(QStringLiteral("setting")));
-            // The cap: Extractamundo Dos (UGS 2.5) is past the range but within 1.5 of it,
-            // 6 + 0.5·2 = 7; Turbo Shot (UGS 5) is past the cap.
+            // Extractamundo Dos shares Gentle & Sweet's UGS 2, so it takes that rated shot's
+            // setting directly; Turbo Shot (UGS 5) is past the cap.
             const QVariantMap ed = suggest("TestRoaster", "Extractamundo Dos");
-            QCOMPARE(ed.value(QStringLiteral("setting")).toString(), QStringLiteral("7"));
-            QCOMPARE(ed.value(QStringLiteral("source")).toString(), QStringLiteral("derived"));
+            QCOMPARE(ed.value(QStringLiteral("setting")).toString(), QStringLiteral("6"));
+            QCOMPARE(ed.value(QStringLiteral("source")).toString(), QStringLiteral("sameUgs"));
             QCOMPARE(suggest("TestRoaster", "Turbo Shot").value(QStringLiteral("reason")).toString(),
                      QStringLiteral("outsideRange"));
             QCOMPARE(suggest("OtherRoaster", "Adaptive v2").value(QStringLiteral("reason")).toString(),
