@@ -54,6 +54,7 @@ ColumnLayout {
     }
 
     Text {
+        visible: root.secondaryText !== ""
         text: root.secondaryText
         font: Theme.captionFont
         // Softened contentColor rather than textSecondaryColor, for the same reason.

@@ -601,6 +601,16 @@ public:
         // === Skip-first-frame ===
         bool skipFirstFrame = false;
 
+        // === Manual rescue (Decendant) ===
+        // The pressure target was raised by hand (the DE1 group-head slider) during
+        // the pour to keep a choking shot flowing. Profiles move the target in
+        // straight lines and rarely raise it once the pour has begun, so a target
+        // that climbs inside a ramp-down/decline stage, or zig-zags, is a hand.
+        bool manualPressureRescue = false;
+        double manualPressureAtSec = 0.0;
+        // finalWeight / targetWeight when a target was set, else 0.
+        double yieldToTargetRatio = 0.0;
+
         // === Verdict category (no prose) ===
         // Stable enum-like string for downstream agents. The dialog's
         // English verdict text is composed from this category but is NOT
@@ -614,6 +624,8 @@ public:
         //                                   `checked` flag stays false)
         //   "puckTruncated"               — pour never pressurized
         //   "skipFirstFrame"              — frame 0 not executed
+        //   "manualPressureRescue"        — pressure raised by hand to keep a choking
+        //                                   puck flowing: grind too fine
         //   "yieldOvershoot"              — gusher
         //   "chokedPuck"                  — puck choked off
         //   "puckIntegrityGrindFine"      — channeling/warning + grind too fine

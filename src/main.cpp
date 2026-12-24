@@ -199,6 +199,7 @@ extern "C" const char* __ubsan_default_options()
 #include <memory>
 #include <functional>
 #include <QTime>
+#include <QMouseEvent>
 #include <vector>
 #include "core/storagelogging.h"
 #include <QElapsedTimer>
@@ -4367,8 +4368,27 @@ int main(int argc, char *argv[])
             // Preset row opening and closing, then a tap on the graph (frames 40 ms apart).
             QTimer::singleShot(176000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("openRecipes")); grabSeq(QStringLiteral("6-open"), 16); });
             QTimer::singleShot(182000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("closeList")); grabSeq(QStringLiteral("7-close"), 16); });
-            QTimer::singleShot(188000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("tapGraph")); grabSeq(QStringLiteral("8-zoom"), 20); });
-            QTimer::singleShot(198000, shotWindow, []() { QCoreApplication::exit(0); });
+            // A real mouse click on the share (floppy disk) button, then the menu it opens.
+            QTimer::singleShot(185000, shotWindow, [lab]() { lab(QStringLiteral("testNotes")); });
+            QTimer::singleShot(186000, shotWindow, [shotWindow, grab]() {
+                QObject* home = shotWindow->findChild<QObject*>(QStringLiteral("labHomeIdle"));
+                QVariant pos;
+                if (!home || !QMetaObject::invokeMethod(home, "copyButtonScenePos", Q_RETURN_ARG(QVariant, pos)))
+                    return;
+                const QVariantList xy = pos.toList();
+                if (xy.size() != 2) return;
+                const QPointF at(xy[0].toDouble(), xy[1].toDouble());
+                QMouseEvent press(QEvent::MouseButtonPress, at, shotWindow->mapToGlobal(at),
+                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(shotWindow, &press);
+                QMouseEvent release(QEvent::MouseButtonRelease, at, shotWindow->mapToGlobal(at),
+                                    Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(shotWindow, &release);
+                QTimer::singleShot(1500, shotWindow, [grab]() { grab(QStringLiteral("9-copy.png")); });
+            });
+            QTimer::singleShot(190000, shotWindow, [lab]() { lab(QStringLiteral("closeCopy")); });
+            QTimer::singleShot(192000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("tapGraph")); grabSeq(QStringLiteral("8-zoom"), 20); });
+            QTimer::singleShot(204000, shotWindow, []() { QCoreApplication::exit(0); });
         }
     }
 

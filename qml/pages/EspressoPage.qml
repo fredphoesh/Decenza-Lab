@@ -1320,11 +1320,33 @@ T.Page {
         }
 
         // Full screen: a tap anywhere not on a button returns to the home view.
+        // A tap on or near a button (a finger-width all round) never toggles.
         Item {
+            id: labSizeToggle
             anchors.fill: espressoPage.labFull ? parent : extractionViewLoader
             TapHandler {
                 enabled: LabPrefs.newHome
-                onTapped: espressoPage.labFullScreen = !espressoPage.labFullScreen
+                onTapped: function(eventPoint) {
+                    if (!labSizeToggle.nearButton(espressoPage, eventPoint.scenePosition))
+                        espressoPage.labFullScreen = !espressoPage.labFullScreen
+                }
+            }
+            function nearButton(item: Item, scenePos: point): bool {
+                const margin = Theme.scaled(40)
+                for (let i = 0; i < item.children.length; ++i) {
+                    const c = item.children[i]
+                    if (!c.visible || c === labSizeToggle) continue
+                    // Large accessible areas (a whole-graph reader) are not buttons.
+                    if (c["accessibleName"] !== undefined && c.width > 0 && c.height > 0
+                            && c.width * c.height < espressoPage.width * espressoPage.height * 0.25) {
+                        const p = c.mapFromItem(null, scenePos.x, scenePos.y)
+                        if (p.x >= -margin && p.y >= -margin
+                                && p.x <= c.width + margin && p.y <= c.height + margin)
+                            return true
+                    }
+                    if (nearButton(c, scenePos)) return true
+                }
+                return false
             }
         }
     }

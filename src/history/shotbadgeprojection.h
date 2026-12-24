@@ -45,11 +45,11 @@ inline BadgeFlags deriveBadgesFromAnalysis(const ShotAnalysis::DetectorResults& 
     flags.pourTruncatedDetected = d.pourTruncated;
     flags.skipFirstFrameDetected = d.skipFirstFrame;
     flags.channelingDetected = (d.channelingSeverity == QStringLiteral("sustained"));
-    flags.grindIssueDetected = d.grindHasData
+    flags.grindIssueDetected = d.manualPressureRescue || (d.grindHasData
         && (d.grindChokedPuck
             || d.grindYieldOvershoot
             || d.grindLimiterPinned
-            || std::abs(d.grindFlowDeltaMlPerSec) > ShotAnalysis::FLOW_DEVIATION_THRESHOLD);
+            || std::abs(d.grindFlowDeltaMlPerSec) > ShotAnalysis::FLOW_DEVIATION_THRESHOLD));
     return flags;
 }
 

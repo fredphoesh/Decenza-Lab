@@ -284,6 +284,9 @@ ShotProjection ShotHistoryStorage::convertShotRecord(const ShotRecord& record)
         detectorResults["pourStartSec"] = d.pourStartSec;
         detectorResults["pourEndSec"] = d.pourEndSec;
         detectorResults["skipFirstFrame"] = d.skipFirstFrame;
+        detectorResults["manualPressureRescue"] = d.manualPressureRescue;
+        if (d.manualPressureRescue) detectorResults["manualPressureAtSec"] = d.manualPressureAtSec;
+        if (d.yieldToTargetRatio > 0.0) detectorResults["yieldToTargetRatio"] = d.yieldToTargetRatio;
         detectorResults["verdictCategory"] = d.verdictCategory;
 
         p.detectorResults = detectorResults;

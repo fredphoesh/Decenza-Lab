@@ -204,6 +204,7 @@ Rectangle {
     // The text the summary box is showing.
     // The text the box holds: the notes, or what is being typed.
     function boxText(): string {
+        if (_testBoxText !== "") return _testBoxText
         return aiTyping ? questionField.text.trim() : notes
     }
     function copyBoxText(): void {
@@ -211,10 +212,18 @@ Rectangle {
         const text = boxText()
         if (text === "") return
         if (LocalClipboard.writeText(LocalClipboard.newRequestId(), text)) {
+            const t = copyButton.mapToItem(root, 0, 0)
+            copiedToast.x = t.x
+            copiedToast.y = t.y - copiedToast.height - 8 * root.u
             copiedToast.visible = true
             copiedHide.restart()
         }
         LabShare.refresh()
+        // Placed when opened: a binding on mapToItem() is evaluated once, before
+        // the layout settles, and could leave the menu off screen.
+        const p = copyButton.mapToItem(root, 0, 0)
+        copyMenu.x = Math.max(8 * root.u, p.x)
+        copyMenu.y = Math.max(8 * root.u, p.y - copyMenu.implicitHeight - copiedToast.height - 16 * root.u)
         copyMenu.open()
     }
     // "19 Dec '26 11:24"
@@ -230,6 +239,12 @@ Rectangle {
     }
 
     // CI only: the screenshot run drives the home screen through these steps.
+    // CI test run only: text for the notes box when the simulated shot has none.
+    property string _testBoxText: ""
+    function copyButtonScenePos(): var {
+        const p = copyButton.mapToItem(null, copyButton.width / 2, copyButton.height / 2)
+        return [p.x, p.y]
+    }
     function labTest(step: var): void {
         if (step === "lockNewest" && shotIds.length > 0) LabPrefs.lockedShotId = shotIds[0]
         else if (step === "lockOlder" && shotIds.length > 1) LabPrefs.lockedShotId = shotIds[1]
@@ -237,6 +252,8 @@ Rectangle {
         else if (step === "unlock") LabPrefs.lockedShotId = 0
         else if (step === "openRecipes") toggleList("recipes")
         else if (step === "closeList" && openList !== "") toggleList(openList)
+        else if (step === "testNotes") _testBoxText = "Test note for the share menu"
+        else if (step === "closeCopy") { copyMenu.close(); _testBoxText = "" }
         else if (step === "tapGraph") {
             const c = graphCard.mapToItem(null, graphCard.width / 2, graphCard.height / 2)
             openShotOrComparison(Qt.point(c.x, c.y))
@@ -1367,8 +1384,6 @@ Rectangle {
         id: copiedToast
         visible: false
         z: 60
-        x: copyButton.mapToItem(root, 0, 0).x
-        y: copyButton.mapToItem(root, 0, 0).y - height - 8 * root.u
         width: copiedText.implicitWidth + 24 * root.u
         height: copiedText.implicitHeight + 12 * root.u
         radius: height / 2
@@ -1387,8 +1402,6 @@ Rectangle {
 
     Popup {
         id: copyMenu
-        x: copyButton.mapToItem(root, 0, 0).x
-        y: copyButton.mapToItem(root, 0, 0).y - height - copiedToast.height - 16 * root.u
         padding: 6 * root.u
         background: Rectangle { color: Theme.cardBackgroundColor; border.color: Theme.borderColor; radius: 10 * root.u }
         contentItem: Column {

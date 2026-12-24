@@ -2527,7 +2527,7 @@ T.Page {
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     anchors.margins: Theme.spacingSmall
-                    showPhaseLabels: Settings.graph.advancedMode
+                    showPhaseLabels: true
                     // Decenza-Lab: shots never get near 12 bar; the room goes to the curves.
                     pressureAxisMax: 10
                     pressureData: postShotReviewPage.editShotData.pressure || []
@@ -4298,8 +4298,11 @@ T.Page {
         leftContent: BottomBarSubtitle {
             bar: bottomBar
             page: postShotReviewPage
-            primaryText: postShotReviewPage.editShotData.profileName || ""
-            secondaryText: postShotReviewPage.editShotData.dateTime || ""
+            // Decendant: one line, so it fits the slim bar.
+            widthFraction: 0.45
+            primaryText: (postShotReviewPage.editShotData.profileName || "")
+                + (postShotReviewPage.editShotData.timestamp
+                   ? " · " + postShotReviewPage.labDate(postShotReviewPage.editShotData.timestamp) : "")
         }
 
         // Undo button — edits autosave on every commit point; this reverts the

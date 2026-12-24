@@ -1228,6 +1228,78 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
         }
     }
 
+    // --- Manual rescue (Decendant) ---
+    // A rescued shot's time, ratio and pressure are the rescue, not the result.
+    if (!pourTruncated && !skipFirstFrame && pressureGoal.size() >= 10 && pourEnd > pourStart) {
+        constexpr double kSwingBar = 0.4;          // a deliberate slider move, not goal jitter
+        constexpr double kDeclineRiseBar = 0.8;    // rise inside a ramp-down/decline stage
+        double runMin = 1e9, runMinT = 0.0, anchor = std::nan(""), ext = 0.0, firstSwingT = -1.0;
+        int dir = 0, reversals = 0;
+        for (const QPointF& g : pressureGoal) {
+            const double t = g.x(), v = g.y();
+            if (t < pourStart + 2.0 || t > pourEnd || v <= 0.05) continue;
+            bool isFlow = false;
+            if (phaseAtTime(phases, t, &isFlow) && isFlow) {
+                runMin = 1e9; dir = 0; anchor = std::nan("");
+                continue;
+            }
+            QString stage;
+            for (const auto& ph : phases) { if (ph.time <= t) stage = ph.label.toLower(); else break; }
+            if (v < runMin) { runMin = v; runMinT = t; }
+            if (!d.manualPressureRescue && (stage.contains("down") || stage.contains("declin"))
+                && v - runMin >= kDeclineRiseBar) {
+                d.manualPressureRescue = true;
+                d.manualPressureAtSec = runMinT;
+            }
+            if (std::isnan(anchor)) { anchor = v; continue; }
+            if (dir == 0) {
+                if (std::abs(v - anchor) >= kSwingBar) { dir = v > anchor ? 1 : -1; ext = v; }
+            } else if (dir == 1) {
+                if (v > ext) ext = v;
+                else if (ext - v >= kSwingBar) { ++reversals; dir = -1; ext = v; if (firstSwingT < 0) firstSwingT = t; }
+            } else {
+                if (v < ext) ext = v;
+                else if (v - ext >= kSwingBar) { ++reversals; dir = 1; ext = v; if (firstSwingT < 0) firstSwingT = t; }
+            }
+        }
+        // One reversal is a normal ramp-up then decline; three is a hand on the slider.
+        if (!d.manualPressureRescue && reversals >= 3) {
+            d.manualPressureRescue = true;
+            d.manualPressureAtSec = firstSwingT;
+        }
+        if (d.manualPressureRescue) {
+            QVariantMap line;
+            line["text"] = QStringLiteral("Pressure was raised by hand at about %1 s to keep the shot "
+                "flowing — the puck was choking, so the grind is too fine. This shot's time, "
+                "ratio and pressure are the rescue, not the result.")
+                .arg(d.manualPressureAtSec, 0, 'f', 0);
+            line["type"] = QStringLiteral("warning");
+            line["kind"] = QStringLiteral("manual_pressure_rescue");
+            lines.append(line);
+        }
+    }
+    if (targetWeightG > 5.0 && finalWeightG > 0.0) {
+        d.yieldToTargetRatio = finalWeightG / targetWeightG;
+        if (d.yieldToTargetRatio < 0.8 && !pourTruncated && !grind.chokedPuck) {
+            QVariantMap line;
+            line["text"] = QStringLiteral("Stopped at %1 g against a %2 g target — the stop was "
+                "early, so time and ratio are where the shot was ended, not extraction results. "
+                "Ending early on a slow shot means the grind was too fine.")
+                .arg(finalWeightG, 0, 'f', 1).arg(targetWeightG, 0, 'f', 0);
+            line["type"] = QStringLiteral("observation");
+            line["kind"] = QStringLiteral("yield_short_of_target");
+            lines.append(line);
+        } else if (d.yieldToTargetRatio > 1.15 && !grind.yieldOvershoot) {
+            QVariantMap line;
+            line["text"] = QStringLiteral("Ran to %1 g against a %2 g target — extending the yield "
+                "is how a fast, under-extracting shot is balanced, so the grind was too coarse.")
+                .arg(finalWeightG, 0, 'f', 1).arg(targetWeightG, 0, 'f', 0);
+            line["type"] = QStringLiteral("observation");
+            line["kind"] = QStringLiteral("yield_past_target");
+            lines.append(line);
+        }
+    }
+
     // --- Verdict ---
     bool hasWarning = false, hasCaution = false;
     for (const auto& lineVar : lines) {
@@ -1258,6 +1330,10 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
         verdict["text"] = QStringLiteral("Verdict: First profile step was skipped \u2014 "
             "power-cycle the machine to fix a firmware bug, "
             "or review the profile's first step settings.");
+    } else if (d.manualPressureRescue) {
+        d.verdictCategory = QStringLiteral("manualPressureRescue");
+        verdict["text"] = QStringLiteral("Verdict: Rescued by hand — the pressure had to be raised "
+            "to keep it flowing, so the grind is too fine. Grind coarser.");
     } else if (grind.yieldOvershoot) {
         // The mirror of the choked-puck verdict: yield blew past target by
         // > 20%, the puck offered too little resistance. Mutually exclusive
