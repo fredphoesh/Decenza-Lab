@@ -38,7 +38,7 @@ name: Nightly sanitizers
 
 on:
   schedule:
-    - cron: '23 4 * * *'
+    - cron: '23 4 * * 0'  # Decendant: weekly, Sunday
   workflow_dispatch:
 
 # No compiler cache. Nobody waits on this job, and its two ccache entries
