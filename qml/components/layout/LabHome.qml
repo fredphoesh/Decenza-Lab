@@ -993,7 +993,8 @@ Rectangle {
                     AccessibleTapHandler {
                         anchors.fill: parent
                         accessibleName: choice.modelData.label
-                        supportDoubleClick: ["recipes", "profiles", "beans"].indexOf(choiceRow.shownList) >= 0
+                        supportDoubleClick: choiceRow.shownList === "recipes" || choiceRow.shownList === "profiles"
+                                            || choiceRow.shownList === "beans"
                         onAccessibleClicked: root.pickListItem(choice.modelData.key)
                         onAccessibleDoubleClicked: if (root.openList === choiceRow.shownList) root.browseChip(root.openList, choice.modelData)
                     }
