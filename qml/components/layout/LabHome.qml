@@ -326,7 +326,30 @@ Rectangle {
 
     function refreshShots(): void {
         if (liveMode) return
-        _pageRequestId = HistoryService.requestPage({}, 0, 50)
+        _pageRequestId = HistoryService.requestPage(browseRecipeId > 0 ? { recipeId: browseRecipeId } : {}, 0, 50)
+    }
+    // Double tap on a recipe chip: the graph steps through that recipe's shots.
+    // Closing the recipe row ends it; a shot loaded meanwhile becomes the grey master.
+    property int browseRecipeId: 0
+    property bool browseEmpty: false
+    property int _browseLoadedId: 0
+    property bool _startAtNewest: false
+    function browseRecipe(id: int): void {
+        browseRecipeId = id
+        browseEmpty = false
+        _browseLoadedId = 0
+        _startAtNewest = true
+        refreshShots()
+    }
+    function endBrowse(): void {
+        if (browseRecipeId <= 0) return
+        if (_browseLoadedId > 0) LabPrefs.lockedShotId = _browseLoadedId
+        browseRecipeId = 0
+        browseEmpty = false
+        _browseLoadedId = 0
+        _loadedShotId = 0
+        _startAtNewest = true
+        refreshShots()
     }
     function loadShotAt(index: int): void {
         if (index < 0 || index >= shotIds.length) return
@@ -517,6 +540,8 @@ Rectangle {
         function onPageReady(requestId, offset, results, totalCount, reason) {
             if (requestId !== root._pageRequestId) return
             root._pageRequestId = ""
+            if (root.browseRecipeId > 0 && results.length === 0) { root.browseEmpty = true; return }
+            root.browseEmpty = false
             var ids = []
             for (let i = 0; i < results.length; ++i) {
                 const id = Number(results[i].id)
@@ -524,10 +549,12 @@ Rectangle {
             }
             // A new shot goes to the front; otherwise stay on the shot being looked at
             // (saving notes refreshes the list), or show the one loaded from History.
-            const newShot = ids.length > 0 && ids[0] !== root.shotIds[0]
-            const keepId = root._loadedShotId > 0 ? root._loadedShotId
+            const newShot = ids.length > 0 && ids[0] !== root.shotIds[0] && root.browseRecipeId <= 0
+            const keepId = root._startAtNewest ? 0
+                         : root._loadedShotId > 0 ? root._loadedShotId
                          : (!newShot && root.shotData && root.shotData.id ? Number(root.shotData.id) : 0)
             root._loadedShotId = 0
+            root._startAtNewest = false
             root.shotIds = ids
             const keep = keepId > 0 ? ids.indexOf(keepId) : -1
             root.loadShotAt(keep >= 0 ? keep : 0)
@@ -963,7 +990,9 @@ Rectangle {
                     AccessibleTapHandler {
                         anchors.fill: parent
                         accessibleName: choice.modelData.label
+                        supportDoubleClick: choiceRow.shownList === "recipes"
                         onAccessibleClicked: root.pickListItem(choice.modelData.key)
+                        onAccessibleDoubleClicked: if (root.openList === "recipes") root.browseRecipe(Number(choice.modelData.key))
                     }
                 }
                 // Soft fade at the right edge hints there is more to swipe to.
@@ -1042,6 +1071,9 @@ Rectangle {
                     anchors.bottomMargin: 4 * root.u
                     spacing: 0
 
+                    RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8 * root.u
                     Text {
                         Layout.fillWidth: true
                         Layout.leftMargin: 4 * root.u
@@ -1058,6 +1090,19 @@ Rectangle {
                                  root.shotData.grinderSetting || "",
                                  (root.shotData.enjoyment0to100 || 0) > 0 ? "★ " + root.shotData.enjoyment0to100 : "",
                                  root.shortDate(Number(root.shotData.timestamp || 0))].filter(x => x.length > 0).join("  -  ")
+                    }
+                    Text {
+                        visible: root.browseRecipeId > 0 && !root.liveMode
+                        Layout.rightMargin: 4 * root.u
+                        color: root.valueColor
+                        font.family: Theme.bodyFont.family
+                        font.pixelSize: 15 * root.u
+                        font.bold: true
+                        text: root.browseEmpty
+                              ? TranslationManager.translate("lab.home.recipeNoShots", "No shots with this recipe yet")
+                              : TranslationManager.translate("lab.home.recipeShotCount", "%1 of %2")
+                                    .arg(root.currentIndex + 1).arg(root.shotIds.length)
+                    }
                     }
 
                     // Graph + the 40u row below it. In live mode EspressoPage draws here.
@@ -1239,7 +1284,10 @@ Rectangle {
                                 checkable: false
                                 active: true
                                 label: TranslationManager.translate("lab.home.load", "Load")
-                                onToggled: HistoryService.loadShotWithMetadata(root.shotData.id)
+                                onToggled: {
+                                    if (root.browseRecipeId > 0) root._browseLoadedId = Number(root.shotData.id || 0)
+                                    HistoryService.loadShotWithMetadata(root.shotData.id)
+                                }
                             }
                             GraphChipRow {
                                 anchors.centerIn: parent
@@ -1488,7 +1536,10 @@ Rectangle {
     PointHandler {
         onActiveChanged: if (active) root.hideBigReadouts()
     }
-    onOpenListChanged: hideBigReadouts()
+    onOpenListChanged: {
+        hideBigReadouts()
+        if (openList !== "recipes") endBrowse()
+    }
     Connections {
         target: MachineState
         function onPhaseChanged() { root.hideBigReadouts() }
