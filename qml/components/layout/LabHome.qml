@@ -334,7 +334,6 @@ Rectangle {
     property string browseList: ""
     readonly property bool browsing: browseList !== ""
     property bool browseEmpty: false
-    property int _browseLoadedId: 0
     property bool _startAtNewest: false
     function browseChip(list: string, item: var): void {
         if (list === "recipes") browseFilter = { recipeId: Number(item.key) }
@@ -343,17 +342,14 @@ Rectangle {
         else return
         browseList = list
         browseEmpty = false
-        _browseLoadedId = 0
         _startAtNewest = true
         refreshShots()
     }
     function endBrowse(): void {
         if (!browsing) return
-        if (_browseLoadedId > 0) LabPrefs.lockedShotId = _browseLoadedId
         browseList = ""
         browseFilter = ({})
         browseEmpty = false
-        _browseLoadedId = 0
         _loadedShotId = 0
         _startAtNewest = true
         refreshShots()
@@ -1291,8 +1287,9 @@ Rectangle {
                                 checkable: false
                                 active: true
                                 label: TranslationManager.translate("lab.home.load", "Load")
+                                // Loading a shot makes it the grey comparison straight away.
                                 onToggled: {
-                                    if (root.browsing) root._browseLoadedId = Number(root.shotData.id || 0)
+                                    LabPrefs.lockedShotId = Number(root.shotData.id || 0)
                                     HistoryService.loadShotWithMetadata(root.shotData.id)
                                 }
                             }
