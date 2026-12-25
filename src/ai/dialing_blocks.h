@@ -542,9 +542,13 @@ QVariantMap grindCalibrationForPackage(QSqlDatabase& db, qint64 packageId);
 // outsideRange)}; notCalibrated and outsideRange also carry the start* fields,
 // ugsDelta and ugsDirection. An empty map when the
 // history cannot be read or the shot has no grinder.
+// Decendant: the user's reference shot (source "reference") comes first when it is this
+// coffee, and a newer shot judged too fine or too coarse moves the number past its own
+// setting (source "tooFine" | "tooCoarse", start* naming that shot). `ladder` holds the
+// settings around the number in the grinder's notation, `step` their spacing.
 QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString& beanBrand,
                                const QString& beanType, const QString& roastDate,
-                               const QString& profileKbId);
+                               const QString& profileKbId, const QString& profileTitle = QString());
 
 // Undated shots of one coffee more than this far apart belong to different bags.
 constexpr qint64 kUndatedBatchGapDays = 90;

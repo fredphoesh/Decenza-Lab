@@ -45,11 +45,17 @@ inline BadgeFlags deriveBadgesFromAnalysis(const ShotAnalysis::DetectorResults& 
     flags.pourTruncatedDetected = d.pourTruncated;
     flags.skipFirstFrameDetected = d.skipFirstFrame;
     flags.channelingDetected = (d.channelingSeverity == QStringLiteral("sustained"));
-    flags.grindIssueDetected = d.manualPressureRescue || (d.grindHasData
-        && (d.grindChokedPuck
-            || d.grindYieldOvershoot
-            || d.grindLimiterPinned
-            || std::abs(d.grindFlowDeltaMlPerSec) > ShotAnalysis::FLOW_DEVIATION_THRESHOLD));
+    // The user's reference shot settles the grind either way.
+    if (d.grindCallBasis == QLatin1String("reference"))
+        flags.grindIssueDetected = d.grindCall != QLatin1String("good");
+    else
+        flags.grindIssueDetected = d.manualPressureRescue
+            || d.grindCallBasis == QLatin1String("yield")
+            || (d.grindHasData
+                && (d.grindChokedPuck
+                    || d.grindYieldOvershoot
+                    || d.grindLimiterPinned
+                    || std::abs(d.grindFlowDeltaMlPerSec) > ShotAnalysis::FLOW_DEVIATION_THRESHOLD));
     return flags;
 }
 

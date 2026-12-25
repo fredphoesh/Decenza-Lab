@@ -61,6 +61,9 @@ Rectangle {
     component ValueLine: Text {
         required property string label
         required property string value
+        property string note: ""       // small, after the value
+        property bool dim: false
+        opacity: dim ? 0.5 : 1
         Layout.fillWidth: true
         topPadding: 6 * root.u
         bottomPadding: 6 * root.u
@@ -69,6 +72,7 @@ Rectangle {
         font.pixelSize: 17 * root.u
         color: Theme.textColor
         text: "<b>" + label + "</b>&nbsp;&nbsp;<font color='" + root.valueColor + "'><b>" + value + "</b></font>"
+              + (note !== "" ? "&nbsp;<font size='2'>\u00b7&nbsp;" + note + "</font>" : "")
     }
 
     component RoundButton: Rectangle {
@@ -254,6 +258,15 @@ Rectangle {
         else if (step === "closeList" && openList !== "") toggleList(openList)
         else if (step === "testNotes") _testBoxText = "Test note for the share menu"
         else if (step === "closeCopy") { copyMenu.close(); _testBoxText = "" }
+        else if (step === "nextGrind") {
+            LabPrefs.planGrind(geniusRequest.planKey, geniusRequest.packageId, "20.5", "claude")
+            geniusDialog.openFor(Number(BagService.activeBagId),
+                                 String(ProfileService.currentProfileSummary.title || ""))
+        }
+        else if (step === "closeNextGrind") {
+            geniusDialog.close()
+            LabPrefs.dropPlannedGrind(geniusRequest.planKey)
+        }
         else if (step === "tapGraph") {
             const c = graphCard.mapToItem(null, graphCard.width / 2, graphCard.height / 2)
             openShotOrComparison(Qt.point(c.x, c.y))
@@ -505,6 +518,11 @@ Rectangle {
         }
         function onStateChanged() {
             const reply = ConversationSession.state.lastResponse || ""
+            const asking = ConversationSession.state.busy === true
+            if (root._aiWasBusy && !asking && !root.liveMode
+                    && String(ConversationSession.state.errorMessage || "") === "")
+                root.takeAiGrind(Number(ConversationSession.state.shotId || 0), reply)
+            root._aiWasBusy = asking
             if (root.aiAsking && root._aiSent && reply !== "" && !ConversationSession.busy
                     && (Number(ConversationSession.state.messageCount || 0) >= root._aiCountAtSend + 2
                         || reply !== root._aiReplyAtSend)) {
@@ -535,6 +553,60 @@ Rectangle {
         profileTitle: String(ProfileService.currentProfileSummary.title || "")
     }
 
+    readonly property string nextGrindNote: {
+        const s = geniusRequest.suggestion
+        if (!s.setting) return ""
+        switch (String(s.source || "")) {
+        case "you": return TranslationManager.translate("nextGrind.note.you", "you")
+        case "claude": return TranslationManager.translate("nextGrind.note.claude", "Claude")
+        case "reference": return TranslationManager.translate("nextGrind.note.reference", "reference")
+        case "tooFine":
+        case "tooCoarse": return TranslationManager.translate("nextGrind.note.lastShot", "last shot")
+        case "derived": return TranslationManager.translate("nextGrind.note.estimate", "estimate")
+        default: return TranslationManager.translate("nextGrind.note.history", "history")
+        }
+    }
+
+    // Newest shot of each bean and profile among the recent ones (LabPrefs.grindKey -> time).
+    property var _latestByKey: ({})
+    // Claude answered about a shot, here or on Shot Review: the grind it recommends
+    // becomes NEXT GRIND for that bean and profile, unless a newer shot of the pair exists.
+    property bool _aiWasBusy: false
+    property string _aiGrind: ""
+    property string _aiGrindProfile: ""
+    property int _aiGrindShotId: 0
+    function takeAiGrind(shotId: int, reply: string): void {
+        const block = reply.match(/```json\s*([\s\S]*?)```\s*$/)
+        if (!block || shotId <= 0) return
+        let next = null
+        try { next = JSON.parse(block[1]) } catch (e) { return }
+        const setting = String(next && next.grinderSetting ? next.grinderSetting : "").trim()
+        // Models sometimes write prose here ("a touch coarser"): only a dial position counts.
+        if (!/^\d+(\.\d+)?(\+\d+(\.\d+)?)?$/.test(setting)) return
+        _aiGrind = setting
+        _aiGrindProfile = String(next.profileTitle || "")
+        _aiGrindShotId = shotId
+        HistoryService.requestShot(shotId)
+    }
+    function applyAiGrind(shot: var): void {
+        const profile = _aiGrindProfile !== "" ? _aiGrindProfile : String(shot.profileName || "")
+        const own = LabPrefs.grindKey(String(shot.beanBrand || ""), String(shot.beanType || ""),
+                                      String(shot.profileName || ""))
+        const key = LabPrefs.grindKey(String(shot.beanBrand || ""), String(shot.beanType || ""), profile)
+        const newest = Number(_latestByKey[own] || 0)
+        const packageId = Number(shot.equipmentId || 0)
+        if (Number(shot.timestamp || 0) >= newest && packageId > 0)
+            LabPrefs.planGrind(key, packageId, _aiGrind, "claude")
+        _aiGrindShotId = 0
+    }
+
+    // The summary compares with the reference shot, so a new reference re-reads the shot shown.
+    readonly property string _references: LabPrefs.referenceShots
+    on_ReferencesChanged: if (!liveMode && shotData && shotData.id) {
+        _pendingShotId = Number(shotData.id)
+        HistoryService.requestShot(_pendingShotId)
+    }
+
     Component.onCompleted: { BagService.requestInventory(); refreshShots(); fetchLockedShot() }
 
     Connections {
@@ -546,9 +618,17 @@ Rectangle {
             if (root.browsing && results.length === 0) { root.browseEmpty = true; return }
             root.browseEmpty = false
             var ids = []
+            const latest = {}
             for (let i = 0; i < results.length; ++i) {
                 const id = Number(results[i].id)
                 if (id > 0) ids.push(id)
+                const key = LabPrefs.grindKey(String(results[i].beanBrand || ""), String(results[i].beanType || ""),
+                                              String(results[i].profileName || ""))
+                latest[key] = Math.max(Number(latest[key] || 0), Number(results[i].timestamp || 0))
+            }
+            if (!root.browsing) {
+                root._latestByKey = latest
+                LabPrefs.dropUsedPlans(latest)
             }
             // A new shot goes to the front; otherwise stay on the shot being looked at
             // (saving notes refreshes the list), or show the one loaded from History.
@@ -568,6 +648,7 @@ Rectangle {
                 root.shotData = shot
                 root.prefetchNeighbours()
             }
+            if (shotId === root._aiGrindShotId) root.applyAiGrind(shot)
             if (shotId === LabPrefs.lockedShotId) root.lockedShot = shot
             if (shotId === root._prevShotId) root.prevData = shot
             if (shotId === root._nextShotId) root.nextData = shot
@@ -675,11 +756,14 @@ Rectangle {
                 }
             }
             ValueLine {
-                label: TranslationManager.translate("lab.home.genius", "GENIUS GRIND")
+                label: TranslationManager.translate("lab.home.nextGrind", "NEXT GRIND")
                 value: String(root.geniusRequest.suggestion.setting || "") || "—"
+                note: root.nextGrindNote
+                // Nothing to do when the grinder is already there.
+                dim: value === String(RecipeContext.preferences.dyeGrinderSetting || "")
                 AccessibleTapHandler {
                     anchors.fill: parent
-                    accessibleName: TranslationManager.translate("lab.home.genius.open", "Genius Grind")
+                    accessibleName: TranslationManager.translate("lab.home.nextGrind", "NEXT GRIND")
                     onAccessibleClicked: geniusDialog.openFor(Number(BagService.activeBagId),
                                                               String(ProfileService.currentProfileSummary.title || ""))
                 }

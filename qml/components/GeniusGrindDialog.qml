@@ -70,7 +70,7 @@ DecenzaDialog {
                        root.bagId = Number(root.bags[0].id)
 
     // Empty while a refresh is out, so Apply cannot send the number it replaces.
-    readonly property string suggestedSetting: root._request.pending ? ""
+    readonly property string suggestedSetting: root._request.pending && !root._request.planned ? ""
                                                                      : String(root.suggestion.setting || "")
     // While an Apply error is shown, the line is that error, not a link to the shot.
     readonly property double _startShotId: root.suggestedSetting.length > 0 && root.applyError.length === 0
@@ -79,7 +79,8 @@ DecenzaDialog {
     // Tab order (ACCESSIBILITY.md Rule 3): a closed loop over whatever is shown. The
     // choice list is one stop; the arrow keys move within it.
     function focusOrder(): var {
-        return [sourceArea, beanButton, profileButton, choiceList, cancelButton, applyButton]
+        return [finerButton, coarserButton, sourceArea, clearPlanButton, beanButton, profileButton, choiceList,
+                cancelButton, applyButton]
             .filter(function(item) { return item.visible && item.enabled })
     }
 
@@ -124,6 +125,24 @@ DecenzaDialog {
         root.expanded = ""
         if (!root.selectedBag && root.bags.length > 0) root.bagId = Number(root.bags[0].id)
         root.open()
+    }
+
+    // One step along the dial from the number shown, or from the current grind when there
+    // is none. The ladder is in the grinder's own notation; plain numbers can go past it.
+    function nudge(n: int): void {
+        const current = root.suggestedSetting.length > 0 ? root.suggestedSetting
+                                                         : String(RecipeContext.preferences.dyeGrinderSetting || "")
+        const ladder = root.suggestion.ladder || []
+        const at = ladder.indexOf(current)
+        let next = ""
+        if (at >= 0 && at + n >= 0 && at + n < ladder.length) {
+            next = String(ladder[at + n])
+        } else if (/^\d+(\.\d+)?$/.test(current)) {
+            const step = Number(root.suggestion.step || 0) > 0 ? Number(root.suggestion.step) : 0.5
+            next = String(Math.round(Math.max(0, Number(current) + n * step) * 100) / 100)
+        }
+        if (next.length > 0)
+            LabPrefs.planGrind(root._request.planKey, root._request.packageId, next, "you")
     }
 
     // The line naming the shot the number rests on (spec: "name its starting shot").
@@ -307,20 +326,47 @@ DecenzaDialog {
             Layout.topMargin: Theme.scaled(16)
             Layout.leftMargin: Theme.scaled(20)
             Layout.rightMargin: Theme.scaled(20)
-            text: TranslationManager.translate("geniusGrind.title", "Genius Grind")
+            text: TranslationManager.translate("nextGrind.title", "Next Grind")
             font: Theme.titleFont
             color: Theme.textColor
         }
 
-        Text {
-            Layout.fillWidth: true
-            horizontalAlignment: Text.AlignHCenter
-            text: root.suggestedSetting.length > 0 ? root.suggestedSetting : "—"
-            font: Theme.valueFont
-            color: root.suggestedSetting.length > 0 ? Theme.primaryColor : Theme.textSecondaryColor
-            Accessible.role: Accessible.StaticText
-            Accessible.name: TranslationManager.translate("geniusGrind.suggestedGrind", "Suggested grind")
-                             + ": " + (root.suggestedSetting.length > 0 ? root.suggestedSetting : root.statusText())
+        RowLayout {
+            Layout.alignment: Qt.AlignHCenter
+            spacing: Theme.scaled(20)
+
+            AccessibleButton {
+                id: finerButton
+                Layout.preferredWidth: Theme.scaled(60)
+                Layout.preferredHeight: Theme.scaled(50)
+                text: "\u2212"
+                accessibleName: TranslationManager.translate("nextGrind.lower", "Lower the next grind")
+                enabled: root.selectedBag !== null && root.profileTitle.length > 0 && !root.applying
+                Keys.onTabPressed: root.moveFocus(finerButton, 1)
+                Keys.onBacktabPressed: root.moveFocus(finerButton, -1)
+                onClicked: root.nudge(-1)
+            }
+            Text {
+                Layout.minimumWidth: Theme.scaled(90)
+                horizontalAlignment: Text.AlignHCenter
+                text: root.suggestedSetting.length > 0 ? root.suggestedSetting : "—"
+                font: Theme.valueFont
+                color: root.suggestedSetting.length > 0 ? Theme.primaryColor : Theme.textSecondaryColor
+                Accessible.role: Accessible.StaticText
+                Accessible.name: TranslationManager.translate("geniusGrind.suggestedGrind", "Suggested grind")
+                                 + ": " + (root.suggestedSetting.length > 0 ? root.suggestedSetting : root.statusText())
+            }
+            AccessibleButton {
+                id: coarserButton
+                Layout.preferredWidth: Theme.scaled(60)
+                Layout.preferredHeight: Theme.scaled(50)
+                text: "+"
+                accessibleName: TranslationManager.translate("nextGrind.higher", "Raise the next grind")
+                enabled: finerButton.enabled
+                Keys.onTabPressed: root.moveFocus(coarserButton, 1)
+                Keys.onBacktabPressed: root.moveFocus(coarserButton, -1)
+                onClicked: root.nudge(1)
+            }
         }
 
         // The shot the number rests on; tapping it opens that shot.
@@ -351,6 +397,18 @@ DecenzaDialog {
                 Keys.onTabPressed: root.moveFocus(sourceArea, 1)
                 Keys.onBacktabPressed: root.moveFocus(sourceArea, -1)
             }
+        }
+
+        AccessibleButton {
+            id: clearPlanButton
+            Layout.alignment: Qt.AlignHCenter
+            visible: !!root._request.planned
+            enabled: !root.applying
+            text: TranslationManager.translate("nextGrind.clear", "Go back to the calculated number")
+            accessibleName: text
+            Keys.onTabPressed: root.moveFocus(clearPlanButton, 1)
+            Keys.onBacktabPressed: root.moveFocus(clearPlanButton, -1)
+            onClicked: LabPrefs.dropPlannedGrind(root._request.planKey)
         }
 
         GridLayout {
@@ -484,7 +542,7 @@ DecenzaDialog {
                 Keys.onBacktabPressed: root.moveFocus(applyButton, -1)
                 primary: true
                 enabled: root.suggestedSetting.length > 0 && !root.applying
-                text: TranslationManager.translate("geniusGrind.apply", "Apply")
+                text: TranslationManager.translate("nextGrind.use", "Use")
                 accessibleName: TranslationManager.translate("geniusGrind.applyDescription", "Apply this bean, profile and grind")
                 onClicked: root.startApply()
             }

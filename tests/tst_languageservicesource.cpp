@@ -258,6 +258,7 @@ private slots:
 
     void publishedLanguageBecomesAvailableForDownload()
     {
+        QSKIP("Decendant: languages are bundled in the app, not downloaded");
         Settings settings;
         CatalogNetwork network;
         TranslationManager manager(&network, &settings);

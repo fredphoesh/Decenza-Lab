@@ -2282,7 +2282,7 @@ private slots:
                  "expected an expert_band_deviation line for a 4.5 bar peak vs 6-9 band");
         QCOMPARE(line["type"].toString(), QStringLiteral("observation"));
         const QString t = line["text"].toString();
-        QVERIFY2(t.contains("outside") && t.contains("judge by taste")
+        QVERIFY2(t.contains("outside") && t.contains("not necessarily a fault")
                      && t.contains("[SRC:profile-notes]"),
                  qPrintable("line text: " + t));
         for (const QString& dir : { QStringLiteral("grind"), QStringLiteral("finer"),
@@ -2304,7 +2304,7 @@ private slots:
             if (m["type"].toString() == "verdict") {
                 sawVerdict = true;
                 const QString vt = m["text"].toString();
-                QVERIFY2(vt.contains("judge by taste", Qt::CaseInsensitive),
+                QVERIFY2(vt.contains("not necessarily a fault", Qt::CaseInsensitive),
                          qPrintable("verdict must defer to taste: " + vt));
                 QVERIFY2(!vt.contains("finer", Qt::CaseInsensitive)
                              && !vt.contains("coarser", Qt::CaseInsensitive),
@@ -3258,6 +3258,73 @@ private slots:
         QVERIFY(t.channelingDetected);
         QVERIFY(t.grindIssueDetected);
         QVERIFY(t.skipFirstFrameDetected);
+    }
+
+    // --- The one grind diagnosis (Decendant) ---
+
+    // One pressure-led shot at 8 bar whose puck passes `flowMlps`, with a grind call
+    // from `judge`. No flow goal, so only the judge context can decide.
+    static ShotAnalysis::AnalysisResult judged(double flowMlps, double targetG, double finalG,
+                                               double durationSec, const ShotJudgeContext& judge)
+    {
+        QVector<QPointF> pressure, flow, weight, goal;
+        for (double t = 0.0; t <= durationSec; t += 0.25) {
+            const bool pour = t >= 8.0;
+            pressure.append({t, pour ? 8.0 : 1.0});
+            goal.append({t, pour ? 8.0 : 1.0});
+            flow.append({t, pour ? flowMlps : 3.0});
+            weight.append({t, pour ? finalG * (t - 8.0) / (durationSec - 8.0) : 0.0});
+        }
+        HistoryPhaseMarker pre, pourPhase;
+        pre.label = QStringLiteral("Preinfusion");
+        pourPhase.label = QStringLiteral("Pour");
+        pourPhase.time = 8.0;
+        pourPhase.frameNumber = 1;
+        return ShotAnalysis::analyzeShot(pressure, flow, weight, {}, {pre, pourPhase},
+                                         QStringLiteral("espresso"), durationSec, goal, {}, {}, -1.0,
+                                         targetG, finalG, 2, std::nullopt, true, {}, judge);
+    }
+
+    void grindDiagnosis_data()
+    {
+        QTest::addColumn<double>("flow");
+        QTest::addColumn<double>("finalG");
+        QTest::addColumn<QString>("stoppedBy");
+        QTest::addColumn<bool>("hasReference");
+        QTest::addColumn<bool>("isReference");
+        QTest::addColumn<QString>("call");
+        QTest::addColumn<QString>("category");
+
+        // The reference passes 2 ml/s at 8 bar: resistance 4.
+        QTest::newRow("matches reference")  << 2.0 << 36.0 << "weight" << true  << false << "good"      << "referenceMatch";
+        QTest::newRow("slower")             << 1.5 << 36.0 << "weight" << true  << false << "tooFine"   << "referenceTooFine";
+        QTest::newRow("faster")             << 2.8 << 36.0 << "weight" << true  << false << "tooCoarse" << "referenceTooCoarse";
+        QTest::newRow("is the reference")   << 2.0 << 36.0 << "weight" << true  << true  << "good"      << "reference";
+        QTest::newRow("cut short by hand")  << 1.5 << 27.5 << "manual" << false << false << "tooFine"   << "yieldCutShort";
+        QTest::newRow("target raised")      << 2.5 << 42.5 << "weight" << false << false << "tooCoarse" << "yieldExtended";
+        QTest::newRow("curve decides over yield") << 2.0 << 42.5 << "weight" << true << false << "good" << "referenceMatch";
+    }
+
+    void grindDiagnosis()
+    {
+        QFETCH(double, flow);
+        QFETCH(double, finalG);
+        QFETCH(QString, stoppedBy);
+        QFETCH(bool, hasReference);
+        QFETCH(bool, isReference);
+        QFETCH(QString, call);
+        QFETCH(QString, category);
+
+        ShotJudgeContext judge;
+        judge.stoppedBy = stoppedBy;
+        judge.isReference = isReference;
+        if (hasReference) judge.reference = {7, 4.0, 40.0, 36.0};
+        const auto r = judged(flow, 36.0, finalG, 40.0, judge);
+        QCOMPARE(r.detectors.grindCall, call);
+        QCOMPARE(r.detectors.verdictCategory, category);
+        // The badge says what the verdict says.
+        QCOMPARE(decenza::deriveBadgesFromAnalysis(r.detectors).grindIssueDetected,
+                 call != QLatin1String("good"));
     }
 };
 

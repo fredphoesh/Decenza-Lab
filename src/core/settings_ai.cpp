@@ -146,7 +146,7 @@ void SettingsAI::setAnthropicEndpoint(const QString& requested) {
 }
 
 bool SettingsAI::tasteIntakeOnAsk() const {
-    return m_settings.value("ai/tasteIntakeOnAsk", true).toBool();
+    return m_settings.value("ai/tasteIntakeOnAsk", false).toBool();
 }
 
 void SettingsAI::setTasteIntakeOnAsk(bool enabled) {

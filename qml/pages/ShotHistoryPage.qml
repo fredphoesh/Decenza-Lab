@@ -965,6 +965,8 @@ T.Page {
                         }
                         if (model.profileName) parts.push(model.profileName)
                         if (model.dateTime) parts.push(model.dateTime)
+                        if (LabPrefs.referenceShotId(model.profileName || "") === Number(model.id || 0))
+                            parts.push(TranslationManager.translate("referenceShot.accessible", "reference shot"))
                         var bean = BagName.shotFullName(model)
                         if (bean) parts.push(bean)
                         var doseVal = model.doseWeightG || 0
@@ -1063,6 +1065,17 @@ T.Page {
                                     text: shotDelegate.model.dateTime || ""
                                     font: Theme.subtitleFont
                                     color: Theme.textColor
+                                    Accessible.ignored: true
+                                }
+
+                                // The user's reference shot for its profile.
+                                ThemedIcon {
+                                    visible: LabPrefs.referenceShotId(shotDelegate.model.profileName || "")
+                                             === Number(shotDelegate.model.id || 0)
+                                    source: "qrc:/icons/star.svg"
+                                    iconSize: Theme.scaled(16)
+                                    color: Theme.warningColor
+                                    Layout.alignment: Qt.AlignVCenter
                                     Accessible.ignored: true
                                 }
 

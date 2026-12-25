@@ -762,7 +762,8 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
     int expectedFrameCount,
     const std::optional<ExpertBand>& expertBand,
     bool profileKbResolved,
-    const QVector<double>& framePressureLimitsBar)
+    const QVector<double>& framePressureLimitsBar,
+    const ShotJudgeContext& judge)
 {
     AnalysisResult result;
     QVariantList& lines = result.lines;
@@ -1068,7 +1069,7 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
         // held well — say so out loud.
         QVariantMap line;
         line["text"] = QStringLiteral("Could not analyze grind on this profile shape — "
-            "check flow trend, channeling, and taste instead");
+            "check flow trend and channeling instead");
         line["type"] = QStringLiteral("observation");
         line["kind"] = QStringLiteral("grind_not_analyzable");
         lines.append(line);
@@ -1215,7 +1216,7 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
                 QVariantMap line;
                 line["text"] = QStringLiteral(
                     "This shot's %1 was %2 %3, %4 experts recommend for "
-                    "this profile %5 — judge by taste")
+                    "this profile %5 — not necessarily a fault")
                     .arg(axisLabel)
                     .arg(observed, 0, 'f', 1)
                     .arg(unit)
@@ -1278,27 +1279,116 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
             lines.append(line);
         }
     }
-    if (targetWeightG > 5.0 && finalWeightG > 0.0) {
-        d.yieldToTargetRatio = finalWeightG / targetWeightG;
-        if (d.yieldToTargetRatio < 0.8 && !pourTruncated && !grind.chokedPuck) {
-            QVariantMap line;
-            line["text"] = QStringLiteral("Stopped at %1 g against a %2 g target — the stop was "
-                "early, so time and ratio are where the shot was ended, not extraction results. "
-                "Ending early on a slow shot means the grind was too fine.")
-                .arg(finalWeightG, 0, 'f', 1).arg(targetWeightG, 0, 'f', 0);
-            line["type"] = QStringLiteral("observation");
-            line["kind"] = QStringLiteral("yield_short_of_target");
-            lines.append(line);
-        } else if (d.yieldToTargetRatio > 1.15 && !grind.yieldOvershoot) {
-            QVariantMap line;
-            line["text"] = QStringLiteral("Ran to %1 g against a %2 g target — extending the yield "
-                "is how a fast, under-extracting shot is balanced, so the grind was too coarse.")
-                .arg(finalWeightG, 0, 'f', 1).arg(targetWeightG, 0, 'f', 0);
-            line["type"] = QStringLiteral("observation");
-            line["kind"] = QStringLiteral("yield_past_target");
-            lines.append(line);
+    // --- The one grind diagnosis (Decendant) ---
+    {
+        double pSum = 0.0, fSum = 0.0;
+        qsizetype n = 0;
+        for (const QPointF& p : pressure) {
+            if (p.x() < pourStart || p.x() > pourEnd || p.y() < REFERENCE_MIN_PRESSURE_BAR) continue;
+            pSum += p.y();
+            fSum += findValueAtTime(flow, p.x());
+            ++n;
+        }
+        if (n >= 10 && !flow.isEmpty()) {
+            d.pourMeanPressureBar = pSum / n;
+            d.pourMeanFlowMlPerSec = fSum / n;
+            d.pourResistance = d.pourMeanPressureBar / std::max(d.pourMeanFlowMlPerSec, 0.05);
         }
     }
+    const auto addLine = [&lines](const QString& text, const char* type, const char* kind) {
+        QVariantMap line;
+        line["text"] = text;
+        line["type"] = QString::fromLatin1(type);
+        line["kind"] = QString::fromLatin1(kind);
+        lines.append(line);
+    };
+    const auto call = [&d](const char* which, const char* basis, int steps) {
+        d.grindCall = QString::fromLatin1(which);
+        d.grindCallBasis = QString::fromLatin1(basis);
+        d.grindCallSteps = steps;
+    };
+    if (targetWeightG > 5.0 && finalWeightG > 0.0)
+        d.yieldToTargetRatio = finalWeightG / targetWeightG;
+    // Past the target and yet stopped by the scale or by hand: the target was raised.
+    const bool stoppedOnPurpose = judge.stoppedBy == QLatin1String("weight")
+        || judge.stoppedBy == QLatin1String("volume") || judge.stoppedBy == QLatin1String("manual");
+    const bool ranPast = d.yieldToTargetRatio > 1.15 && finalWeightG - targetWeightG >= 4.0;
+    const bool cutShort = d.yieldToTargetRatio > 0.0 && d.yieldToTargetRatio < 0.8
+        && judge.stoppedBy == QLatin1String("manual");
+    const bool compared = judge.reference.isValid() && !judge.isReference && d.pourResistance > 0.0;
+
+    if (pourTruncated || skipFirstFrame) {
+        // Neither shot says anything about the grind setting.
+    } else if (judge.isReference) {
+        call("good", "reference", 0);
+    } else if (d.manualPressureRescue) {
+        call("tooFine", "pressureRescue", 2);
+    } else if (grind.yieldOvershoot && !stoppedOnPurpose) {
+        call("tooCoarse", "overshoot", 2);
+    } else if (grind.chokedPuck && !(compared && cutShort)) {
+        call("tooFine", "choked", 2);
+    } else if (compared) {
+        const ReferenceShot& ref = judge.reference;
+        const double ratio = d.pourResistance / ref.resistance;
+        // Times compare only for about the same amount in the cup.
+        QString timing;
+        if (ref.yieldG > 0.0 && ref.durationSec > 0.0 && finalWeightG > 0.0
+            && std::abs(finalWeightG - ref.yieldG) <= 0.1 * ref.yieldG) {
+            const double late = duration - ref.durationSec;
+            if (std::abs(late) >= 2.0)
+                timing = (late > 0 ? QStringLiteral(" It took %1 s longer to reach the yield.")
+                                   : QStringLiteral(" It reached the yield %1 s sooner."))
+                             .arg(std::abs(late), 0, 'f', 0);
+        }
+        if (ratio >= REFERENCE_FINE_RATIO) {
+            call("tooFine", "reference", ratio >= REFERENCE_FAR_FINE_RATIO ? 2 : 1);
+            addLine(QStringLiteral("Slower than your reference shot: the puck resisted %1% more.")
+                        .arg((ratio - 1.0) * 100.0, 0, 'f', 0) + timing, "observation", "reference_too_fine");
+        } else if (ratio <= REFERENCE_COARSE_RATIO) {
+            call("tooCoarse", "reference", ratio <= REFERENCE_FAR_COARSE_RATIO ? 2 : 1);
+            addLine(QStringLiteral("Faster than your reference shot: the puck resisted %1% less.")
+                        .arg((1.0 - ratio) * 100.0, 0, 'f', 0) + timing, "observation", "reference_too_coarse");
+        } else {
+            call("good", "reference", 0);
+            addLine(QStringLiteral("Pressure and flow match your reference shot.") + timing,
+                    "good", "reference_match");
+        }
+    } else if (ranPast) {
+        call("tooCoarse", "yield", 1);
+    } else if (cutShort && pourEnd - pourStart >= 20.0) {
+        call("tooFine", "yield", 1);
+    } else if (grind.hasData && (grind.limiterPinned || grind.delta < -FLOW_DEVIATION_THRESHOLD)) {
+        call("tooFine", "target", grind.delta < -2.5 * FLOW_DEVIATION_THRESHOLD ? 2 : 1);
+    } else if (grind.hasData && grind.delta > FLOW_DEVIATION_THRESHOLD) {
+        call("tooCoarse", "target", grind.delta > 2.5 * FLOW_DEVIATION_THRESHOLD ? 2 : 1);
+    } else if (grind.verifiedClean) {
+        call("good", "target", 0);
+    }
+
+    // The user's own reference outranks the generic flow check: drop its lines when it
+    // says something else, so the summary cannot argue with itself.
+    if (d.grindCallBasis == QLatin1String("reference")) {
+        const bool fine = d.grindCall == QLatin1String("tooFine");
+        const bool coarse = d.grindCall == QLatin1String("tooCoarse");
+        lines.removeIf([fine, coarse](const QVariant& v) {
+            const QString kind = v.toMap().value(QStringLiteral("kind")).toString();
+            return ((kind == QLatin1String("grind_too_fine") || kind == QLatin1String("grind_limiter_pinned")
+                     || kind == QLatin1String("grind_choked_puck")) && !fine)
+                || ((kind == QLatin1String("grind_too_coarse")
+                     || kind == QLatin1String("grind_yield_overshoot")) && !coarse)
+                || (kind == QLatin1String("grind_clean") && (fine || coarse))
+                || kind == QLatin1String("grind_not_analyzable");
+        });
+    }
+    if (d.yieldToTargetRatio > 0.0 && d.yieldToTargetRatio < 0.8 && !pourTruncated && !grind.chokedPuck)
+        addLine(QStringLiteral("Ended at %1 g of a %2 g target, so its time and ratio are where it was "
+                               "stopped, not a result.")
+                    .arg(finalWeightG, 0, 'f', 1).arg(targetWeightG, 0, 'f', 0),
+                "observation", "yield_short_of_target");
+    else if (ranPast && !grind.yieldOvershoot)
+        addLine(QStringLiteral("Ran to %1 g of a %2 g target.")
+                    .arg(finalWeightG, 0, 'f', 1).arg(targetWeightG, 0, 'f', 0),
+                "observation", "yield_past_target");
 
     // --- Verdict ---
     bool hasWarning = false, hasCaution = false;
@@ -1334,7 +1424,28 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
         d.verdictCategory = QStringLiteral("manualPressureRescue");
         verdict["text"] = QStringLiteral("Verdict: Rescued by hand — the pressure had to be raised "
             "to keep it flowing, so the grind is too fine. Grind coarser.");
-    } else if (grind.yieldOvershoot) {
+    } else if (judge.isReference) {
+        d.verdictCategory = QStringLiteral("reference");
+        verdict["text"] = QStringLiteral("This is your reference shot for this profile.");
+    } else if (d.grindCallBasis == QLatin1String("reference") && d.grindCall != QLatin1String("good")) {
+        const bool fine = d.grindCall == QLatin1String("tooFine");
+        const bool far = d.grindCallSteps > 1;
+        d.verdictCategory = fine ? QStringLiteral("referenceTooFine") : QStringLiteral("referenceTooCoarse");
+        verdict["text"] = fine
+            ? (far ? QStringLiteral("Verdict: Much too fine compared with your reference shot. Grind coarser.")
+                   : QStringLiteral("Verdict: A little too fine compared with your reference shot. Grind coarser."))
+            : (far ? QStringLiteral("Verdict: Much too coarse compared with your reference shot. Grind finer.")
+                   : QStringLiteral("Verdict: A little too coarse compared with your reference shot. Grind finer."));
+    } else if (d.grindCallBasis == QLatin1String("reference") && !hasWarning) {
+        d.verdictCategory = QStringLiteral("referenceMatch");
+        verdict["text"] = QStringLiteral("Verdict: Matches your reference shot. Keep this grind.");
+    } else if (d.grindCallBasis == QLatin1String("yield")) {
+        const bool fine = d.grindCall == QLatin1String("tooFine");
+        d.verdictCategory = fine ? QStringLiteral("yieldCutShort") : QStringLiteral("yieldExtended");
+        verdict["text"] = fine
+            ? QStringLiteral("Verdict: Too fine. A slow shot, stopped by hand before its target. Grind coarser.")
+            : QStringLiteral("Verdict: Too coarse. It was run past its target to balance a fast shot. Grind finer.");
+    } else if (grind.yieldOvershoot && d.grindCallBasis != QLatin1String("reference")) {
         // The mirror of the choked-puck verdict: yield blew past target by
         // > 20%, the puck offered too little resistance. Mutually exclusive
         // with chokedPuck only on the yield-ratio sub-arm (one < 0.85, the
@@ -1346,7 +1457,7 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
         // "Puck integrity issue" line below.
         d.verdictCategory = QStringLiteral("yieldOvershoot");
         verdict["text"] = QStringLiteral("Verdict: Pour gushed past target \u2014 grind way too coarse. Grind much finer.");
-    } else if (grind.chokedPuck) {
+    } else if (grind.chokedPuck && d.grindCallBasis != QLatin1String("reference")) {
         // Pressure built but the puck refused to extract \u2014 the diagnosis is
         // unambiguously "grind way too fine," not a distribution problem.
         // Pre-empts the generic "Puck integrity issue" verdict that the
@@ -1405,7 +1516,7 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
         // taste-deferring — never a grind verdict (D3/#1155).
         d.verdictCategory = QStringLiteral("expertBandDeviation");
         verdict["text"] = QStringLiteral("Verdict: Ran outside this "
-            "profile's expert-recommended band — judge by taste.");
+            "profile's expert-recommended band — not necessarily a fault.");
     } else if (d.grindCoverage == QStringLiteral("notAnalyzable")) {
         // No warnings, no cautions, but the grind detector silently bailed
         // on this profile shape — the cascade has been claiming "Puck held

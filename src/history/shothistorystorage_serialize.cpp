@@ -288,6 +288,15 @@ ShotProjection ShotHistoryStorage::convertShotRecord(const ShotRecord& record)
         if (d.manualPressureRescue) detectorResults["manualPressureAtSec"] = d.manualPressureAtSec;
         if (d.yieldToTargetRatio > 0.0) detectorResults["yieldToTargetRatio"] = d.yieldToTargetRatio;
         detectorResults["verdictCategory"] = d.verdictCategory;
+        detectorResults["grindCall"] = d.grindCall;
+        if (!d.grindCallBasis.isEmpty()) detectorResults["grindCallBasis"] = d.grindCallBasis;
+        if (d.pourResistance > 0.0) {
+            QVariantMap pour;
+            pour["resistance"] = d.pourResistance;
+            pour["meanPressureBar"] = d.pourMeanPressureBar;
+            pour["meanFlowMlPerSec"] = d.pourMeanFlowMlPerSec;
+            detectorResults["pourMetrics"] = pour;
+        }
 
         p.detectorResults = detectorResults;
     }

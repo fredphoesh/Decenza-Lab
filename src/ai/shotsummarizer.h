@@ -137,6 +137,11 @@ struct ShotSummary {
     // yieldG looks short.
     QString stoppedBy;
 
+    // The app's own grind diagnosis (ShotAnalysis::DetectorResults::grindCall). The AI
+    // starts from the same one the Shot Summary and NEXT GRIND use.
+    QString grindCall;
+    QString grindCallBasis;
+
     // Canonical currentBean inputs for this shot, built ONCE by
     // summarizeFromHistory() via DialingBlocks::beanInputsFromProjection().
     // buildCurrentBeanBlock() renders straight from this, so the

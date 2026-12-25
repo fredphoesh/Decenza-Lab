@@ -18,8 +18,17 @@ QtObject {
 
     // A new bean, profile or package clears this at once; a history or calibration
     // refresh keeps it until the new one arrives, with pending set.
-    property var suggestion: ({})
+    property var computed: ({})
     property bool pending: false
+    // A number the user or Claude set for this bean and profile (Decendant) stands in for
+    // the calculated one, so every surface shows the same number.
+    readonly property string planKey: LabPrefs.grindKey(root.roaster, root.coffee, root.profileTitle)
+    readonly property var planned: root.profileTitle.length > 0
+        ? LabPrefs.plannedGrind(root.planKey, root.packageId) : null
+    readonly property var suggestion: root.planned
+        ? Object.assign({}, root.computed, { setting: root.planned.setting, source: root.planned.by,
+                                             startShotId: 0, startRpm: 0 })
+        : root.computed
     property string _requestId: ""
 
     // The host reads the package's grinder live, so editing it in place asks again.
@@ -37,6 +46,7 @@ QtObject {
     // value, so the replicas' other notifications pass.
     readonly property string _requestKey: root.active + "|" + root._identityKey + "|"
                                           + HistoryService.historyRevision + "|"
+                                          + LabPrefs.referenceShots + "|"
                                           + ProfileService.catalogRevision
 
     // A caller sets several inputs in a row; callLater with the same method runs it
@@ -44,7 +54,7 @@ QtObject {
     // for the old inputs already queued would land first: drop its id here.
     // pending until request() runs, so the empty gap reads "working", not a reason.
     on_IdentityKeyChanged: {
-        root.suggestion = ({})
+        root.computed = ({})
         root._requestId = ""
         root.pending = true
     }
@@ -56,7 +66,7 @@ QtObject {
         if (!root.active || !EquipmentService.ready || root.packageId <= 0
                 || root.profileTitle.length === 0) {
             root.pending = false
-            root.suggestion = ({})
+            root.computed = ({})
             return
         }
         root.pending = true
@@ -70,7 +80,7 @@ QtObject {
             if (suggestion.requestId !== root._requestId) return
             root._requestId = ""
             root.pending = false
-            root.suggestion = suggestion
+            root.computed = suggestion
         }
         function onGrindCalibrationChanged(packageId) {
             if (packageId === root.packageId) Qt.callLater(root.request)

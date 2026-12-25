@@ -861,7 +861,7 @@ KeyboardAwareContainer {
                     }
 
                     StyledSwitch {
-                        checked: aiTab.pref("tasteIntakeOnAsk", true)
+                        checked: aiTab.pref("tasteIntakeOnAsk", false)
                         accessibleName: TranslationManager.translate("settings.ai.tasteIntakeAccessible", "Ask how the shot tasted before chatting")
                         onToggled: aiTab.write("ai", "tasteIntakeOnAsk", checked)
                     }

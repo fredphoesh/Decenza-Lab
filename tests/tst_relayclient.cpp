@@ -62,7 +62,11 @@ private:
     }
 
 private slots:
-    void init() { QTest::failOnWarning(); }
+    void init()
+    {
+        QTest::failOnWarning();
+        QSKIP("Decendant: the Pocket relay is switched off (relayclient.cpp)");
+    }
 
     void legacyRelayKeepsPushing()
     {

@@ -1535,7 +1535,8 @@ qint64 ShotHistoryStorage::saveShot(ShotDataModel* shotData,
             inputs.analysisFlags, inputs.firstFrameSeconds,
             data.targetWeight, data.finalWeight,
             inputs.frameCount, inputs.expertBand,
-            profileKbResolved, inputs.framePressureLimitsBar);
+            profileKbResolved, inputs.framePressureLimitsBar,
+            ShotJudgeContext::forShot(0, data.profileName, data.stoppedBy));
         decenza::applyBadgesToTarget(data, analysis.detectors);
 
         if (data.portalPresent) {
@@ -2685,7 +2686,8 @@ ShotAnalysis::AnalysisResult analyzeLoadedRecord(const ShotRecord& record,
         inputs.analysisFlags, inputs.firstFrameSeconds,
         record.targetWeight, record.summary.finalWeight,
         inputs.frameCount, inputs.expertBand,
-        inputs.profileKbResolved, inputs.framePressureLimitsBar);
+        inputs.profileKbResolved, inputs.framePressureLimitsBar,
+        ShotJudgeContext::forShot(record.summary.id, record.summary.profileName, record.stoppedBy));
 }
 
 } // namespace
@@ -2700,7 +2702,7 @@ ShotHistoryStorage::analyzeStoredShotStatic(QSqlDatabase& db, qint64 shotId)
         QSqlQuery q(db);
         q.prepare(QStringLiteral(
             "SELECT profile_json, duration_seconds, final_weight, yield_override, "
-            "beverage_type, profile_kb_id FROM shots WHERE id = ?"));
+            "beverage_type, profile_kb_id, profile_name, stopped_by FROM shots WHERE id = ?"));
         q.bindValue(0, shotId);
         if (!q.exec() || !q.next())
             return std::nullopt;
@@ -2710,6 +2712,9 @@ ShotHistoryStorage::analyzeStoredShotStatic(QSqlDatabase& db, qint64 shotId)
         record.targetWeight = q.value(3).toDouble();
         record.summary.beverageType = q.value(4).toString();
         record.profileKbId = q.value(5).toString();
+        record.summary.id = shotId;
+        record.summary.profileName = q.value(6).toString();
+        record.stoppedBy = q.value(7).toString();
     }
     {
         QSqlQuery q(db);

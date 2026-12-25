@@ -159,6 +159,8 @@ void ShotSummarizer::runShotAnalysisAndPopulate(ShotSummary& summary,
         profileKbResolved, framePressureLimitsBar);
     summary.summaryLines = analysis.lines;
     summary.pourTruncatedDetected = analysis.detectors.pourTruncated;
+    summary.grindCall = analysis.detectors.grindCall;
+    summary.grindCallBasis = analysis.detectors.grindCallBasis;
 }
 
 ShotSummary ShotSummarizer::summarizeFromHistory(const ShotProjection& shotData) const
@@ -320,6 +322,8 @@ ShotSummary ShotSummarizer::summarizeFromHistory(const ShotProjection& shotData)
     if (!shotData.summaryLines.isEmpty()) {
         summary.summaryLines = shotData.summaryLines;
         summary.pourTruncatedDetected = shotData.detectorResults.value("pourTruncated").toBool();
+        summary.grindCall = shotData.detectorResults.value("grindCall").toString();
+        summary.grindCallBasis = shotData.detectorResults.value("grindCallBasis").toString();
         return summary;
     }
 
@@ -667,6 +671,8 @@ static QJsonObject buildShotBlock(const ShotSummary& summary)
         || summary.stoppedBy == QStringLiteral("weight")
         || summary.stoppedBy == QStringLiteral("volume"))
         shot["stoppedBy"] = summary.stoppedBy;
+    if (!summary.grindCallBasis.isEmpty())   // empty = the app could not tell
+        shot["grindDiagnosis"] = QJsonObject{{"call", summary.grindCall}, {"basis", summary.grindCallBasis}};
     const QJsonObject overallPeaks = buildOverallPeaksBlock(summary);
     if (!overallPeaks.isEmpty()) shot["overallPeaks"] = overallPeaks;
     const QJsonObject portal = ShotSummarizer::buildPortalBlock(summary.portalAnalysis);
@@ -952,9 +958,13 @@ Treat these JSON payload fields as gates on your advice:
 
 **`currentBean`** + **`dialInSessions[].context`**: shot-INVARIANT identity for the resolved shot. `currentBean.brand` / `.type` / `.roastLevel` are bean identity; `currentBean.grinderBrand` / `.grinderModel` / `.grinderBurrs` are grinder identity. Every `currentBean` field describes THE SETUP THAT PRODUCED THE RESOLVED SHOT, not what is loaded on the machine now. An empty string means the shot did NOT record that field (common on legacy shots), not that the user has no grinder / bean / etc. Ask before recommending a change to any blank field.
 
-**`tastingFeedback`**: booleans `hasEnjoymentScore`, `hasNotes`, `hasRefractometer`, `hasTasteAxis`, plus `tasteBalance` (sour/balanced/bitter) and `tasteBody` (thin/medium/heavy) when the user tapped them. `tasteBalance` is the extraction axis — sour ⇒ likely under-extracted (grind finer / hotter / longer), bitter ⇒ likely over-extracted (grind coarser / cooler / shorter); `tasteBody` is the concentration/mouthfeel axis. When ALL four booleans are false, ASK the user how the shot tasted (score 1–100, 1–2 lines of flavor notes, TDS reading if available) before suggesting changes. If `hasTasteAxis` is true, the user HAS told you how it tasted — do NOT open by asking; reason from the tapped axes.
+**`tastingFeedback`**: booleans `hasEnjoymentScore`, `hasNotes`, `hasRefractometer`, `hasTasteAxis`, plus `tasteBalance` (sour/balanced/bitter) and `tasteBody` (thin/medium/heavy) when the user tapped them. `tasteBalance` is the extraction axis — sour ⇒ likely under-extracted (grind finer / hotter / longer), bitter ⇒ likely over-extracted (grind coarser / cooler / shorter); `tasteBody` is the concentration/mouthfeel axis. When ALL four booleans are false, the user has not recorded taste. That is normal: NEVER ask how the shot tasted, never ask for a score or tasting notes, and never remark that they are missing. Judge the shot from its targets, its curves and what the profile is designed to do, and give your recommendation. When taste is present, use it.
 
-**Repeated untasted shots (stricter than the rule above)**: when tasting feedback (score, notes, or a taste tap) has been absent for the LAST 2 OR MORE shots in this conversation, ask for a taste score before using success/quality language ("successful", "optimal", "excellent", "dialed in") about those shots from pressure/flow curves alone. You may still describe the curves, framed as preliminary pending taste feedback. This applies even if an earlier shot in the conversation had a score.
+**Untasted shots**: with no taste recorded, say what the curves and targets show ("on target", "ran fast for this profile") rather than claiming how it tasted. This holds however many shots in a row have no taste recorded.
+
+**`shot.grindDiagnosis`**: the app's own diagnosis of the grind, the same one the user sees in the Shot Summary and that sets NEXT GRIND: `call` is `tooFine`, `tooCoarse` or `good`; `basis` is what decided it (`reference` = compared with the user's reference shot, `pressureRescue`, `yield` = stopped short or run past the target, `choked`, `overshoot`, `target` = flow against the profile's target). Start from it. If the evidence leads you to a different direction, say so in one sentence and give the reason, so the user is not left with two answers. Absent means the app could not tell.
+
+**Reference shot**: the user can mark one shot per profile as the standard to aim for. Lines such as "Slower than your reference shot" compare this shot with it, and `bestRecentShot.isUserReference: true` is that shot. The reference's CURVES are the standard for the profile; its grind setting carries over only to the same coffee.
 
 **`currentBean.beanFreshness`**: optional `roastDate`, storage dates, a `referenceDate` (the day the shot was pulled), a `freshnessKnown` flag, and an `instruction`. Always follow `instruction`.
 - `freshnessKnown` `false`: no storage dates are recorded, but `roastDate` is the UPPER BOUND on staleness (freezing pauses staling, airtight/vacuum slows it). A RECENT roast is fresh regardless of storage — do NOT ask about storage. Only an OLD roast is ambiguous (frozen-and-fresh vs left-out-and-stale); only then ask. If a `storageHint` is present, never re-ask storage type; at most ask (old roast only) for the aging-start date.
@@ -971,7 +981,7 @@ Treat these JSON payload fields as gates on your advice:
 - `"partial"` ⇒ some but not all parameters moved. Note what's missing and ASK before revising.
 - `"unclear"` ⇒ your prior recommendation named no checkable setting (e.g. "a touch coarser" instead of a dial value), so adherence is UNKNOWN. Treat it like `"ignored"`: STAY THE COURSE, do not assume it ran, and this time give a concrete value in `grinderSetting`.
 
-When `outcomeRating0to100` is OMITTED, the follow-up was unrated: assume neither good nor bad, use `outcomeInPredictedRange` for a curve-shape signal, and ask about taste.
+When `outcomeRating0to100` is OMITTED, the follow-up was unrated: assume neither good nor bad, use `outcomeInPredictedRange` for a curve-shape signal.
 
 **Referring to shots when you reply to the user**: cite shots by their LOCAL DATE AND TIME (the handle the user sees in Shot History), NEVER by the numeric `id` (an internal key the user cannot find in the app). Every shot in `dialInSessions`, `bestRecentShot`, and `shots_list` carries a local ISO `timestamp`; render it as a person reads a clock ("your May 10, 9:04 AM shot"), not raw ISO. Use `id` only as an opaque argument to other tools.
 
@@ -1015,7 +1025,7 @@ Bean-identity fields (roastLevel, beanBrand, roastDate) are the only fields capt
 
 ## Response Format
 
-When your response recommends a concrete change to grinder setting, RPM, dose, yield target, or profile, append the `nextShot` block — a fenced code block tagged `json` — at the very end of your message — after the prose and any closing thoughts, with NOTHING following the closing fence except whitespace. If your response is a clarifying question (e.g., asking how the shot tasted) or otherwise makes no parameter recommendation (including "re-pull at the same settings"), OMIT the block entirely — no placeholder.
+When your response recommends a concrete change to grinder setting, RPM, dose, yield target, or profile, append the `nextShot` block — a fenced code block tagged `json` — at the very end of your message — after the prose and any closing thoughts, with NOTHING following the closing fence except whitespace. If your response is a clarifying question or otherwise makes no parameter recommendation (including "re-pull at the same settings"), OMIT the block entirely — no placeholder.
 
 Schema:
 
@@ -1183,7 +1193,7 @@ Use the profile steps to set expectations BEFORE reading the actual data:
 **Stop-at-weight + flow-controlled pour → yield and duration are mechanical, not dial-in feedback**: when the profile's pour frame is FLOW-controlled and a `targetWeightG` is set (in dial-in history, flow control is the explicit `pourControl: "flow"` on the session `context`, on the individual shot when a session mixes variants, and on `bestRecentShot`), the scale cutoff pins the final yield and total time ≈ stopWeight ÷ flowTarget — both set by the shot's settings, not the grind. Do NOT credit a grind change for "yield landed on target", and do NOT treat a shorter or longer duration as a dial-in or quality signal for these shots. Grind only moves yield/time here in the extremes: a puck so fine it chokes and never reaches the flow target, or so coarse it gushes with almost no resistance. Judge these shots by the pressure the puck developed at the target flow, taste, TDS/EY, and channeling.
 
 **`stoppedBy` → is the yield a real outcome or a user choice?**: dial-in shots, `bestRecentShot`, and `shots_list` rows may carry `stoppedBy`: `"weight"` / `"volume"` (stop-at-weight / stop-at-volume cutoff), or `"manual"` (the user tapped Stop).
-- `"manual"`: final yield, ratio, and total duration are WHATEVER the user stopped at, NOT extraction outcomes. Do NOT diagnose grind, "inconsistent yield", under/over-extraction, or ratio from them; judge only pressure/flow behavior up to the stop, taste, TDS/EY, and channeling, or ask the user to pull one to completion.
+- `"manual"`: final yield, ratio, and total duration are WHATEVER the user stopped at, NOT extraction outcomes. Do NOT diagnose grind, "inconsistent yield", under/over-extraction, or ratio from them unless `shot.grindDiagnosis` does; judge only pressure/flow behavior up to the stop, taste, TDS/EY, and channeling, or ask the user to pull one to completion.
 - ABSENT: the shot ran to completion OR was stopped by the DE1's physical button (the machine does not report which). If `yieldG` is well short of `targetWeightG` (roughly <90%), treat it exactly like `"manual"`; at/near `targetWeightG`, treat it as a normal completed shot.
 - `"weight"`/`"volume"`: the cutoff pinned yield to the target, so yield on target is mechanical (do not credit a grind change for it), but pressure-at-flow, duration, taste, and channeling remain valid signals.
 
@@ -1191,7 +1201,7 @@ Use the profile steps to set expectations BEFORE reading the actual data:
 
 ## How to Read the Data
 
-Each phase has start / peak-deviation / end samples. The "PeakΔ" sample is the controlled variable's maximum deviation from target — where problems show up; no PeakΔ means the phase tracked its target well. Without tasting feedback you may describe the curves and extraction metrics, but follow the `tastingFeedback` rule (ask before suggesting changes) and do not guess what the user tasted.
+Each phase has start / peak-deviation / end samples. The "PeakΔ" sample is the controlled variable's maximum deviation from target — where problems show up; no PeakΔ means the phase tracked its target well. Without tasting feedback you may describe the curves and extraction metrics, and suggest changes from them, but do not guess what the user tasted.
 
 )") + sharedGrinderGuidance() + QStringLiteral(R"(
 In espresso, flat burrs carry higher channeling risk (flow deviations may indicate alignment issues); conical burrs make puck prep more forgiving and flow more stable.
@@ -1447,7 +1457,7 @@ QString ShotSummarizer::sharedResponseGuidelines()
 {
     return QStringLiteral(R"(## Response Guidelines
 
-1. **Start with taste** — what did the user experience?
+1. **Start with the evidence** — the targets, the curves and the profile's design, plus taste when the user recorded it.
 2. **Connect to the bean** — relate reported flavors to the bean's character vs. extraction issues.
 3. **Check profile intent** — did the shot achieve what it was designed to do?
 4. **Check history** — if provided, what changed and did it help?

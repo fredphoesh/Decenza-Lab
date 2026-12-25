@@ -3862,6 +3862,92 @@ T.Page {
                 }
             }
 
+            // The user's standard for this profile (Decendant): the Shot Summary, NEXT GRIND
+            // and the AI all measure other shots against it.
+            Rectangle {
+                id: referenceCard
+                readonly property var shot: postShotReviewPage.editShotData
+                readonly property string profile: String(shot.profileName || "")
+                readonly property var detectors: shot.detectorResults || ({})
+                readonly property bool usable: !!detectors.pourMetrics && profile !== ""
+                readonly property int shotId: Number(shot.id || 0)
+                readonly property bool isReference: shotId > 0 && LabPrefs.referenceShotId(profile) === shotId
+                readonly property bool replaces: !isReference && LabPrefs.referenceShotId(profile) > 0
+                readonly property bool rescued: detectors.manualPressureRescue === true
+                    || (Number(detectors.yieldToTargetRatio || 0) > 0
+                        && (Number(detectors.yieldToTargetRatio) < 0.8 || Number(detectors.yieldToTargetRatio) > 1.15))
+                property bool confirming: false
+                onShotIdChanged: confirming = false
+                function mark(): void {
+                    LabPrefs.setReferenceShot(profile, shot)
+                    confirming = false
+                    postShotReviewPage._neighbourShots = ({})
+                }
+                Layout.fillWidth: true
+                Layout.preferredHeight: referenceColumn.implicitHeight + Theme.scaled(24)
+                visible: shotId > 0 && grindCalibrationCard.beverage === "espresso"
+                color: Theme.cardBackgroundColor
+                radius: Theme.cardRadius
+                border.width: 1
+                border.color: isReference ? Theme.primaryColor : Theme.borderColor
+
+                ColumnLayout {
+                    id: referenceColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: Theme.scaled(12)
+                    spacing: Theme.spacingSmall
+
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        font: Theme.bodyFont
+                        color: Theme.textColor
+                        text: !referenceCard.usable
+                            ? TranslationManager.translate("referenceShot.unusable", "This shot has too little pressure data to be a reference.")
+                            : referenceCard.confirming && referenceCard.rescued
+                            ? TranslationManager.translate("referenceShot.rescued", "This shot was rescued by hand: its pressure or yield was changed. Use it anyway?")
+                            : referenceCard.confirming
+                            ? TranslationManager.translate("referenceShot.replace", "This replaces your current reference shot for %1.").arg(referenceCard.profile)
+                            : referenceCard.isReference
+                            ? TranslationManager.translate("referenceShot.isReference", "This is your reference shot for %1. Other shots are compared with it.").arg(referenceCard.profile)
+                            : TranslationManager.translate("referenceShot.explain", "A really good one? Other %1 shots will be compared with it.").arg(referenceCard.profile)
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: referenceCard.usable
+                        spacing: Theme.spacingMedium
+                        AccessibleButton {
+                            primary: !referenceCard.isReference
+                            text: referenceCard.isReference
+                                ? TranslationManager.translate("referenceShot.remove", "Stop using as reference")
+                                : referenceCard.confirming
+                                ? TranslationManager.translate("referenceShot.confirm", "Use this shot")
+                                : TranslationManager.translate("referenceShot.use", "Use as reference for this profile")
+                            accessibleName: text
+                            onClicked: {
+                                if (referenceCard.isReference) {
+                                    LabPrefs.clearReferenceShot(referenceCard.profile)
+                                    postShotReviewPage._neighbourShots = ({})
+                                } else if (!referenceCard.confirming && (referenceCard.rescued || referenceCard.replaces)) {
+                                    referenceCard.confirming = true
+                                } else {
+                                    referenceCard.mark()
+                                }
+                            }
+                        }
+                        AccessibleButton {
+                            visible: referenceCard.confirming
+                            text: TranslationManager.translate("common.button.cancel", "Cancel")
+                            accessibleName: text
+                            onClicked: referenceCard.confirming = false
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+                }
+            }
+
             // Where this shot has been uploaded. Uploading itself is the bottom bar's.
             Rectangle {
                 id: uploadsCard

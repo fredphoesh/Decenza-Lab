@@ -12,6 +12,7 @@
 #include <optional>
 #include <QVector>
 #include <QPointF>
+#include "core/referenceshot.h"
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -78,6 +79,21 @@ struct ExpertBand {
         Q_ASSERT(min > 0.0 && !src.isEmpty());
         return ExpertBand{ Axis::ExtractionFlow, min, std::nullopt,
                            std::move(src), std::move(confidence) };
+    }
+};
+
+// What the curves cannot say: how the shot ended, and the user's own reference shot for
+// the profile (Decendant). The defaults mean "not known".
+struct ShotJudgeContext {
+    QString stoppedBy;              // manual | weight | volume | profileEnd | ""
+    ReferenceShot reference;
+    bool isReference = false;       // this shot is the reference
+
+    static ShotJudgeContext forShot(qint64 shotId, const QString& profileTitle, const QString& stoppedBy)
+    {
+        ShotJudgeContext judge{stoppedBy, ReferenceShot::forProfile(profileTitle)};
+        judge.isReference = judge.reference.isValid() && judge.reference.shotId == shotId;
+        return judge;
     }
 };
 
@@ -310,6 +326,14 @@ public:
     static constexpr double GRIND_LIMITER_PIN_MARGIN_BAR = 0.5;
     static constexpr double GRIND_LIMITER_PIN_SHORTFALL = 0.10;
     static constexpr double GRIND_LIMITER_PIN_FRACTION = 0.5;
+
+    // Resistance against the reference shot's: finer above, coarser below, and "a lot"
+    // beyond the second pair.
+    static constexpr double REFERENCE_FINE_RATIO = 1.18;
+    static constexpr double REFERENCE_COARSE_RATIO = 0.85;
+    static constexpr double REFERENCE_FAR_FINE_RATIO = 1.5;
+    static constexpr double REFERENCE_FAR_COARSE_RATIO = 0.67;
+    static constexpr double REFERENCE_MIN_PRESSURE_BAR = 2.0;
 
     // Result of the grind direction check.
     struct GrindCheck {
@@ -611,6 +635,20 @@ public:
         // finalWeight / targetWeight when a target was set, else 0.
         double yieldToTargetRatio = 0.0;
 
+        // The one grind diagnosis (Decendant). The Shot Summary's verdict, NEXT GRIND
+        // and the AI all start from it: "tooFine", "tooCoarse", "good" or "unknown".
+        QString grindCall = QStringLiteral("unknown");
+        // What decided it: "pressureRescue", "choked", "overshoot", "reference",
+        // "yield" or "target". Empty when grindCall is "unknown".
+        QString grindCallBasis;
+        int grindCallSteps = 0;   // how far off: 1 = a little, 2 = a lot
+
+        // Puck resistance over the pressurised part of the pour, for comparing one
+        // shot with another on the same profile. 0 = too little data.
+        double pourResistance = 0.0;
+        double pourMeanPressureBar = 0.0;
+        double pourMeanFlowMlPerSec = 0.0;
+
         // === Verdict category (no prose) ===
         // Stable enum-like string for downstream agents. The dialog's
         // English verdict text is composed from this category but is NOT
@@ -691,7 +729,8 @@ public:
                                        int expectedFrameCount = -1,
                                        const std::optional<ExpertBand>& expertBand = std::nullopt,
                                        bool profileKbResolved = true,
-                                       const QVector<double>& framePressureLimitsBar = {});
+                                       const QVector<double>& framePressureLimitsBar = {},
+                                       const ShotJudgeContext& judge = {});
 
     // Backwards-compatible thin wrapper — equivalent to
     // analyzeShot(...).lines. Existing callers (in-app dialog, AI advisor

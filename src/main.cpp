@@ -4386,7 +4386,10 @@ int main(int argc, char *argv[])
                 QCoreApplication::sendEvent(shotWindow, &release);
                 QTimer::singleShot(1500, shotWindow, [grab]() { grab(QStringLiteral("9-copy.png")); });
             });
-            QTimer::singleShot(190000, shotWindow, [lab]() { lab(QStringLiteral("closeCopy")); });
+            QTimer::singleShot(188000, shotWindow, [lab]() { lab(QStringLiteral("closeCopy")); });
+            QTimer::singleShot(189000, shotWindow, [lab]() { lab(QStringLiteral("nextGrind")); });
+            QTimer::singleShot(190500, shotWindow, [grab]() { grab(QStringLiteral("10-nextgrind.png")); });
+            QTimer::singleShot(191000, shotWindow, [lab]() { lab(QStringLiteral("closeNextGrind")); });
             QTimer::singleShot(192000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("tapGraph")); grabSeq(QStringLiteral("8-zoom"), 20); });
             QTimer::singleShot(204000, shotWindow, []() { QCoreApplication::exit(0); });
         }

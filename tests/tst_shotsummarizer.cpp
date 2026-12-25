@@ -787,9 +787,8 @@ private slots:
         // tastingFeedback gating
         QVERIFY2(prompt.contains(QStringLiteral("tastingFeedback")),
                  "system prompt must teach tastingFeedback gating");
-        QVERIFY2(prompt.contains(QStringLiteral("ASK the user how the shot tasted"))
-                 || prompt.contains(QStringLiteral("ASK the user")),
-                 "system prompt must contain the imperative ASK directive for taste");
+        QVERIFY2(prompt.contains(QStringLiteral("NEVER ask how the shot tasted")),
+                 "Decendant: the advisor judges untasted shots from targets and curves");
         // beanFreshness gating
         QVERIFY2(prompt.contains(QStringLiteral("beanFreshness")),
                  "system prompt must teach beanFreshness gating");
@@ -810,24 +809,18 @@ private slots:
                  "system prompt must teach empty-string semantics for currentBean fields");
     }
 
-    // fix-multishot-advice-tracking, task 5.4: the strengthened multi-shot
-    // taste-feedback gate (2+ consecutive untasted shots) must ship
-    // alongside — not replace — the existing single-shot tastingFeedback
-    // rule pinned by the test above.
-    void shotAnalysisSystemPrompt_carriesRepeatedUntastedShotsGate()
+    // Decendant: no prompt may tell the model to ask for taste, and every one starts
+    // from the app's own diagnosis.
+    void shotAnalysisSystemPrompt_neverAsksForTaste()
     {
         const QString prompt = ShotSummarizer::shotAnalysisSystemPrompt(
             QStringLiteral("espresso"), QStringLiteral("80's Espresso"),
             QString(), QString());
-        QVERIFY2(prompt.contains(QStringLiteral("Repeated untasted shots")),
-                 "system prompt must teach the repeated-untasted-shots gate");
-        QVERIFY2(prompt.contains(QStringLiteral("LAST 2 OR MORE shots")),
-                 "system prompt must state the 2+ consecutive shot threshold");
-        QVERIFY2(prompt.contains(QStringLiteral("preliminary")),
-                 "system prompt must frame curve-only observations as preliminary pending taste");
-        // Still present, not replaced.
-        QVERIFY2(prompt.contains(QStringLiteral("ASK the user")),
-                 "single-shot tastingFeedback rule must still be present");
+        QVERIFY(!prompt.contains(QStringLiteral("ASK the user how")));
+        QVERIFY(!prompt.contains(QStringLiteral("ask for a taste score")));
+        QVERIFY(!prompt.contains(QStringLiteral("ask about taste")));
+        QVERIFY(prompt.contains(QStringLiteral("grindDiagnosis")));
+        QVERIFY(prompt.contains(QStringLiteral("isUserReference")));
     }
 
     // Openspec optimize-dialing-context-payload, tasks 8 + 9: the prose

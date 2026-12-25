@@ -404,7 +404,20 @@ QJsonObject buildBestRecentShotBlock(QSqlDatabase& db,
     // Best-rated shot of the same coffee family; none is better than another coffee's.
     const QSet<qint64> excluded = aiExcludedRecipeIds();
     ShotProjection best;
-    while (bestQ.next()) {
+    // The user's own reference shot outranks any rating and never ages out.
+    bool isReference = false;
+    if (const ReferenceShot ref = ReferenceShot::forProfile(currentShot.profileName);
+        ref.isValid() && ref.shotId != resolvedShotId) {
+        ShotProjection candidate = ShotHistoryStorage::convertShotRecord(
+            ShotHistoryStorage::loadShotRecordStatic(db, ref.shotId, nullptr, Q_FUNC_INFO));
+        if (candidate.isValid()
+            && comparableShot(candidate.beanBrand, candidate.beanType, candidate.recipeId,
+                              currentShot, excluded)) {
+            best = std::move(candidate);
+            isReference = true;
+        }
+    }
+    while (!isReference && bestQ.next()) {
         const qint64 id = bestQ.value(0).toLongLong();
         ShotRecord record = ShotHistoryStorage::loadShotRecordStatic(db, id, nullptr, Q_FUNC_INFO);
         ShotProjection candidate = ShotHistoryStorage::convertShotRecord(record);
@@ -420,7 +433,10 @@ QJsonObject buildBestRecentShotBlock(QSqlDatabase& db,
     QJsonObject b;
     b["id"] = best.id;
     b["timestamp"] = best.timestampIso;
-    b["enjoyment0to100"] = best.enjoyment0to100;
+    if (isReference)
+        b["isUserReference"] = true;
+    if (!isReference || best.enjoyment0to100 > 0)
+        b["enjoyment0to100"] = best.enjoyment0to100;
     b["doseG"] = best.doseWeightG;
     b["yieldG"] = best.finalWeightG;
     b["durationSec"] = best.durationSec;
@@ -1933,9 +1949,14 @@ QVariantMap grindCalibrationForPackage(QSqlDatabase& db, qint64 packageId)
     return out;
 }
 
+namespace {
+constexpr int kSuggestionLadderSteps = 20;
+constexpr int kSuggestionJudgedShots = 5;
+}
+
 QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString& beanBrand,
                                const QString& beanType, const QString& roastDate,
-                               const QString& profileKbId)
+                               const QString& profileKbId, const QString& profileTitle)
 {
     const auto refuse = [](const QString& reason) {
         return QVariantMap{{QStringLiteral("reason"), reason}};
@@ -1977,6 +1998,16 @@ QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString
     if (!shot || shot->grinderModel.isEmpty())
         return {};
 
+    // The user's reference shot for this profile, when it is this same coffee.
+    std::optional<CalibShot> reference;
+    if (const ReferenceShot ref = ReferenceShot::forProfile(profileTitle); ref.isValid()) {
+        reference = loadCalibShot(db, ref.shotId);
+        if (reference && (reference->equipmentId != packageId
+                || BagJoin::identityKey(reference->beanBrand, reference->beanType)
+                       != BagJoin::identityKey(beanBrand, beanType)))
+            reference.reset();
+    }
+
     GrindCalibrationStatus st;
     buildGrinderCalibrationBlock(db, shot->grinderModel, AdviceScope(packageId),
                                  QStringLiteral("espresso"), latest, nullptr, &st);
@@ -1990,40 +2021,130 @@ QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString
         out.insert(prefix + QStringLiteral("Rating"), s.rating);
         out.insert(prefix + QStringLiteral("Rpm"), st.rpmCapable ? s.rpm : 0);
     };
-    QVariantMap out;
-    // The bag's own setting: the user's own grind, so no key and no range check.
-    if (const auto own = st.ownSettings.constFind(kbId); own != st.ownSettings.cend()) {
-        out.insert(QStringLiteral("setting"), fmt(own->shot.setting));
-        out.insert(QStringLiteral("source"), own->source);
-        putShot(out, QStringLiteral("start"), own->shot);
-        return out;
-    }
-    if (!st.start.isValid()) {
-        out.insert(QStringLiteral("reason"), QStringLiteral("noStart"));
-        return out;
-    }
-
-    const double dUgs = targetUgs - st.start.ugs;
-    const auto withMove = [&](const QString& reason) {
-        QVariantMap r = out;
-        r.insert(QStringLiteral("reason"), reason);
-        putShot(r, QStringLiteral("start"), st.start);
-        r.insert(QStringLiteral("ugsDelta"), std::abs(dUgs));
-        r.insert(QStringLiteral("ugsDirection"),
-                 std::abs(dUgs) < 1e-9 ? QStringLiteral("same")
-                 : dUgs > 0 ? QStringLiteral("coarser") : QStringLiteral("finer"));
+    const double step = ShotHistoryStorage::grindStepStatic(db, shot->grinderModel);
+    // The settings either side of `center`, in the grinder's own notation, so the
+    // popup's - and + never parse a dial themselves.
+    const auto withLadder = [&](QVariantMap r, double center) {
+        QStringList ladder;
+        for (int n = -kSuggestionLadderSteps; n <= kSuggestionLadderSteps; ++n) {
+            const double v = center + n * step;
+            if (v >= 0.0) ladder.append(fmt(v));
+        }
+        r.insert(QStringLiteral("ladder"), ladder);
+        r.insert(QStringLiteral("step"), step);
         return r;
     };
-    if (!st.keyPublished)
-        return withMove(QStringLiteral("notCalibrated"));
-    if (!st.inRange(targetUgs))
-        return withMove(QStringLiteral("outsideRange"));
 
-    const double reading = st.derivedSetting(st.start, targetUgs);
-    out.insert(QStringLiteral("setting"), fmt(reading));
-    out.insert(QStringLiteral("source"), QStringLiteral("derived"));
-    putShot(out, QStringLiteral("start"), st.start);
-    return out;
+    // --- The best known starting point ---
+    QVariantMap out;
+    double base = std::numeric_limits<double>::quiet_NaN();
+    qint64 baseTs = 0;
+    const double dUgs = targetUgs - st.start.ugs;
+    if (const auto refSetting = reference
+            ? GrinderAliases::parseGrinderSetting(gEntry, reference->grinderSetting) : std::optional<double>{}) {
+        base = *refSetting;
+        baseTs = reference->timestamp;
+        GrindStartShot s;
+        s.shotId = reference->id;
+        s.profileName = reference->profileName;
+        s.setting = base;
+        s.timestamp = baseTs;
+        out.insert(QStringLiteral("source"), QStringLiteral("reference"));
+        putShot(out, QStringLiteral("start"), s);
+    } else if (const auto own = st.ownSettings.constFind(kbId); own != st.ownSettings.cend()) {
+        // The bag's own setting: the user's own grind, so no key and no range check.
+        base = own->shot.setting;
+        baseTs = own->shot.timestamp;
+        out.insert(QStringLiteral("source"), own->source);
+        putShot(out, QStringLiteral("start"), own->shot);
+    } else if (!st.start.isValid()) {
+        out.insert(QStringLiteral("reason"), QStringLiteral("noStart"));
+    } else {
+        putShot(out, QStringLiteral("start"), st.start);
+        if (st.keyPublished && st.inRange(targetUgs)) {
+            base = st.derivedSetting(st.start, targetUgs);
+            baseTs = st.start.timestamp;
+            out.insert(QStringLiteral("source"), QStringLiteral("derived"));
+        } else {
+            out.insert(QStringLiteral("reason"), st.keyPublished ? QStringLiteral("outsideRange")
+                                                                 : QStringLiteral("notCalibrated"));
+            out.insert(QStringLiteral("ugsDelta"), std::abs(dUgs));
+            out.insert(QStringLiteral("ugsDirection"),
+                       std::abs(dUgs) < 1e-9 ? QStringLiteral("same")
+                       : dUgs > 0 ? QStringLiteral("coarser") : QStringLiteral("finer"));
+        }
+    }
+
+    // --- What the newer shots of this bag say about it ---
+    // A shot judged too fine or too coarse is evidence even though it is never a start:
+    // the number must sit on the right side of it. The newest shot with a clear verdict
+    // decides. At most kSuggestionJudgedShots are analysed (a few ms each, worker thread).
+    QSqlQuery newer(db);
+    newer.prepare(QStringLiteral(
+        "SELECT s.id FROM shots s %1 WHERE equipment_id = :pkg AND %2 ")
+            .arg(BagJoin::joins(),
+                 BagJoin::identityMatchSql(QStringLiteral(":brand"), QStringLiteral(":type")))
+        + QLatin1String(kEspressoShotSql)
+        + (dated ? QStringLiteral("AND TRIM(%1) = TRIM(:roast) ")
+                 : QStringLiteral("AND TRIM(COALESCE(%1, '')) IN ('', '--') "))
+              .arg(BagJoin::col(BagJoin::Field::RoastDate))
+        + QStringLiteral("AND timestamp > :since ORDER BY timestamp DESC LIMIT %1").arg(kSuggestionJudgedShots));
+    newer.bindValue(QStringLiteral(":pkg"), packageId);
+    newer.bindValue(QStringLiteral(":brand"), beanBrand);
+    newer.bindValue(QStringLiteral(":type"), beanType);
+    if (dated) newer.bindValue(QStringLiteral(":roast"), roastDate);
+    newer.bindValue(QStringLiteral(":since"), baseTs);
+    QList<qint64> newerIds;
+    if (newer.exec())
+        while (newer.next()) newerIds.append(newer.value(0).toLongLong());
+    else
+        DIAG_WARN(AI, "dialing_blocks") << "grindSuggestionFor: newer-shot query failed:" << newer.lastError().text();
+
+    double anyNearby = base;
+    for (const qint64 id : std::as_const(newerIds)) {
+        const std::optional<CalibShot> judged = loadCalibShot(db, id);
+        if (!judged) continue;
+        const auto dial = GrinderAliases::parseGrinderSetting(gEntry, judged->grinderSetting);
+        if (!dial) continue;
+        QString judgedKb = ShotSummarizer::resolveKbId(judged->profileKbId);
+        if (judgedKb.isEmpty()) judgedKb = ShotSummarizer::computeProfileKbId(judged->profileName);
+        const double judgedUgs = judgedKb.isEmpty() ? std::numeric_limits<double>::quiet_NaN()
+                                                    : ShotSummarizer::ugsForKbId(judgedKb);
+        double onTarget = *dial;   // the judged setting as it would be on the asked profile
+        if (judgedKb != kbId && !(std::abs(judgedUgs - targetUgs) < 1e-9)) {
+            if (!st.keyPublished || std::isnan(judgedUgs) || !st.inRange(targetUgs) || !st.inRange(judgedUgs))
+                continue;
+            onTarget += (targetUgs - judgedUgs) * st.conversionKey;
+        }
+        if (std::isnan(anyNearby)) anyNearby = onTarget;
+        const auto d = ShotHistoryStorage::analyzeStoredShotStatic(db, id);
+        if (!d || d->grindCall == QLatin1String("unknown")) continue;
+        if (d->grindCall == QLatin1String("good")) break;
+        const bool tooFine = d->grindCall == QLatin1String("tooFine");
+        // A higher number is coarser unless the user's own shots say this dial runs backwards.
+        const double coarser = st.keyPublished && st.conversionKey < 0.0 ? -1.0 : 1.0;
+        const double moved = onTarget + (tooFine ? coarser : -coarser) * d->grindCallSteps * step;
+        const bool alreadyPast = !std::isnan(base)
+            && (tooFine ? (base - onTarget) * coarser : (onTarget - base) * coarser) > 1e-9;
+        if (!alreadyPast) {
+            base = std::max(0.0, moved);
+            GrindStartShot s;
+            s.shotId = id;
+            s.profileName = judged->profileName;
+            s.setting = *dial;
+            s.timestamp = judged->timestamp;
+            out = {};
+            out.insert(QStringLiteral("source"), tooFine ? QStringLiteral("tooFine") : QStringLiteral("tooCoarse"));
+            putShot(out, QStringLiteral("start"), s);
+        }
+        break;
+    }
+
+    if (!std::isnan(base)) {
+        out.insert(QStringLiteral("setting"), fmt(base));
+        return withLadder(out, base);
+    }
+    return std::isnan(anyNearby) ? out : withLadder(out, anyNearby);
 }
 
 bool GrindCalibrationStatus::inRange(double ugs) const

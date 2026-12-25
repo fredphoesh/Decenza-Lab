@@ -15,6 +15,7 @@
 // fields (id, grinder/bean strings, ratios, change diffs) are compared
 // directly to expected JSON literals.
 
+#include <QScopeGuard>
 #include <cmath>
 #include <QtTest>
 #include <tuple>
@@ -33,6 +34,7 @@
 #include <QThread>
 #include <QCoreApplication>
 
+#include "core/appsettings.h"
 #include "history/shothistorystorage.h"
 #include "history/shotprojection.h"
 #include "history/equipmentstorage.h"
@@ -2754,6 +2756,47 @@ private slots:
         });
     }
 
+    // Decendant: a newer shot judged too fine moves the number past its own setting, and
+    // the user's reference shot comes before any other start.
+    void nextGrind_learnsFromBadShotAndReference()
+    {
+        const QString path = freshDbPath();
+        initAndClose(path);
+        withRawDb(path, QStringLiteral("next_grind"), [&](QSqlDatabase& db) {
+            const qint64 good = ggSeedQ(db, QStringLiteral("n-0"), 1000, QStringLiteral("5"), 8.0);
+            const qint64 slow = ggSeedQ(db, QStringLiteral("n-1"), 1010, QStringLiteral("5"), 8.0);
+            QVERIFY(good > 0 && slow > 0);
+            QSqlQuery u(db);
+            // Cut short by hand after a long pour.
+            QVERIFY(u.exec(QStringLiteral("UPDATE shots SET final_weight = 27, duration_seconds = 36, stopped_by = 'manual' WHERE id = %1").arg(slow)));
+            const qint64 pkg = projectionForShot(db, good).equipmentId;
+            const QString title = QStringLiteral("D-Flow / Q");
+            const auto suggest = [&] {
+                return DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"),
+                    QStringLiteral("TestBean"), QString(), kbOf(title), title);
+            };
+            QVariantMap r = suggest();
+            QCOMPARE(r.value(QStringLiteral("source")).toString(), QStringLiteral("tooFine"));
+            QCOMPARE(r.value(QStringLiteral("startShotId")).toLongLong(), slow);
+            QVERIFY(r.value(QStringLiteral("setting")).toString().toDouble() > 5.0);
+            QVERIFY(r.value(QStringLiteral("ladder")).toStringList().contains(
+                r.value(QStringLiteral("setting")).toString()));
+
+            const qint64 newest = ggSeedQ(db, QStringLiteral("n-2"), 1020, QStringLiteral("6"), 8.0);
+            const auto reference = [&](qint64 id) {
+                const QJsonObject one{{QStringLiteral("shotId"), id}, {QStringLiteral("resistance"), 1000.0},
+                                      {QStringLiteral("durationSec"), 30.0}, {QStringLiteral("yieldG"), 36.0}};
+                AppSettings().setValue(QStringLiteral("lab/referenceShots"), QString::fromUtf8(
+                    QJsonDocument(QJsonObject{{title, one}}).toJson(QJsonDocument::Compact)));
+            };
+            const auto cleanup = qScopeGuard([] { AppSettings().remove(QStringLiteral("lab/referenceShots")); });
+            reference(newest);
+            r = suggest();
+            QCOMPARE(r.value(QStringLiteral("source")).toString(), QStringLiteral("reference"));
+            QCOMPARE(r.value(QStringLiteral("setting")).toString(), QStringLiteral("6"));
+        });
+    }
+
     void geniusGrind_startingShotFollowsRatings()
     {
         const QString path = freshDbPath();
@@ -4683,7 +4726,7 @@ private slots:
                  "expected the struct-rendered expert_band_deviation line to fire "
                  "for a 10 bar peak vs the 6.0-9.0 A-Flow band");
         QVERIFY2(deviationLine.contains(QStringLiteral("outside"))
-                     && deviationLine.contains(QStringLiteral("judge by taste")),
+                     && deviationLine.contains(QStringLiteral("not necessarily a fault")),
                  qPrintable(deviationLine));
 
         // Assemble the blob the way the real advisor turn does: the KB
