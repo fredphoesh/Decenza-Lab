@@ -67,6 +67,9 @@ Rectangle {
         Layout.fillWidth: true
         topPadding: 5 * root.u
         bottomPadding: 5 * root.u
+        // Shrinks to fit before it cuts anything off.
+        fontSizeMode: Text.HorizontalFit
+        minimumPixelSize: 11 * root.u
         elide: Text.ElideRight
         textFormat: Text.StyledText
         font.family: Theme.bodyFont.family
@@ -541,7 +544,7 @@ Rectangle {
             const was = String(plan.you ? plan.you.setting : geniusRequest.computed.setting || "")
             return was === "" ? TranslationManager.translate("nextGrind.note.claude", "Claude")
                  : was === s.setting ? TranslationManager.translate("nextGrind.note.claudeAgrees", "Claude agrees")
-                 : TranslationManager.translate("nextGrind.note.claudeWas", "Claude (was %1)").arg(was)
+                 : TranslationManager.translate("nextGrind.note.claudeWas", "Claude, was %1").arg(was)
         }
         case "reference": return TranslationManager.translate("nextGrind.note.reference", "reference")
         case "derived": return TranslationManager.translate("nextGrind.note.estimate", "estimate")
@@ -553,7 +556,7 @@ Rectangle {
     // Newest shot of each bean and profile among the recent ones (LabPrefs.grindKey -> time).
     property var _latestByKey: ({})
     property int _newestShotId: 0
-    readonly property bool isLatestShot: _newestShotId > 0 && Number(shotData.id || 0) === _newestShotId
+    readonly property bool isLatestShot: Number(shotData.id || 0) === _newestShotId
     // Claude answered about a shot, here or on Shot Review: the grind it recommends
     // becomes NEXT GRIND for that bean and profile, unless a newer shot of the pair exists.
     property bool _aiWasBusy: false

@@ -1115,7 +1115,7 @@ T.Page {
                     RowLayout {
                         visible: espressoPage.showStats
                         Layout.fillWidth: true
-                        Layout.minimumWidth: Theme.scaled(130)
+                        Layout.minimumWidth: espressoPage.labBigBar ? Theme.scaled(130) : 0
                         spacing: Theme.spacingSmall
 
                         ProgressBar {

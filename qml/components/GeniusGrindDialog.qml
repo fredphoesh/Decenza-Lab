@@ -369,7 +369,7 @@ DecenzaDialog {
                 id: finerButton
                 Layout.preferredWidth: Theme.scaled(104)
                 Layout.preferredHeight: Theme.scaled(76)
-                font.pixelSize: Theme.scaled(36)
+                _customFontSize: Theme.scaled(38)
                 text: "\u2212"
                 accessibleName: TranslationManager.translate("nextGrind.lower", "Lower the next grind")
                 enabled: root.selectedBag !== null && root.profileTitle.length > 0 && !root.applying
@@ -391,7 +391,7 @@ DecenzaDialog {
                 id: coarserButton
                 Layout.preferredWidth: Theme.scaled(104)
                 Layout.preferredHeight: Theme.scaled(76)
-                font.pixelSize: Theme.scaled(36)
+                _customFontSize: Theme.scaled(38)
                 text: "+"
                 accessibleName: TranslationManager.translate("nextGrind.higher", "Raise the next grind")
                 enabled: finerButton.enabled
