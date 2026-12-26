@@ -10,7 +10,9 @@ SharedBottomBarStyle {
     spacingLarge: Theme.spacingLarge
     spacingMedium: Theme.spacingMedium
     titleFontSize: compact ? Theme.scaled(16) : Theme.scaled(20)
-    backIconSize: compact ? Theme.scaled(22) : Theme.scaled(28)
+    backIconSize: Theme.scaled(28)
+    backButtonWidth: compact ? Theme.scaled(52) : barHeight
+    backIconSource: compact ? "qrc:/icons/back-bold.svg" : "qrc:/icons/back.svg"
     focusRadius: Theme.scaled(4)
     bodyFont: Theme.bodyFont
     defaultBarColor: Theme.bottomBarColor

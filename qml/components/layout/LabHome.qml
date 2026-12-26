@@ -48,7 +48,7 @@ Rectangle {
     property int _shownShotId: 0
     onShotDataChanged: {
         const id = Number(shotData && shotData.id ? shotData.id : 0)
-        if (id !== _shownShotId && aiTyping) { aiTyping = false; boxExpanded = false; Keyboard.hide() }
+        if (id !== _shownShotId) closeQuestion()
         _shownShotId = id
     }
     property string openList: ""        // "", "profiles", "beans" or "recipes"
@@ -248,6 +248,27 @@ Rectangle {
             geniusDialog.close()
             LabPrefs.dropPlannedGrind(geniusRequest.planKey)
         }
+        else if (step === "whatIf") {
+            geniusDialog.openFor(Number(BagService.activeBagId),
+                                 String(ProfileService.currentProfileSummary.title || ""))
+            const other = geniusDialog.profileTitles.find(title => title !== geniusDialog.profileTitle)
+            geniusDialog.profileTitle = other || ""
+            geniusDialog.bagId = -2
+        }
+        else if (step === "typeNote") {
+            _testBoxText = ""
+            _testTouch = true
+            startAiQuestion()
+            questionField.text = "Typed while the shot on screen changed."
+        }
+        else if (step === "shotChanges") {
+            _shownShotId = -1
+            shotData = Object.assign({}, shotData)
+        }
+        else if (step === "logFocus") {
+            WebDebugLogger.info("App", "LabTest", "box open=" + aiTyping + " field focus=" + questionField.focus
+                                + " active=" + questionField.activeFocus + " notes=" + notes)
+        }
         else if (step === "tapGraph") {
             const c = graphCard.mapToItem(null, graphCard.width / 2, graphCard.height / 2)
             openShotOrComparison(Qt.point(c.x, c.y))
@@ -420,7 +441,8 @@ Rectangle {
     property string _aiOpenRequest: ""
     property bool aiAsking: false
     property bool aiTyping: false
-    property bool boxExpanded: false
+    property bool _testTouch: false    // CI screenshots: lay the box out as on a tablet
+    property int _notesShotId: 0       // the shot the open box is writing about
     property int _aiShotId: 0
     property string _aiNotesBase: ""
     property string _notesAtOpen: ""
@@ -441,11 +463,10 @@ Rectangle {
         if (!aiTyping) return
         Keyboard.commit()
         const text = questionField.text.trim()
-        aiTyping = false
-        boxExpanded = false
         questionField.focus = false
+        aiTyping = false
         Keyboard.hide()
-        if (shotData && shotData.id && text !== _notesAtOpen.trim()) writeNotes(Number(shotData.id), text)
+        if (_notesShotId > 0 && text !== _notesAtOpen.trim()) writeNotes(_notesShotId, text)
     }
     function askAi(question: string, typed: bool): void {
         if (!ShotReviewActions.aiConfigured) { AppShell.aiSettingsRequested(); return }
@@ -475,7 +496,7 @@ Rectangle {
         const r = summaryBox.mapToItem(root, 0, 0, summaryBox.width, summaryBox.height)
         questionBox.restX = r.x; questionBox.restY = r.y
         questionBox.restWidth = r.width; questionBox.restHeight = r.height
-        boxExpanded = false
+        _notesShotId = Number(shotData && shotData.id ? shotData.id : 0)
         _notesAtOpen = notes
         questionField.text = notes === "" ? "" : notes + "\n"
         aiTyping = true
@@ -759,7 +780,19 @@ Rectangle {
                 ValueLine {
                     label: TranslationManager.translate("lab.home.nextGrind", "NEXT GRIND")
                     value: String(root.geniusRequest.suggestion.setting || "") || "—"
+                    id: nextGrindLine
                     note: root.nextGrindNote
+                    rightPadding: 20 * root.u
+                    // Hints that a tap opens Genius Grind.
+                    Image {
+                        x: nextGrindLine.contentWidth + 4 * root.u
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 15 * root.u; height: 15 * root.u
+                        source: Theme.emojiToImage("✨")
+                        sourceSize.height: 15 * root.u
+                        fillMode: Image.PreserveAspectFit
+                        Accessible.ignored: true
+                    }
                     // Nothing to do when the grinder is already there.
                     dim: value === String(RecipeContext.preferences.dyeGrinderSetting || "")
                     AccessibleTapHandler {
@@ -1401,63 +1434,28 @@ Rectangle {
         id: questionBox
         z: 71
         visible: root.aiTyping
-        // Where the summary box is; expanded it grows to about two thirds of the screen
-        // (top-left), above the keyboard.
+        // Where the summary text is, in this item's coordinates.
         property real restX: 0
         property real restY: 0
         property real restWidth: 0
         property real restHeight: 0
-        x: root.boxExpanded ? 12 * root.u : restX
-        // Between the status bar and the keyboard, always: Android pans the whole
-        // screen when the cursor is under the keyboard, and the status bar covers
-        // the top of the page.
-        readonly property real topLimit: Theme.pageTopMargin
-        readonly property real room: keyboardTop - topLimit - 12 * root.u
-        y: root.boxExpanded ? topLimit : Math.max(topLimit, Math.min(restY, keyboardTop - height - 12 * root.u))
-        width: root.boxExpanded ? root.width * 0.62 : restWidth
-        // Expanded, it ends above the keyboard so Android has no reason to push the
-        // screen up (which hid its top line and the shrink button).
-        readonly property real keyboardTop: Keyboard.visible
-            ? root.mapFromItem(null, 0, Keyboard.rectangle.y).y : root.height
-        height: root.boxExpanded ? room : Math.min(restHeight, room)
-        Behavior on x { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-        Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-        Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-        Behavior on height { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+        // On a touch device it is a tall column left of the graph, ending above where any
+        // keyboard starts. Fixed, not taken from Keyboard.rectangle: Android's position
+        // for it squashed this box to nothing.
+        readonly property bool tall: Qt.platform.os === "android" || Qt.platform.os === "ios" || root._testTouch
+        x: tall ? 8 * root.u : restX
+        y: tall ? Theme.pageTopMargin + 4 * root.u : restY
+        width: tall ? restX + restWidth - x : restWidth
+        height: tall ? root.height * 0.47 - y : restHeight
         color: Theme.surfaceColor
         border.color: Theme.borderColor
         border.width: Math.max(1, root.u)
         radius: 10 * root.u
         MouseArea { anchors.fill: parent; onClicked: questionField.forceActiveFocus() }
-        // Expand / shrink, top-right.
-        Rectangle {
-            id: expandButton
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.margins: 6 * root.u
-            width: 30 * root.u; height: 30 * root.u
-            radius: 6 * root.u
-            color: Theme.cardBackgroundColor
-            border.color: Theme.borderColor
-            Text {
-                anchors.centerIn: parent
-                text: root.boxExpanded ? "↙" : "↗"
-                color: Theme.textColor
-                font.family: Theme.bodyFont.family
-                font.pixelSize: 18 * root.u
-            }
-            AccessibleTapHandler {
-                anchors.fill: parent
-                accessibleName: root.boxExpanded ? TranslationManager.translate("lab.notes.shrink", "Shrink notes")
-                                                 : TranslationManager.translate("lab.notes.expand", "Expand notes")
-                onAccessibleClicked: root.boxExpanded = !root.boxExpanded
-            }
-        }
         Flickable {
             id: notesFlick
             anchors.fill: parent
             anchors.margins: 10 * root.u
-            anchors.rightMargin: expandButton.width + 14 * root.u
             anchors.bottomMargin: askRow.height + 16 * root.u
             contentHeight: questionField.implicitHeight
             clip: true
@@ -1469,6 +1467,9 @@ Rectangle {
             TextEdit {
                 id: questionField
                 width: notesFlick.width
+                // Hidden, it must not hold focus: a popup closing would hand it back
+                // and Android would raise the keyboard.
+                enabled: root.aiTyping
                 onCursorRectangleChanged: notesFlick.ensureVisible(cursorRectangle)
                 wrapMode: TextEdit.Wrap
                 color: Theme.textColor

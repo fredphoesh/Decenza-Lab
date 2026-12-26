@@ -81,8 +81,8 @@ DecenzaDialog {
     function focusOrder(): var {
         const options = []
         for (let i = 0; i < optionList.count; ++i) options.push(optionList.itemAt(i))
-        return [finerButton, coarserButton].concat(options, [sourceArea, beanButton, profileButton, choiceList,
-                cancelButton, applyButton])
+        return [finerButton, coarserButton].concat(options, [sourceArea, beanButton, profileButton, choiceList],
+                root.whatIf ? [applyButton, cancelButton] : [cancelButton, applyButton])
             .filter(function(item) { return item.visible && item.enabled })
     }
 
@@ -118,7 +118,30 @@ DecenzaDialog {
         return out
     }
 
+    // What was loaded when the popup opened. Compared with that, not with the live
+    // state, which changes step by step while Apply runs.
+    property double loadedBagId: 0
+    property string loadedProfileTitle: ""
+    readonly property bool beanChanged: root.bagId !== root.loadedBagId
+    readonly property bool profileChanged: root.profileTitle !== root.loadedProfileTitle
+    readonly property bool whatIf: root.beanChanged || root.profileChanged
+
+    // Names everything the button is about to change.
+    function applyText(): string {
+        const n = root.suggestedSetting
+        if (n.length === 0) return TranslationManager.translate("nextGrind.use", "Use")
+        if (root.beanChanged && root.profileChanged)
+            return TranslationManager.translate("geniusGrind.loadBoth", "Load bean + profile, grind %1").arg(n)
+        if (root.beanChanged)
+            return TranslationManager.translate("geniusGrind.loadBean", "Load bean, grind %1").arg(n)
+        if (root.profileChanged)
+            return TranslationManager.translate("geniusGrind.loadProfile", "Load profile, grind %1").arg(n)
+        return TranslationManager.translate("nextGrind.useNumber", "Use %1").arg(n)
+    }
+
     function openFor(currentBagId: double, currentProfileTitle: string): void {
+        root.loadedBagId = currentBagId
+        root.loadedProfileTitle = currentProfileTitle
         root.bagId = currentBagId
         root.profileTitle = currentProfileTitle
         root.profileTitles = root.chartedProfileTitles()
@@ -356,9 +379,22 @@ DecenzaDialog {
             Layout.topMargin: Theme.scaled(16)
             Layout.leftMargin: Theme.scaled(20)
             Layout.rightMargin: Theme.scaled(20)
-            text: TranslationManager.translate("nextGrind.title", "Next Grind")
+            text: TranslationManager.translate("geniusGrind.title", "Genius Grind")
             font: Theme.titleFont
             color: Theme.textColor
+        }
+        Text {
+            Layout.fillWidth: true
+            Layout.topMargin: -Theme.spacingMedium
+            Layout.leftMargin: Theme.scaled(20)
+            Layout.rightMargin: Theme.scaled(20)
+            text: !root.whatIf ? TranslationManager.translate("geniusGrind.forNextShot", "For your next shot")
+                : TranslationManager.translate("geniusGrind.whatIf", "What if: %1 on %2")
+                      .arg(root.selectedBag ? String(root.selectedBag.coffeeName || BagName.fullName(root.selectedBag)) : "—")
+                      .arg(root.profileTitle || "—")
+            font: Theme.bodyFont
+            color: root.whatIf ? Theme.primaryColor : Theme.textSecondaryColor
+            elide: Text.ElideRight
         }
 
         RowLayout {
@@ -436,12 +472,23 @@ DecenzaDialog {
             }
         }
 
-        ColumnLayout {
+        // Scrolls when the popup is taller than the screen, so the buttons stay on it.
+        Flickable {
             Layout.fillWidth: true
+            Layout.fillHeight: true
             Layout.leftMargin: Theme.scaled(20)
             Layout.rightMargin: Theme.scaled(20)
-            spacing: Theme.scaled(6)
+            Layout.preferredHeight: optionColumn.implicitHeight
+            Layout.maximumHeight: optionColumn.implicitHeight
+            Layout.minimumHeight: Math.min(optionColumn.implicitHeight, Theme.scaled(60))
+            contentHeight: optionColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
             visible: root.options.length > 0
+          ColumnLayout {
+            id: optionColumn
+            width: parent.width
+            spacing: Theme.scaled(6)
 
             Repeater {
                 id: optionList
@@ -515,6 +562,7 @@ DecenzaDialog {
                     }
                 }
             }
+          }
         }
 
         GridLayout {
@@ -622,15 +670,20 @@ DecenzaDialog {
             }
         }
 
-        RowLayout {
+        // Side by side for a plain grind change; when a bean or profile will be loaded
+        // too, the button that says so takes the full width with Cancel below it.
+        GridLayout {
             Layout.fillWidth: true
             Layout.leftMargin: Theme.scaled(20)
             Layout.rightMargin: Theme.scaled(20)
             Layout.bottomMargin: Theme.scaled(20)
-            spacing: Theme.spacingMedium
+            columnSpacing: Theme.spacingMedium
+            rowSpacing: Theme.scaled(8)
 
             AccessibleButton {
                 id: cancelButton
+                Layout.row: root.whatIf ? 1 : 0
+                Layout.column: 0
                 Layout.fillWidth: true
                 Layout.preferredHeight: Theme.scaled(50)
                 Keys.onTabPressed: root.moveFocus(cancelButton, 1)
@@ -642,16 +695,16 @@ DecenzaDialog {
             }
             AccessibleButton {
                 id: applyButton
+                Layout.row: 0
+                Layout.column: root.whatIf ? 0 : 1
                 Layout.fillWidth: true
                 Layout.preferredHeight: Theme.scaled(50)
                 Keys.onTabPressed: root.moveFocus(applyButton, 1)
                 Keys.onBacktabPressed: root.moveFocus(applyButton, -1)
                 primary: true
                 enabled: root.suggestedSetting.length > 0 && !root.applying
-                text: root.suggestedSetting.length > 0
-                    ? TranslationManager.translate("nextGrind.useNumber", "Use %1").arg(root.suggestedSetting)
-                    : TranslationManager.translate("nextGrind.use", "Use")
-                accessibleName: TranslationManager.translate("geniusGrind.applyDescription", "Apply this bean, profile and grind")
+                text: root.applyText()
+                accessibleName: text
                 onClicked: root.startApply()
             }
         }

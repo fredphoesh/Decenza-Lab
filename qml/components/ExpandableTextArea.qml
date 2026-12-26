@@ -42,10 +42,23 @@ Rectangle {
     Accessible.role: (isMobile && !readOnly) ? Accessible.Button : Accessible.NoRole
     Accessible.name: root.accessibleName
     Accessible.focusable: isMobile && !readOnly
-    Accessible.onPressAction: { if (isMobile && !readOnly) root.openEditorDialog() }
+    Accessible.onPressAction: { if (isMobile && !readOnly) root.openForReading() }
+
+    // Existing text opens to be read, with no keyboard; a tap on it starts editing.
+    function openForReading() {
+        if (root.text.length === 0) {
+            root.openEditorDialog()
+            return
+        }
+        dialogTextArea.text = root.text
+        dialogTextArea.focus = false
+        expandDialog.reading = true
+        expandDialog.open()
+    }
 
     function openEditorDialog() {
         dialogTextArea.text = root.text
+        expandDialog.reading = false
         expandDialog.open()
         dialogTextArea.forceActiveFocus()
         if (typeof AccessibilityManager !== "undefined" && AccessibilityManager !== null && AccessibilityManager.enabled) {
@@ -112,12 +125,7 @@ Rectangle {
         // Tap anywhere on text (not a link) to start editing
         TapHandler {
             onTapped: {
-                if (!root.readOnly) {
-                    if (root.isMobile)
-                        root.openEditorDialog()
-                    else
-                        root.openInlineEditor()
-                }
+                if (!root.readOnly) root.openForReading()
             }
         }
     }
@@ -248,10 +256,38 @@ Rectangle {
         parent: Overlay.overlay
         modal: true
         padding: 0
-        closePolicy: Dialog.CloseOnEscape
+        property bool reading: false
+        readonly property bool changed: dialogTextArea.text !== root.text
+        closePolicy: reading && !changed ? (Dialog.CloseOnEscape | Dialog.CloseOnPressOutside)
+                                         : Dialog.CloseOnEscape
+
+        // TextArea scrolls its own cursor into view, which cuts off the first line.
+        onOpened: {
+            const flickable = dialogScrollView.contentItem as Flickable
+            if (reading && flickable) flickable.contentY = 0
+        }
+
+        function startEditing(position: int): void {
+            reading = false
+            dialogTextArea.forceActiveFocus()
+            dialogTextArea.cursorPosition = position
+            Keyboard.show()
+        }
+
+        // Putting the keyboard away goes back to reading at full size.
+        Connections {
+            target: Keyboard
+            enabled: expandDialog.opened && root.isMobile && !root.readOnly
+            function onVisibleChanged(): void {
+                if (Keyboard.visible || expandDialog.reading || dialogTextArea.text.length === 0) return
+                Keyboard.commit()
+                dialogTextArea.focus = false
+                expandDialog.reading = true
+            }
+        }
 
         // True when the text area has focus (proxy for keyboard visibility)
-        property bool keyboardActive: dialogTextArea.activeFocus
+        property bool keyboardActive: dialogTextArea.activeFocus && !reading
         property real keyboardHeight: {
             if (!keyboardActive || !root.isMobile) return 0
             var kbh = Keyboard.rectangle.height
@@ -264,10 +300,11 @@ Rectangle {
         width: root.isMobile ? parent.width : Math.min(parent.width * 0.85, Theme.scaled(600))
         height: {
             if (root.isMobile) {
-                // Android: adjustPan shifts the window to keep the cursor visible,
-                // so use full height — don't subtract keyboard height (double-shift).
+                // Android: adjustPan shifts the window when the cursor is under the
+                // keyboard, and its reported rectangle is unreliable, so typing keeps to
+                // the part of the screen no keyboard covers.
                 if (Qt.platform.os === "android")
-                    return parent.height
+                    return keyboardActive ? parent.height * 0.47 : parent.height
                 // iOS: no adjustPan — shrink dialog to fit above keyboard
                 if (keyboardHeight > 0)
                     return parent.height - keyboardHeight
@@ -306,7 +343,7 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     text: TranslationManager.translate("common.cancel", "Cancel")
                     accessibleName: TranslationManager.translate("common.cancel", "Cancel")
-                    visible: root.isMobile && !root.readOnly
+                    visible: root.isMobile && !root.readOnly && (!expandDialog.reading || expandDialog.changed)
                     onClicked: expandDialog.close()
                 }
 
@@ -315,7 +352,9 @@ Rectangle {
                     anchors.left: root.isMobile ? undefined : parent.left
                     anchors.leftMargin: root.isMobile ? 0 : Theme.scaled(16)
                     anchors.verticalCenter: parent.verticalCenter
-                    text: root.accessibleName
+                    text: expandDialog.reading && !root.readOnly
+                        ? TranslationManager.translate("expandableText.tapToEdit", "%1 · tap the text to edit").arg(root.accessibleName)
+                        : root.accessibleName
                     font: Theme.subtitleFont
                     color: Theme.textColor
                     Accessible.ignored: true
@@ -369,13 +408,14 @@ Rectangle {
                 Layout.margins: Theme.scaled(12)
                 contentWidth: availableWidth
                 ScrollBar.vertical.policy: ScrollBar.AsNeeded
+                onHeightChanged: Qt.callLater(dialogTextArea.keepCursorInView)
 
                 TextArea {
                     id: dialogTextArea
                     font: root.dialogFont
                     color: Theme.textColor
                     wrapMode: TextArea.Wrap
-                    readOnly: root.readOnly
+                    readOnly: root.readOnly || expandDialog.reading
                     leftPadding: Theme.scaled(8)
                     rightPadding: Theme.scaled(8)
                     topPadding: Theme.scaled(8)
@@ -391,7 +431,15 @@ Rectangle {
                     Accessible.focusable: true
 
                     // Scroll to keep cursor visible when typing or tapping
-                    onCursorRectangleChanged: {
+                    onCursorRectangleChanged: keepCursorInView()
+
+                    MouseArea {
+                        anchors.fill: parent
+                        visible: expandDialog.reading && !root.readOnly
+                        onClicked: (mouse) => expandDialog.startEditing(dialogTextArea.positionAt(mouse.x, mouse.y))
+                    }
+
+                    function keepCursorInView(): void {
                         if (!activeFocus) return
                         var flickable = dialogScrollView.contentItem as Flickable
                         if (!flickable) return

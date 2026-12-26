@@ -10,6 +10,8 @@ QtObject {
     property int spacingMedium: 16
     property int titleFontSize: 20
     property int backIconSize: 28
+    property int backButtonWidth: barHeight
+    property url backIconSource: "qrc:/icons/back.svg"
     property int focusRadius: 4
     property font bodyFont
     property color defaultBarColor: "#ffffff"

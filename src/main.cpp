@@ -4390,8 +4390,35 @@ int main(int argc, char *argv[])
             QTimer::singleShot(189000, shotWindow, [lab]() { lab(QStringLiteral("nextGrind")); });
             QTimer::singleShot(190500, shotWindow, [grab]() { grab(QStringLiteral("10-nextgrind.png")); });
             QTimer::singleShot(191000, shotWindow, [lab]() { lab(QStringLiteral("closeNextGrind")); });
-            QTimer::singleShot(192000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("tapGraph")); grabSeq(QStringLiteral("8-zoom"), 20); });
-            QTimer::singleShot(204000, shotWindow, []() { QCoreApplication::exit(0); });
+            QTimer::singleShot(192000, shotWindow, [lab]() { lab(QStringLiteral("whatIf")); });
+            QTimer::singleShot(193500, shotWindow, [grab]() { grab(QStringLiteral("11-whatif.png")); });
+            QTimer::singleShot(194000, shotWindow, [lab]() { lab(QStringLiteral("closeNextGrind")); });
+            // The microphone box, closed by the shot changing under it; then a popup
+            // closing must not hand focus (and Android's keyboard) back to it.
+            QTimer::singleShot(195000, shotWindow, [lab]() { lab(QStringLiteral("typeNote")); });
+            QTimer::singleShot(196000, shotWindow, [lab, grab]() { grab(QStringLiteral("12-micbox.png")); lab(QStringLiteral("shotChanges")); });
+            QTimer::singleShot(198000, shotWindow, [lab]() { lab(QStringLiteral("nextGrind")); });
+            QTimer::singleShot(199000, shotWindow, [lab]() { lab(QStringLiteral("closeNextGrind")); });
+            QTimer::singleShot(200500, shotWindow, [lab]() { lab(QStringLiteral("logFocus")); });
+            QTimer::singleShot(201000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("tapGraph")); grabSeq(QStringLiteral("8-zoom"), 20); });
+            // Shot Review notes as on a tablet: open to read, then a click to type.
+            QTimer::singleShot(210000, shotWindow, [shotWindow]() {
+                if (QObject* notes = shotWindow->findChild<QObject*>(QStringLiteral("shotNotes"))) {
+                    notes->setProperty("isMobile", true);
+                    QMetaObject::invokeMethod(notes, "openForReading");
+                }
+            });
+            QTimer::singleShot(212000, shotWindow, [shotWindow, grab]() {
+                grab(QStringLiteral("13-notes-read.png"));
+                const QPointF at(shotWindow->width() / 2.0, shotWindow->height() / 2.0);
+                for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                    QMouseEvent click(type, at, shotWindow->mapToGlobal(at), Qt::LeftButton,
+                                      type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+                    QCoreApplication::sendEvent(shotWindow, &click);
+                }
+            });
+            QTimer::singleShot(213500, shotWindow, [grab]() { grab(QStringLiteral("14-notes-type.png")); });
+            QTimer::singleShot(216000, shotWindow, []() { QCoreApplication::exit(0); });
         }
     }
 

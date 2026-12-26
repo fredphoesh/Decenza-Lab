@@ -2813,6 +2813,7 @@ T.Page {
 
                 ExpandableTextArea {
                     id: notesExpandable
+                    objectName: "shotNotes"
                     Layout.fillWidth: true
                     inlineHeight: Theme.scaled(170)
                     text: postShotReviewPage.editNotes
@@ -4396,6 +4397,7 @@ T.Page {
         // something on the undo stack.
         AccessibleButton {
             id: undoButton
+            Layout.preferredHeight: bottomBar.slimButtonHeight
             visible: postShotReviewPage._undoDepth > 0
             icon.source: "qrc:/icons/history.svg"
             tintIcon: true
@@ -4408,6 +4410,7 @@ T.Page {
         // and connected (Visualizer, the Decent account, or both).
         AccessibleButton {
             id: uploadButton
+            Layout.preferredHeight: bottomBar.slimButtonHeight
             readonly property bool toVisualizer: ShotReviewActions.visualizerActive
             readonly property bool toDecent: ShotReviewActions.decentActive
             visible: postShotReviewPage.editShotData.durationSec > 0 && (uploadButton.toVisualizer || uploadButton.toDecent)
@@ -4492,6 +4495,7 @@ T.Page {
         // AI Advice button - visible when AI is configured and we have shot data
         AccessibleButton {
             id: aiAdviceButton
+            Layout.preferredHeight: bottomBar.slimButtonHeight
             visible: ShotReviewActions.aiConfigured && postShotReviewPage.editShotData.durationSec > 0
             enabled: ShotReviewActions.aiConfigured && !ShotReviewActions.aiAnalyzing
             primary: true
@@ -4520,6 +4524,7 @@ T.Page {
         // Discuss button - opens external AI app
         AccessibleButton {
             id: discussButton
+            Layout.preferredHeight: bottomBar.slimButtonHeight
             visible: postShotReviewPage.editShotData.durationSec > 0 && ShotReviewActions.discussShotUrl.length > 0
             enabled: ShotReviewActions.discussReady
             primary: true
@@ -4533,6 +4538,7 @@ T.Page {
         // Email Prompt button - fallback for users without API keys
         AccessibleButton {
             id: emailPromptButton
+            Layout.preferredHeight: bottomBar.slimButtonHeight
             visible: !ShotReviewActions.aiConfigured && postShotReviewPage.editShotData.durationSec > 0
             icon.source: "qrc:/icons/sparkle.svg"
             tintIcon: true

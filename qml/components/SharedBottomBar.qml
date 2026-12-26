@@ -29,6 +29,8 @@ Item {
               - barStyle.chartMarginSmall - barStyle.spacingLarge
               - barStyle.spacingMedium * (rightTextLabel.visible ? 4 : 3))
     property alias color: bgRect.color
+    // Height for buttons in a bar slimmer than a standard button.
+    readonly property real slimButtonHeight: barStyle.barHeight - barStyle.scaled(6)
 
     signal backClicked()
 
@@ -54,8 +56,12 @@ Item {
         color: root.barStyle.borderColor
     }
 
+    // Centred, not filled: content taller than a slim bar would otherwise hang from
+    // the top edge and pull the title down with it.
     RowLayout {
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: root.barStyle.chartMarginSmall
         anchors.rightMargin: root.barStyle.spacingLarge
         spacing: root.barStyle.spacingMedium
@@ -67,7 +73,7 @@ Item {
             Item {
                 id: backButton
                 visible: root.showBackButton
-                Layout.preferredWidth: root.barStyle.barHeight
+                Layout.preferredWidth: root.barStyle.backButtonWidth
                 Layout.preferredHeight: root.barStyle.barHeight
                 activeFocusOnTab: true
                 Accessible.ignored: true
@@ -85,7 +91,7 @@ Item {
                 Image {
                     id: backImage
                     anchors.centerIn: parent
-                    source: "qrc:/icons/back.svg"
+                    source: root.barStyle.backIconSource
                     sourceSize.width: root.barStyle.backIconSize
                     sourceSize.height: root.barStyle.backIconSize
                     width: root.barStyle.backIconSize

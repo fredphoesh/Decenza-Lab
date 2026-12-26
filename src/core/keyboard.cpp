@@ -88,8 +88,9 @@ void Keyboard::installDiagnostics()
     QObject::connect(im, &QInputMethod::visibleChanged, im, [im] {
         const QRectF r = im->keyboardRectangle();
         DIAG_DEBUG(APP, "SoftKeyboard").noquote()
-            << QStringLiteral("visible=%1 height=%2 focus=%3")
+            << QStringLiteral("visible=%1 top=%2 height=%3 focus=%4")
                    .arg(im->isVisible() ? "true" : "false")
+                   .arg(qRound(r.top()))
                    .arg(qRound(r.height()))
                    .arg(describe(qGuiApp->focusObject()));
         logAndroidState("visibility changed");
