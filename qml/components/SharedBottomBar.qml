@@ -29,8 +29,9 @@ Item {
               - barStyle.chartMarginSmall - barStyle.spacingLarge
               - barStyle.spacingMedium * (rightTextLabel.visible ? 4 : 3))
     property alias color: bgRect.color
-    // Height for buttons in a bar slimmer than a standard button.
-    readonly property real slimButtonHeight: barStyle.barHeight - barStyle.scaled(6)
+    // Height for buttons in a slim bar. The button paints 6 less at top and bottom
+    // (SharedAccessibleButton insets), so what shows is 3 inside each edge.
+    readonly property real slimButtonHeight: barStyle.barHeight + barStyle.scaled(6)
 
     signal backClicked()
 

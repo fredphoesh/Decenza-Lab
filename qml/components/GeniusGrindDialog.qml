@@ -389,8 +389,9 @@ DecenzaDialog {
             Layout.leftMargin: Theme.scaled(20)
             Layout.rightMargin: Theme.scaled(20)
             text: !root.whatIf ? TranslationManager.translate("geniusGrind.forNextShot", "For your next shot")
+                : !root.selectedBag ? TranslationManager.translate("geniusGrind.whatIfProfile", "What if: %1").arg(root.profileTitle)
                 : TranslationManager.translate("geniusGrind.whatIf", "What if: %1 on %2")
-                      .arg(root.selectedBag ? String(root.selectedBag.coffeeName || BagName.fullName(root.selectedBag)) : "—")
+                      .arg(String(root.selectedBag.coffeeName || BagName.fullName(root.selectedBag)))
                       .arg(root.profileTitle || "—")
             font: Theme.bodyFont
             color: root.whatIf ? Theme.primaryColor : Theme.textSecondaryColor
