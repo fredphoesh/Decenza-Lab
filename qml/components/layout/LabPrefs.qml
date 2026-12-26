@@ -23,8 +23,10 @@ QC.Settings {
         map[key] = on
         homeCurves = JSON.stringify(map)
     }
-    // NEXT GRIND numbers set by the user or by Claude, one per bean and profile. JSON:
-    // {key: {setting, by: "you" | "claude", ts, pkg}}. Dropped once that pair is pulled again.
+    // NEXT GRIND choices, one per bean and profile, dropped once that pair is pulled again.
+    // JSON: {key: {by, ts, pkg, claude: {setting, reason, shotTs}, you: {setting}}}.
+    // `by` is the one in use: "claude", "you" or "calculated". Each keeps its own number, so
+    // the user can compare them and switch.
     property string nextGrinds: "{}"
     // The shot each profile is judged against. JSON, read by src/core/referenceshot.h:
     // {profile title: {shotId, resistance, durationSec, yieldG}}.
@@ -38,13 +40,29 @@ QC.Settings {
     }
     function plannedGrind(key: string, packageId: real): var {
         const plan = _map(nextGrinds)[key]
-        return plan && Number(plan.pkg) === packageId ? plan : null
+        if (!plan || Number(plan.pkg) !== packageId) return null
+        return plan.claude || plan.you ? plan : null
     }
-    function planGrind(key: string, packageId: real, setting: string, by: string): void {
+    function _savePlan(key: string, plan: var): void {
         const map = _map(nextGrinds)
-        map[key] = { setting: setting, by: by, ts: Math.floor(Date.now() / 1000), pkg: packageId }
+        plan.ts = Math.floor(Date.now() / 1000)
+        map[key] = plan
         nextGrinds = JSON.stringify(map)
         sync()
+    }
+    // `entry` = {setting, ...} for `by` ("you" or "claude"), which comes into use.
+    function planGrind(key: string, packageId: real, by: string, entry: var): void {
+        const plan = plannedGrind(key, packageId) || {}
+        plan[by] = entry
+        plan.by = by
+        plan.pkg = packageId
+        _savePlan(key, plan)
+    }
+    function useGrind(key: string, packageId: real, by: string): void {
+        const plan = plannedGrind(key, packageId)
+        if (!plan) return
+        plan.by = by
+        _savePlan(key, plan)
     }
     function dropPlannedGrind(key: string): void {
         const map = _map(nextGrinds)

@@ -1532,8 +1532,12 @@ endif()
 
 # Set Windows executable icon
 if(WIN32)
-    set(app_icon_resource_windows "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/decenza.ico")
-    set_property(TARGET Decenza PROPERTY QT_WIN_RC_ICONS "${app_icon_resource_windows}")
+    # Our own .rc: with QT_WIN_RC_ICONS no resource was compiled, so shortcuts and the
+    # title bar showed a blank icon. IDI_ICON1 is the name Qt's window class looks for.
+    enable_language(RC)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/decendant_icon.rc"
+        CONTENT "IDI_ICON1 ICON \"${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/decenza.ico\"\n")
+    target_sources(Decenza PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/decendant_icon.rc")
 endif()
 
 # The compile platform is Qt 6.12's own choice for its Java
@@ -1957,6 +1961,7 @@ set(QML_FILES
     qml/components/layout/LayoutItemDelegate.qml
     qml/components/layout/LabHome.qml
     qml/components/layout/LabPrefs.qml
+    qml/components/layout/LabAppControls.qml
     qml/components/layout/LabPlanText.qml
     qml/components/layout/LabSession.qml
     qml/components/layout/LayoutBarZone.qml

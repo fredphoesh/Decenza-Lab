@@ -25,8 +25,9 @@ QtObject {
     readonly property string planKey: LabPrefs.grindKey(root.roaster, root.coffee, root.profileTitle)
     readonly property var planned: root.profileTitle.length > 0
         ? LabPrefs.plannedGrind(root.planKey, root.packageId) : null
-    readonly property var suggestion: root.planned
-        ? Object.assign({}, root.computed, { setting: root.planned.setting, source: root.planned.by,
+    readonly property var _chosen: root.planned ? root.planned[root.planned.by] : undefined
+    readonly property var suggestion: root._chosen
+        ? Object.assign({}, root.computed, { setting: root._chosen.setting, source: root.planned.by,
                                              startShotId: 0, startRpm: 0 })
         : root.computed
     property string _requestId: ""

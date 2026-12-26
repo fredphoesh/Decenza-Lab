@@ -9,4 +9,6 @@ QtObject {
     property point zoomOrigin: Qt.point(-1, -1)
     // The CI test run slows the Lab animations so its frame captures can see them.
     property int slowMotion: 1
+    // The status bar has room for the connection dot, Sleep and Settings.
+    property bool appControlsInBar: false
 }

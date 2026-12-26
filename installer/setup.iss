@@ -64,7 +64,7 @@ SetupIconFile=..\resources\icons\decenza.ico
 ; Without this, Inno Setup shows a generic icon for the Start Menu "Uninstall"
 ; shortcut and the Control Panel > Programs and Features entry, even though
 ; the app's own exe already has the logo embedded (see CMakeLists.txt
-; QT_WIN_RC_ICONS). (#1467)
+; decendant_icon.rc). (#1467)
 UninstallDisplayIcon={app}\{#TargetName}.exe
 
 ; Privileges

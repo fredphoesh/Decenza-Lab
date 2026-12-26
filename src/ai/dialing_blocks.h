@@ -544,7 +544,8 @@ QVariantMap grindCalibrationForPackage(QSqlDatabase& db, qint64 packageId);
 // history cannot be read or the shot has no grinder.
 // Decendant: the user's reference shot (source "reference") comes first when it is this
 // coffee, and a newer shot judged too fine or too coarse moves the number past its own
-// setting (source "tooFine" | "tooCoarse", start* naming that shot). `ladder` holds the
+// setting (source "tooFine" | "tooCoarse", start* naming that shot, startBasis = its grindCallBasis,
+// startRescueSec when its pressure was raised by hand). `ladder` holds the
 // settings around the number in the grinder's notation, `step` their spacing.
 QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString& beanBrand,
                                const QString& beanType, const QString& roastDate,

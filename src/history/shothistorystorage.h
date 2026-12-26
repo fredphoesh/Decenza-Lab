@@ -763,6 +763,9 @@ private:
     // there would arm a "writes are being discarded" warning about a task that
     // writes nothing.
     void logGrinderCensus();
+    // Decendant 2.2.2 stored a grind badge on every ramp-down shot it analysed, which hid
+    // them from the grind calibration. Re-judges the badged shots once, on the DB worker.
+    void recheckGrindBadgesOnce();
 
     bool createTables();
     bool runMigrations();

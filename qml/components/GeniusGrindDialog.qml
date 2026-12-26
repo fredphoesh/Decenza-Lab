@@ -79,8 +79,10 @@ DecenzaDialog {
     // Tab order (ACCESSIBILITY.md Rule 3): a closed loop over whatever is shown. The
     // choice list is one stop; the arrow keys move within it.
     function focusOrder(): var {
-        return [finerButton, coarserButton, sourceArea, clearPlanButton, beanButton, profileButton, choiceList,
-                cancelButton, applyButton]
+        const options = []
+        for (let i = 0; i < optionList.count; ++i) options.push(optionList.itemAt(i))
+        return [finerButton, coarserButton].concat(options, [sourceArea, beanButton, profileButton, choiceList,
+                cancelButton, applyButton])
             .filter(function(item) { return item.visible && item.enabled })
     }
 
@@ -127,6 +129,34 @@ DecenzaDialog {
         root.open()
     }
 
+    function shotTime(ts: double): string {
+        return DateUtils.shotTimeLabel(ts, Qt.locale(), Settings.app.use12HourTime)
+    }
+    readonly property var calculated: root._request.computed
+    readonly property var basis: String(root.calculated.setting || "").length > 0
+        ? GrindSuggestionText.basis(root.calculated, root.profileTitle,
+                                    root.shotTime(Number(root.calculated.startTimestamp || 0)), TranslationManager.translate)
+        : null
+    // Once Claude or the user has set a number: every number on offer, to compare and switch.
+    readonly property var options: {
+        const plan = root._request.planned
+        if (!plan) return []
+        const out = []
+        if (plan.claude)
+            out.push({ by: "claude", setting: String(plan.claude.setting),
+                       title: TranslationManager.translate("nextGrind.option.claude", "Claude, on your shot of %1")
+                                  .arg(root.shotTime(Number(plan.claude.shotTs || 0))),
+                       reason: String(plan.claude.reason || "") })
+        if (plan.you)
+            out.push({ by: "you", setting: String(plan.you.setting),
+                       title: TranslationManager.translate("nextGrind.option.you", "Set by you"), reason: "" })
+        if (root.basis)
+            out.push({ by: "calculated", setting: String(root.calculated.setting),
+                       title: TranslationManager.translate("nextGrind.option.calculated", "Calculated"),
+                       reason: root.basis.title + ". " + root.basis.body })
+        return out
+    }
+
     // One step along the dial from the number shown, or from the current grind when there
     // is none. The ladder is in the grinder's own notation; plain numbers can go past it.
     function nudge(n: int): void {
@@ -142,7 +172,7 @@ DecenzaDialog {
             next = String(Math.round(Math.max(0, Number(current) + n * step) * 100) / 100)
         }
         if (next.length > 0)
-            LabPrefs.planGrind(root._request.planKey, root._request.packageId, next, "you")
+            LabPrefs.planGrind(root._request.planKey, root._request.packageId, "you", { setting: next })
     }
 
     // The line naming the shot the number rests on (spec: "name its starting shot").
@@ -337,8 +367,9 @@ DecenzaDialog {
 
             AccessibleButton {
                 id: finerButton
-                Layout.preferredWidth: Theme.scaled(60)
-                Layout.preferredHeight: Theme.scaled(50)
+                Layout.preferredWidth: Theme.scaled(104)
+                Layout.preferredHeight: Theme.scaled(76)
+                font.pixelSize: Theme.scaled(36)
                 text: "\u2212"
                 accessibleName: TranslationManager.translate("nextGrind.lower", "Lower the next grind")
                 enabled: root.selectedBag !== null && root.profileTitle.length > 0 && !root.applying
@@ -358,8 +389,9 @@ DecenzaDialog {
             }
             AccessibleButton {
                 id: coarserButton
-                Layout.preferredWidth: Theme.scaled(60)
-                Layout.preferredHeight: Theme.scaled(50)
+                Layout.preferredWidth: Theme.scaled(104)
+                Layout.preferredHeight: Theme.scaled(76)
+                font.pixelSize: Theme.scaled(36)
                 text: "+"
                 accessibleName: TranslationManager.translate("nextGrind.higher", "Raise the next grind")
                 enabled: finerButton.enabled
@@ -377,8 +409,13 @@ DecenzaDialog {
             Layout.rightMargin: Theme.scaled(20)
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
-            visible: text.length > 0
-            text: root.statusText()
+            visible: text.length > 0 && (root.options.length === 0 || root.applyError.length > 0)
+            textFormat: Text.StyledText
+            text: root.applyError.length === 0 && root.basis && !root._request.pending
+                ? "<b>" + Theme.escapeHtml(root.basis.title) + "</b><br>" + Theme.escapeHtml(root.basis.body)
+                  + (root._startShotId > 0 ? "<br><font color='" + Theme.primaryColor + "'>"
+                     + TranslationManager.translate("nextGrind.openShot", "See that shot") + "</font>" : "")
+                : root.statusText()
             font: Theme.bodyFont
             color: Theme.textSecondaryColor
             // Read once: by the tap area when there is a shot to open, by the number's
@@ -388,9 +425,9 @@ DecenzaDialog {
             AccessibleMouseArea {
                 id: sourceArea
                 anchors.fill: parent
-                visible: root._startShotId > 0
+                visible: root._startShotId > 0 && sourceLine.visible
                 enabled: !root.applying
-                accessibleName: sourceLine.text
+                accessibleName: root.basis ? root.basis.title + ". " + root.basis.body : root.statusText()
                 onAccessibleClicked: root.openShot(root._startShotId)
                 Keys.onReturnPressed: root.openShot(root._startShotId)
                 Keys.onSpacePressed: root.openShot(root._startShotId)
@@ -399,16 +436,85 @@ DecenzaDialog {
             }
         }
 
-        AccessibleButton {
-            id: clearPlanButton
-            Layout.alignment: Qt.AlignHCenter
-            visible: !!root._request.planned
-            enabled: !root.applying
-            text: TranslationManager.translate("nextGrind.clear", "Go back to the calculated number")
-            accessibleName: text
-            Keys.onTabPressed: root.moveFocus(clearPlanButton, 1)
-            Keys.onBacktabPressed: root.moveFocus(clearPlanButton, -1)
-            onClicked: LabPrefs.dropPlannedGrind(root._request.planKey)
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.scaled(20)
+            Layout.rightMargin: Theme.scaled(20)
+            spacing: Theme.scaled(6)
+            visible: root.options.length > 0
+
+            Repeater {
+                id: optionList
+                model: root.options
+                delegate: Rectangle {
+                    id: option
+                    required property var modelData
+                    readonly property bool inUse: root._request.planned !== null
+                                                  && root._request.planned.by === option.modelData.by
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: optionRow.implicitHeight + Theme.scaled(16)
+                    radius: Theme.scaled(8)
+                    color: option.inUse ? Theme.cardBackgroundColor : "transparent"
+                    border.width: option.inUse ? 2 : 1
+                    border.color: option.inUse ? Theme.primaryColor : Theme.borderColor
+                    enabled: !root.applying
+                    Keys.onTabPressed: root.moveFocus(option, 1)
+                    Keys.onBacktabPressed: root.moveFocus(option, -1)
+                    Keys.onReturnPressed: option.pick()
+                    Keys.onSpacePressed: option.pick()
+                    function pick(): void {
+                        LabPrefs.useGrind(root._request.planKey, root._request.packageId, option.modelData.by)
+                    }
+                    RowLayout {
+                        id: optionRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.margins: Theme.scaled(10)
+                        spacing: Theme.scaled(12)
+                        Text {
+                            Layout.preferredWidth: Theme.scaled(56)
+                            text: option.modelData.setting
+                            font.family: Theme.bodyFont.family
+                            font.pixelSize: Theme.scaled(24)
+                            font.bold: true
+                            color: option.inUse ? Theme.primaryColor : Theme.textColor
+                            Accessible.ignored: true
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            Text {
+                                Layout.fillWidth: true
+                                text: option.modelData.title
+                                font.family: Theme.bodyFont.family
+                                font.pixelSize: Theme.labelFont.pixelSize
+                                font.bold: true
+                                color: Theme.textColor
+                                elide: Text.ElideRight
+                                Accessible.ignored: true
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: text.length > 0
+                                text: option.modelData.reason
+                                font: Theme.labelFont
+                                color: Theme.textSecondaryColor
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 3
+                                elide: Text.ElideRight
+                                Accessible.ignored: true
+                            }
+                        }
+                    }
+                    AccessibleTapHandler {
+                        anchors.fill: parent
+                        accessibleName: option.modelData.setting + ". " + option.modelData.title + ". " + option.modelData.reason
+                                        + (option.inUse ? ". " + TranslationManager.translate("accessibility.selected", "selected") : "")
+                        onAccessibleClicked: option.pick()
+                    }
+                }
+            }
         }
 
         GridLayout {
@@ -542,7 +648,9 @@ DecenzaDialog {
                 Keys.onBacktabPressed: root.moveFocus(applyButton, -1)
                 primary: true
                 enabled: root.suggestedSetting.length > 0 && !root.applying
-                text: TranslationManager.translate("nextGrind.use", "Use")
+                text: root.suggestedSetting.length > 0
+                    ? TranslationManager.translate("nextGrind.useNumber", "Use %1").arg(root.suggestedSetting)
+                    : TranslationManager.translate("nextGrind.use", "Use")
                 accessibleName: TranslationManager.translate("geniusGrind.applyDescription", "Apply this bean, profile and grind")
                 onClicked: root.startApply()
             }

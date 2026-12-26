@@ -2135,6 +2135,9 @@ QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString
             s.timestamp = judged->timestamp;
             out = {};
             out.insert(QStringLiteral("source"), tooFine ? QStringLiteral("tooFine") : QStringLiteral("tooCoarse"));
+            out.insert(QStringLiteral("startBasis"), d->grindCallBasis);
+            if (d->manualPressureRescue)
+                out.insert(QStringLiteral("startRescueSec"), qRound(d->manualPressureAtSec));
             putShot(out, QStringLiteral("start"), s);
         }
         break;

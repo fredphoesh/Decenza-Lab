@@ -1620,6 +1620,15 @@ jobs:
           $env:QT_LOGGING_RULES = "qt.qml*=true"
           Try-Start "second run with QML tracing"
 
+      - name: Check the app carries its icon (Windows)
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem -Recurse installer\deploy -Filter Decenza.exe | Select-Object -First 1).FullName
+          Add-Type -Namespace Win -Name Icons -MemberDefinition '[DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern uint ExtractIconEx(string file, int index, IntPtr large, IntPtr small, uint count);'
+          $count = [Win.Icons]::ExtractIconEx($exe, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0)
+          Write-Host "ICONS IN APP: $count"
+          if ($count -lt 1) { throw "Decenza.exe has no icon" }
+
       - name: Microsoft Store package (MSIX)
         continue-on-error: true
         shell: pwsh

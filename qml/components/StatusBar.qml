@@ -27,6 +27,7 @@ Rectangle {
            : _opaqueColor
 
     LayoutBarZone {
+        id: barZone
         anchors.fill: parent
         anchors.leftMargin: Theme.chartMarginSmall
         anchors.rightMargin: Theme.spacingLarge + (fullscreenButton.visible ? fullscreenButton.width : 0)
@@ -36,6 +37,20 @@ Rectangle {
         alignment: statusBarRoot.zoneOpts.alignment || "center"
         zoneStyle: statusBarRoot.zoneOpts.style || "standard"
     }
+
+    // Decendant: connection dot, Sleep and Settings, in the gap the bar's spacer leaves.
+    LabAppControls {
+        id: appControls
+        readonly property bool onHome: LabPrefs.newHome
+            && (Theme.currentPageObjectName === "idlePage" || Theme.currentPageObjectName === "espressoPage")
+        readonly property bool fits: barZone.firstSpacer !== null
+            && barZone.firstSpacer.width >= implicitWidth + 2 * Theme.spacingMedium
+        size: Math.min(parent.height * 0.85, Theme.scaled(30))
+        anchors.verticalCenter: parent.verticalCenter
+        x: barZone.x + (barZone.firstSpacer ? barZone.firstSpacer.x : 0) + Theme.spacingMedium
+        visible: onHome && fits
+    }
+    Binding { target: LabSession; property: "appControlsInBar"; value: appControls.fits }
 
     AccessibleButton {
         id: fullscreenButton

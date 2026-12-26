@@ -1234,8 +1234,11 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
     if (!pourTruncated && !skipFirstFrame && pressureGoal.size() >= 10 && pourEnd > pourStart) {
         constexpr double kSwingBar = 0.4;          // a deliberate slider move, not goal jitter
         constexpr double kDeclineRiseBar = 0.8;    // rise inside a ramp-down/decline stage
+        constexpr double kStageSettleSec = 1.0;
         double runMin = 1e9, runMinT = 0.0, anchor = std::nan(""), ext = 0.0, firstSwingT = -1.0;
         int dir = 0, reversals = 0;
+        QString judgedStage;
+        double stageSince = 0.0;
         for (const QPointF& g : pressureGoal) {
             const double t = g.x(), v = g.y();
             if (t < pourStart + 2.0 || t > pourEnd || v <= 0.05) continue;
@@ -1246,6 +1249,13 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
             }
             QString stage;
             for (const auto& ph : phases) { if (ph.time <= t) stage = ph.label.toLower(); else break; }
+            // Only a rise WITHIN a stage is a hand: the profile itself moves the target from
+            // stage to stage, and takes a moment to get there.
+            if (stage != judgedStage) { judgedStage = stage; stageSince = t; }
+            if (t - stageSince < kStageSettleSec) {
+                runMin = 1e9; dir = 0; reversals = 0; anchor = std::nan("");
+                continue;
+            }
             if (v < runMin) { runMin = v; runMinT = t; }
             if (!d.manualPressureRescue && (stage.contains("down") || stage.contains("declin"))
                 && v - runMin >= kDeclineRiseBar) {

@@ -65,39 +65,15 @@ Rectangle {
         property bool dim: false
         opacity: dim ? 0.5 : 1
         Layout.fillWidth: true
-        topPadding: 6 * root.u
-        bottomPadding: 6 * root.u
+        topPadding: 5 * root.u
+        bottomPadding: 5 * root.u
+        elide: Text.ElideRight
         textFormat: Text.StyledText
         font.family: Theme.bodyFont.family
         font.pixelSize: 17 * root.u
         color: Theme.textColor
         text: "<b>" + label + "</b>&nbsp;&nbsp;<font color='" + root.valueColor + "'><b>" + value + "</b></font>"
               + (note !== "" ? "&nbsp;<font size='2'>\u00b7&nbsp;" + note + "</font>" : "")
-    }
-
-    component RoundButton: Rectangle {
-        id: rb
-        required property string icon
-        required property string label
-        property real iconSize: 20 * root.u
-        signal activated()
-        Layout.preferredWidth: 36 * root.u
-        Layout.preferredHeight: 36 * root.u
-        radius: width / 2
-        color: Theme.cardBackgroundColor
-        Image {
-            anchors.centerIn: parent
-            source: rb.icon
-            sourceSize.height: rb.iconSize
-            Accessible.ignored: true
-            layer.enabled: true
-            layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
-        }
-        AccessibleTapHandler {
-            anchors.fill: parent
-            accessibleName: rb.label
-            onAccessibleClicked: rb.activated()
-        }
     }
 
     component ShotGraphFor: HistoryShotGraph {
@@ -259,7 +235,9 @@ Rectangle {
         else if (step === "testNotes") _testBoxText = "Test note for the share menu"
         else if (step === "closeCopy") { copyMenu.close(); _testBoxText = "" }
         else if (step === "nextGrind") {
-            LabPrefs.planGrind(geniusRequest.planKey, geniusRequest.packageId, "20.5", "claude")
+            LabPrefs.planGrind(geniusRequest.planKey, geniusRequest.packageId, "you", { setting: "20" })
+            LabPrefs.planGrind(geniusRequest.planKey, geniusRequest.packageId, "claude", { setting: "20.5",
+                shotTs: 1798000000, reason: "The puck choked early, so one step coarser should open it up." })
             geniusDialog.openFor(Number(BagService.activeBagId),
                                  String(ProfileService.currentProfileSummary.title || ""))
         }
@@ -556,24 +534,32 @@ Rectangle {
     readonly property string nextGrindNote: {
         const s = geniusRequest.suggestion
         if (!s.setting) return ""
+        const plan = geniusRequest.planned
         switch (String(s.source || "")) {
-        case "you": return TranslationManager.translate("nextGrind.note.you", "you")
-        case "claude": return TranslationManager.translate("nextGrind.note.claude", "Claude")
+        case "you": return TranslationManager.translate("nextGrind.note.you", "yours")
+        case "claude": {
+            const was = String(plan.you ? plan.you.setting : geniusRequest.computed.setting || "")
+            return was === "" ? TranslationManager.translate("nextGrind.note.claude", "Claude")
+                 : was === s.setting ? TranslationManager.translate("nextGrind.note.claudeAgrees", "Claude agrees")
+                 : TranslationManager.translate("nextGrind.note.claudeWas", "Claude (was %1)").arg(was)
+        }
         case "reference": return TranslationManager.translate("nextGrind.note.reference", "reference")
-        case "tooFine":
-        case "tooCoarse": return TranslationManager.translate("nextGrind.note.lastShot", "last shot")
         case "derived": return TranslationManager.translate("nextGrind.note.estimate", "estimate")
-        default: return TranslationManager.translate("nextGrind.note.history", "history")
+        default: return TranslationManager.translate("nextGrind.note.fromDate", "from %1")
+            .arg(new Date(Number(s.startTimestamp || 0) * 1000).toLocaleDateString(Qt.locale(), "d MMM"))
         }
     }
 
     // Newest shot of each bean and profile among the recent ones (LabPrefs.grindKey -> time).
     property var _latestByKey: ({})
+    property int _newestShotId: 0
+    readonly property bool isLatestShot: _newestShotId > 0 && Number(shotData.id || 0) === _newestShotId
     // Claude answered about a shot, here or on Shot Review: the grind it recommends
     // becomes NEXT GRIND for that bean and profile, unless a newer shot of the pair exists.
     property bool _aiWasBusy: false
     property string _aiGrind: ""
     property string _aiGrindProfile: ""
+    property string _aiGrindReason: ""
     property int _aiGrindShotId: 0
     function takeAiGrind(shotId: int, reply: string): void {
         const block = reply.match(/```json\s*([\s\S]*?)```\s*$/)
@@ -585,6 +571,7 @@ Rectangle {
         if (!/^\d+(\.\d+)?(\+\d+(\.\d+)?)?$/.test(setting)) return
         _aiGrind = setting
         _aiGrindProfile = String(next.profileTitle || "")
+        _aiGrindReason = String(next.reasoning || "")
         _aiGrindShotId = shotId
         HistoryService.requestShot(shotId)
     }
@@ -596,7 +583,8 @@ Rectangle {
         const newest = Number(_latestByKey[own] || 0)
         const packageId = Number(shot.equipmentId || 0)
         if (Number(shot.timestamp || 0) >= newest && packageId > 0)
-            LabPrefs.planGrind(key, packageId, _aiGrind, "claude")
+            LabPrefs.planGrind(key, packageId, "claude", { setting: _aiGrind, reason: _aiGrindReason,
+                                                          shotTs: Number(shot.timestamp || 0) })
         _aiGrindShotId = 0
     }
 
@@ -628,6 +616,7 @@ Rectangle {
             }
             if (!root.browsing) {
                 root._latestByKey = latest
+                root._newestShotId = ids.length > 0 ? ids[0] : 0
                 LabPrefs.dropUsedPlans(latest)
             }
             // A new shot goes to the front; otherwise stay on the shot being looked at
@@ -687,501 +676,361 @@ Rectangle {
         statusZoom.restart()
     }
 
-    // ---------------- Body: left column + main column ----------------
-    RowLayout {
-        id: bodyRow
+    // ---------------- Body: the next shot above, the shot on screen below ----------------
+    ColumnLayout {
+        id: bodyColumn
         anchors.fill: parent
         anchors.topMargin: Theme.statusBarHeight + 8 * root.u
         anchors.leftMargin: 10 * root.u
         anchors.rightMargin: 10 * root.u
         anchors.bottomMargin: 10 * root.u
-        spacing: 12 * root.u
+        spacing: 6 * root.u
 
-        // ---- Left column ----
-        ColumnLayout {
-            Layout.preferredWidth: root.width * 0.22
-            Layout.minimumWidth: root.width * 0.22
-            Layout.maximumWidth: root.width * 0.22
-            Layout.fillHeight: true
-            spacing: 14 * root.u
+        // ---- The next shot ----
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12 * root.u
 
-            RowLayout {
-                spacing: 10 * root.u
-                Layout.bottomMargin: 6 * root.u
-                Text {
-                    text: root.liveMode ? TranslationManager.translate("lab.home.currentShot", "Current Shot")
-                                        : TranslationManager.translate("lab.home.nextShot", "Next Shot")
-                    color: Theme.textColor
-                    font.family: Theme.bodyFont.family
-                    font.pixelSize: 31 * root.u
-                    font.bold: true
-                }
-                Image {
-                    Layout.preferredWidth: 34 * root.u
-                    Layout.preferredHeight: 34 * root.u
-                    source: root.followingRecipe ? "qrc:/icons/chefhat.svg" : "qrc:/icons/compass.svg"
-                    sourceSize.height: 34 * root.u
-                    fillMode: Image.PreserveAspectFit
-                    Accessible.name: RecipeService.activeRecipeId >= 0
-                                     ? TranslationManager.translate("lab.home.fromRecipe", "Following a recipe")
-                                     : TranslationManager.translate("lab.home.noRecipe", "Not following a recipe")
-                    layer.enabled: true
-                    layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
-                }
-            }
+            ColumnLayout {
+                Layout.preferredWidth: root.width * 0.24
+                Layout.minimumWidth: root.width * 0.24
+                Layout.maximumWidth: root.width * 0.24
+                Layout.alignment: Qt.AlignTop
+                spacing: 0
 
-            // Scale: tap to tare.
-            ValueLine {
-                label: TranslationManager.translate("lab.home.scale", "SCALE")
-                value: ScaleDevice && ScaleDevice.connected ? Number(MachineState.scaleWeight || 0).toFixed(1) + "g" : "--"
-                AccessibleTapHandler {
-                    anchors.fill: parent
-                    accessibleName: TranslationManager.translate("lab.home.tare", "Tare scale")
-                    onAccessibleClicked: SteamService.request("tare", {}, SteamService.state.controlContextId)
-                }
-            }
-            // Grind: the existing grind control sits invisibly on top, so a tap opens its picker.
-            ValueLine {
-                label: TranslationManager.translate("lab.home.grind", "GRIND")
-                value: RecipeContext.preferences.dyeGrinderSetting || "–"
-                GrindQuickSelectItem {
-                    id: grindPicker
-                    // Kept visible (a hidden parent can stop its picker opening), just not drawn.
-                    width: 0; height: 0; opacity: 0
-                }
-                AccessibleTapHandler {
-                    anchors.fill: parent
-                    accessibleName: TranslationManager.translate("lab.home.grind.open", "Grind setting")
-                    onAccessibleClicked: grindPicker.openPicker()
-                }
-            }
-            ValueLine {
-                label: TranslationManager.translate("lab.home.nextGrind", "NEXT GRIND")
-                value: String(root.geniusRequest.suggestion.setting || "") || "—"
-                note: root.nextGrindNote
-                // Nothing to do when the grinder is already there.
-                dim: value === String(RecipeContext.preferences.dyeGrinderSetting || "")
-                AccessibleTapHandler {
-                    anchors.fill: parent
-                    accessibleName: TranslationManager.translate("lab.home.nextGrind", "NEXT GRIND")
-                    onAccessibleClicked: geniusDialog.openFor(Number(BagService.activeBagId),
-                                                              String(ProfileService.currentProfileSummary.title || ""))
-                }
-                GeniusGrindDialog { id: geniusDialog }
-            }
-
-            // Shot summary, with the AI microphone.
-            Rectangle {
-                id: summaryBox
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                color: "transparent"
-                border.color: Theme.borderColor
-                border.width: Math.max(1, root.u)
-                radius: 10 * root.u
-                clip: true
-
-                // Microphone: fixed in the corner, outside the Flickable, so a scroll can
-                // never swallow the second tap of a double tap.
-                Image {
-                    z: 2
-                    x: 8 * root.u; y: 8 * root.u
-                    width: 26 * root.u; height: 26 * root.u
-                    source: Theme.emojiToImage("🎙️")
-                    sourceSize.height: 26 * root.u
-                    fillMode: Image.PreserveAspectFit
-                    layer.enabled: true
-                    layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
-                    MouseArea {
-                        anchors.fill: parent
-                        anchors.margins: -8 * root.u
-                        onClicked: {
-                            if (micSingle.running) {
-                                micSingle.stop()
-                                root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"), false)
-                            } else {
-                                micSingle.restart()
-                            }
-                        }
+                RowLayout {
+                    spacing: 10 * root.u
+                    Text {
+                        text: root.liveMode ? TranslationManager.translate("lab.home.currentShot", "Current Shot")
+                                            : TranslationManager.translate("lab.home.nextShot", "Next Shot")
+                        color: Theme.textColor
+                        font.family: Theme.bodyFont.family
+                        font.pixelSize: 28 * root.u
+                        font.bold: true
                     }
-                    // Gesture disambiguation: a single tap only counts once no second tap follows.
-                    Timer {
-                        id: micSingle
-                        interval: Application.styleHints.mouseDoubleClickInterval
-                        onTriggered: root.startAiQuestion()
-                    }
-                    Accessible.role: Accessible.Button
-                    Accessible.name: TranslationManager.translate("lab.home.askAi", "Ask AI about this shot")
-                    Accessible.focusable: true
-                    Accessible.onPressAction: root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"), false)
-                }
-
-                Flickable {
-                    anchors.fill: parent
-                    anchors.margins: 8 * root.u
-                    contentHeight: summaryColumn.implicitHeight
-                    clip: true
-
-                    Column {
-                        id: summaryColumn
-                        width: parent.width
-                        spacing: 6 * root.u
-
-                        // Room for the microphone, which sits outside the scrolling area.
-                        Item { width: 1; height: 26 * root.u }
-                        Text {
-                            width: summaryColumn.width
-                            visible: root.aiAsking || root.notes !== ""
-                            wrapMode: Text.Wrap
-                            text: (root.notes !== "" ? root.notes + (root.aiAsking ? "\n\n" : "") : "")
-                                  + (root.aiAsking ? TranslationManager.translate("lab.ai.waiting", "Asking the AI — one moment…") : "")
-                            font.family: Theme.bodyFont.family
-                            font.pixelSize: 14 * root.u
-                            color: Theme.textColor
-                        }
-                        Repeater {
-                            model: root.aiAsking || root.notes !== "" ? []
-                                   : root.shotData && root.shotData.summaryLines ? root.shotData.summaryLines : []
-                            delegate: Text {
-                                required property var modelData
-                                width: summaryColumn.width
-                                wrapMode: Text.Wrap
-                                text: modelData.text || ""
-                                font.family: Theme.bodyFont.family
-                                font.pixelSize: (modelData.type === "verdict" ? 15 : 13) * root.u
-                                color: modelData.type === "verdict" ? Theme.textColor : Theme.textSecondaryColor
-                            }
-                        }
-                    }
-                }
-
-            }
-
-            // Connection dot, Sleep, Settings.
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10 * root.u
-
-                Item {
-                    id: statusDot
-                    Layout.preferredWidth: 38 * root.u
-                    Layout.preferredHeight: 38 * root.u
-                    readonly property bool machineOk: DE1Device.connected
-                    readonly property bool scaleOk: ScaleDevice && ScaleDevice.connected
-                    readonly property bool waterLow: DE1Device.connected
-                        && (DE1Device.waterLevelMm - 5 - Settings.app.waterRefillPoint) < 3
-                    Accessible.name: !machineOk ? TranslationManager.translate("lab.home.disconnected", "Machine disconnected")
-                                   : waterLow ? TranslationManager.translate("lab.home.waterLow", "Water low")
-                                   : scaleOk ? TranslationManager.translate("lab.home.connected", "Machine and scale connected")
-                                   : TranslationManager.translate("lab.home.noScale", "Machine connected, scale not connected")
-                    Canvas {
-                        anchors.fill: parent
-                        readonly property color leftColor: !statusDot.machineOk || !statusDot.scaleOk ? "#ee5a4f" : "#00cc6d"
-                        readonly property color rightColor: statusDot.machineOk ? "#00cc6d" : "#ee5a4f"
-                        onLeftColorChanged: requestPaint()
-                        onRightColorChanged: requestPaint()
-                        onWidthChanged: requestPaint()
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            const r = Math.min(width, height) / 2
-                            ctx.reset()
-                            // Whole circle first, so equal halves show no seam.
-                            ctx.fillStyle = leftColor
-                            ctx.beginPath(); ctx.arc(r, r, r - 1, 0, Math.PI * 2); ctx.fill()
-                            if (Qt.colorEqual(leftColor, rightColor)) return
-                            ctx.fillStyle = rightColor
-                            ctx.beginPath(); ctx.moveTo(r, r); ctx.arc(r, r, r - 1, -Math.PI / 2, Math.PI / 2); ctx.closePath(); ctx.fill()
-                        }
-                    }
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: width / 2
-                        color: Theme.waterLevelColor
-                        visible: statusDot.waterLow
-                        SequentialAnimation on opacity {
-                            running: statusDot.waterLow
-                            loops: Animation.Infinite
-                            NumberAnimation { to: 0.2; duration: 500 }
-                            NumberAnimation { to: 1.0; duration: 500 }
-                        }
-                    }
-                }
-                RoundButton {
-                    Layout.preferredWidth: 38 * root.u
-                    Layout.preferredHeight: 38 * root.u
-                    iconSize: 30 * root.u
-                    icon: "qrc:/icons/sleep.svg"
-                    label: TranslationManager.translate("lab.home.sleep", "Sleep")
-                    onActivated: LayoutActions.execute(LayoutActions.sleepButtonAction(), {})
-                }
-                Item { Layout.fillWidth: true }
-                // Copy the box's text; then offer to keep it in the shot notes or email it.
-                Item {
-                    id: copyButton
-                    Layout.preferredWidth: 40 * root.u
-                    Layout.preferredHeight: 38 * root.u
                     Image {
-                        id: copyRow
-                        anchors.centerIn: parent
-                        source: "qrc:/icons/save.svg"
+                        Layout.preferredWidth: 30 * root.u
+                        Layout.preferredHeight: 30 * root.u
+                        source: root.followingRecipe ? "qrc:/icons/chefhat.svg" : "qrc:/icons/compass.svg"
                         sourceSize.height: 30 * root.u
-                        height: 30 * root.u; width: 30 * root.u
                         fillMode: Image.PreserveAspectFit
+                        Accessible.name: RecipeService.activeRecipeId >= 0
+                                         ? TranslationManager.translate("lab.home.fromRecipe", "Following a recipe")
+                                         : TranslationManager.translate("lab.home.noRecipe", "Not following a recipe")
                         layer.enabled: true
                         layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
                     }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10 * root.u
+                    // Scale: tap to tare.
+                    ValueLine {
+                        label: TranslationManager.translate("lab.home.scale", "SCALE")
+                        value: ScaleDevice && ScaleDevice.connected ? Number(MachineState.scaleWeight || 0).toFixed(1) + "g" : "--"
+                        AccessibleTapHandler {
+                            anchors.fill: parent
+                            accessibleName: TranslationManager.translate("lab.home.tare", "Tare scale")
+                            onAccessibleClicked: SteamService.request("tare", {}, SteamService.state.controlContextId)
+                        }
+                    }
+
+                    // Grind: the existing grind control sits invisibly on top, so a tap opens its picker.
+                    ValueLine {
+                        label: TranslationManager.translate("lab.home.grind", "GRIND")
+                        value: RecipeContext.preferences.dyeGrinderSetting || "–"
+                        GrindQuickSelectItem {
+                            id: grindPicker
+                            // Kept visible (a hidden parent can stop its picker opening), just not drawn.
+                            width: 0; height: 0; opacity: 0
+                        }
+                        AccessibleTapHandler {
+                            anchors.fill: parent
+                            accessibleName: TranslationManager.translate("lab.home.grind.open", "Grind setting")
+                            onAccessibleClicked: grindPicker.openPicker()
+                        }
+                    }
+
+                }
+                ValueLine {
+                    label: TranslationManager.translate("lab.home.nextGrind", "NEXT GRIND")
+                    value: String(root.geniusRequest.suggestion.setting || "") || "—"
+                    note: root.nextGrindNote
+                    // Nothing to do when the grinder is already there.
+                    dim: value === String(RecipeContext.preferences.dyeGrinderSetting || "")
                     AccessibleTapHandler {
                         anchors.fill: parent
-                        accessibleName: TranslationManager.translate("lab.copy.accessible", "Copy, save or share this text")
-                        onAccessibleClicked: root.copyBoxText()
+                        accessibleName: TranslationManager.translate("lab.home.nextGrind", "NEXT GRIND")
+                        onAccessibleClicked: geniusDialog.openFor(Number(BagService.activeBagId),
+                                                                  String(ProfileService.currentProfileSummary.title || ""))
+                    }
+                    GeniusGrindDialog { id: geniusDialog }
+                }
+
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignTop
+                spacing: 6 * root.u
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12 * root.u
+                    // Shot plan; tap to change it in Brew Settings.
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: planColumn.implicitHeight
+                        // Steam open: the steam plan (time worked out from the milk) replaces the shot plan.
+                        SteamPlanText {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: root.openList === "steam" && !root.milkPromptVisible
+                        }
+                        Text {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: root.milkPromptVisible
+                            wrapMode: Text.Wrap
+                            text: TranslationManager.translate("idle.label.placeOrReplacePitcher", "Place (or lift and replace) the milk jug on the scale")
+                            color: root.valueColor
+                            font.family: Theme.bodyFont.family
+                            font.pixelSize: 18 * root.u
+                            PromptPulse on opacity { running: root.milkPromptVisible }
+                        }
+                        LabPlanText {
+                            id: planColumn
+                            visible: root.openList !== "steam"
+                            width: parent.width
+                            fontSize: 16 * root.u
+                            valueColor: root.valueColor
+                            profile: ProfileService.currentProfileSummary.title || ""
+                            bean: [RecipeContext.preferences.dyeBeanBrand || "", RecipeContext.preferences.dyeBeanType || ""]
+                                  .filter(x => x.length > 0).join(" ")
+                            // Shown only while the recipe is still being followed (chef's hat).
+                            recipe: {
+                                if (!root.followingRecipe) return ""
+                                const r = RecipeService.recipes.find(x => x.id === RecipeService.activeRecipeId)
+                                return r ? (r.name || "") : ""
+                            }
+                            grind: RecipeContext.preferences.dyeGrinderSetting || ""
+                            rpm: RecipeContext.preferences.dyeGrinderRpm || 0
+                            dose: Number(RecipeContext.preferences.dyeBeanWeight || 0)
+                            yieldG: Number(ProfileManager.targetWeight || 0)
+                            tempC: Number(root.brewTemperature())
+                        }
+                        AccessibleTapHandler {
+                            anchors.fill: parent
+                            accessibleName: TranslationManager.translate("lab.plan.edit", "Edit shot plan")
+                            onAccessibleClicked: if (!root.liveMode) AppShell.brewSettingsRequested()
+                        }
+                    }
+
+                    LabAppControls {
+                        visible: !LabSession.appControlsInBar
+                        size: 30 * root.u
                     }
                 }
-                RoundButton {
-                    icon: "qrc:/icons/settings.svg"
-                    label: TranslationManager.translate("lab.home.settings", "Settings")
-                    iconSize: 24 * root.u
-                    onActivated: AppShell.settingsRequested("")
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 7 * root.u
+                    enabled: !root.liveMode
+
+                    LabButton { icon: "qrc:/icons/espresso.svg"; widgetType: "recipes"; defaultLongPress: "navigate:recipeList"; defaultDoubleTap: "navigate:historyRecipe"; label: TranslationManager.translate("lab.home.recipes", "Recipes"); selected: root.openList === "recipes"; onActivated: root.toggleList("recipes") }
+                    LabButton { icon: "qrc:/icons/profile.svg"; widgetType: "espresso"; defaultLongPress: "navigate:profileEditor"; defaultDoubleTap: "navigate:historyProfile"; label: TranslationManager.translate("lab.home.profiles", "Profiles"); selected: root.openList === "profiles"; onActivated: root.toggleList("profiles") }
+                    LabButton { icon: "qrc:/icons/coffeebeans.svg"; widgetType: "beans"; defaultLongPress: "navigate:beaninfo"; defaultDoubleTap: "navigate:historyBean"; label: TranslationManager.translate("lab.home.beans", "Beans"); selected: root.openList === "beans"; onActivated: root.toggleList("beans") }
+                    LabButton { icon: "qrc:/icons/history.svg"; widgetType: "history"; badge: "⭐"; defaultLongPress: "navigate:autofavorites"; defaultDoubleTap: "navigate:autofavorites"; label: TranslationManager.translate("lab.home.history", "History"); onActivated: AppShell.shotHistoryRequested({}) }
+                    LabButton { icon: "qrc:/icons/water.svg"; widgetType: "hotwater"; defaultLongPress: "navigate:hotwater"; label: TranslationManager.translate("lab.home.hotWater", "Hot Water"); selected: root.openList === "hotwater"; onActivated: root.toggleList("hotwater") }
+                    LabButton { icon: "qrc:/icons/steam.svg"; widgetType: "steam"; defaultLongPress: "navigate:steam"; label: TranslationManager.translate("lab.home.steam", "Steam"); selected: root.openList === "steam"; onActivated: root.toggleList("steam") }
+                    LabButton { icon: "qrc:/icons/flush.svg"; widgetType: "flush"; defaultLongPress: "navigate:flush"; label: TranslationManager.translate("lab.home.flush", "Flush"); selected: root.openList === "flush"; onActivated: root.toggleList("flush") }
+                }
+
+            }
+        }
+
+        // Choices for the tapped button. They slide down over the top of the graph
+        // card instead of resizing it: resizing redrew the graph every frame (the jerk).
+        Item {
+            id: choiceArea
+            Layout.fillWidth: true
+            readonly property bool open: root.openList !== "" && !root.liveMode
+            // Pushes the graph down. The graph itself is not resized frame by frame
+            // (that redraw was the jerk): it is frozen and shown stretched until the
+            // slide ends, then laid out once.
+            Layout.preferredHeight: open ? 48 * root.u : 0
+            Behavior on Layout.preferredHeight {
+                NumberAnimation {
+                    id: choiceAnim
+                    duration: 260 * LabSession.slowMotion
+                    easing.type: Easing.InOutCubic
+                    onRunningChanged: if (!running) graphCard.release()
+                }
+            }
+            clip: true
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 48 * root.u
+                color: Theme.backgroundColor
+                visible: choiceArea.height > 0
+        ListView {
+            id: choiceRow
+            anchors.fill: parent
+            anchors.topMargin: 4 * root.u
+            anchors.bottomMargin: 4 * root.u
+            clip: true
+            orientation: ListView.Horizontal
+            spacing: 8 * root.u
+            boundsBehavior: Flickable.StopAtBounds
+            // Keeps the last list while it fades out.
+            property string shownList: ""
+            Connections {
+                target: root
+                function onOpenListChanged() { if (root.openList !== "") choiceRow.shownList = root.openList }
+            }
+            model: choiceRow.shownList !== "" ? root.listItems(choiceRow.shownList) : []
+            delegate: Rectangle {
+                id: choice
+                required property var modelData
+                height: choiceRow.height
+                width: choiceText.implicitWidth + 28 * root.u
+                radius: height / 2
+                color: Theme.cardBackgroundColor
+                border.color: choice.modelData.selected ? root.valueColor : Theme.borderColor
+                border.width: Math.max(1, root.u) * (choice.modelData.selected ? 2 : 1)
+                Text {
+                    id: choiceText
+                    anchors.centerIn: parent
+                    text: choice.modelData.label
+                    color: Theme.textColor
+                    font.family: Theme.bodyFont.family
+                    font.pixelSize: 14 * root.u
+                }
+                AccessibleTapHandler {
+                    anchors.fill: parent
+                    accessibleName: choice.modelData.label
+                    supportDoubleClick: choiceRow.shownList === "recipes" || choiceRow.shownList === "profiles"
+                                        || choiceRow.shownList === "beans"
+                    onAccessibleClicked: root.pickListItem(choice.modelData.key)
+                    onAccessibleDoubleClicked: if (root.openList === choiceRow.shownList) root.browseChip(root.openList, choice.modelData)
+                }
+            }
+            // Soft fade at the right edge hints there is more to swipe to.
+            Rectangle {
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: 60 * root.u
+                visible: choiceRow.contentWidth > choiceRow.width
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: Theme.backgroundColor }
                 }
             }
         }
 
-        // ---- Main column ----
-        ColumnLayout {
+            }
+        }
+
+        // ---- The shot on screen: its graph, its text and its buttons in one panel ----
+        Rectangle {
+            id: graphCard
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 6 * root.u
-
-            // Shot plan; tap to change it in Brew Settings.
-            Item {
-                Layout.fillWidth: true
-                Layout.preferredHeight: planColumn.implicitHeight
-                // Steam open: the steam plan (time worked out from the milk) replaces the shot plan.
-                SteamPlanText {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: root.openList === "steam" && !root.milkPromptVisible
-                }
-                Text {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: root.milkPromptVisible
-                    wrapMode: Text.Wrap
-                    text: TranslationManager.translate("idle.label.placeOrReplacePitcher", "Place (or lift and replace) the milk jug on the scale")
-                    color: root.valueColor
-                    font.family: Theme.bodyFont.family
-                    font.pixelSize: 18 * root.u
-                    PromptPulse on opacity { running: root.milkPromptVisible }
-                }
-                LabPlanText {
-                    id: planColumn
-                    visible: root.openList !== "steam"
-                    width: parent.width
-                    fontSize: 16 * root.u
-                    valueColor: root.valueColor
-                    profile: ProfileService.currentProfileSummary.title || ""
-                    bean: [RecipeContext.preferences.dyeBeanBrand || "", RecipeContext.preferences.dyeBeanType || ""]
-                          .filter(x => x.length > 0).join(" ")
-                    // Shown only while the recipe is still being followed (chef's hat).
-                    recipe: {
-                        if (!root.followingRecipe) return ""
-                        const r = RecipeService.recipes.find(x => x.id === RecipeService.activeRecipeId)
-                        return r ? (r.name || "") : ""
-                    }
-                    grind: RecipeContext.preferences.dyeGrinderSetting || ""
-                    rpm: RecipeContext.preferences.dyeGrinderRpm || 0
-                    dose: Number(RecipeContext.preferences.dyeBeanWeight || 0)
-                    yieldG: Number(ProfileManager.targetWeight || 0)
-                    tempC: Number(root.brewTemperature())
-                }
-                AccessibleTapHandler {
-                    anchors.fill: parent
-                    accessibleName: TranslationManager.translate("lab.plan.edit", "Edit shot plan")
-                    onAccessibleClicked: if (!root.liveMode) AppShell.brewSettingsRequested()
+            color: Theme.cardBackgroundColor
+            radius: 12 * root.u
+            border.color: Theme.primaryColor
+            border.width: Math.max(1, root.u)
+            // Push-down without a jump. The graph is never redrawn mid-slide: it is
+            // drawn at one fixed size and only stretched to the card's height. At
+            // the start, a picture of the old graph is taken and the real graph is
+            // redrawn once at its FINAL size underneath; while both slide, the
+            // picture dissolves into it, so the slide ends on the real graph with
+            // nothing left to swap.
+            property real contentHeight: 0     // 0 = follow the card
+            Connections {
+                target: choiceArea
+                function onOpenChanged() {
+                    const startH = graphCard.height
+                    const finalH = startH + (choiceArea.open ? -48 : 48) * root.u
+                    graphCard.contentHeight = startH   // hold still until the picture exists
+                    graphSnap.opacity = 1
+                    graphCard.grabToImage(result => {
+                        graphSnap.source = result.url
+                        graphSnap.visible = true
+                        graphCard.contentHeight = finalH
+                        snapFade.restart()
+                    })
                 }
             }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 7 * root.u
-                enabled: !root.liveMode
-
-                LabButton { icon: "qrc:/icons/espresso.svg"; widgetType: "recipes"; defaultLongPress: "navigate:recipeList"; defaultDoubleTap: "navigate:historyRecipe"; label: TranslationManager.translate("lab.home.recipes", "Recipes"); selected: root.openList === "recipes"; onActivated: root.toggleList("recipes") }
-                LabButton { icon: "qrc:/icons/profile.svg"; widgetType: "espresso"; defaultLongPress: "navigate:profileEditor"; defaultDoubleTap: "navigate:historyProfile"; label: TranslationManager.translate("lab.home.profiles", "Profiles"); selected: root.openList === "profiles"; onActivated: root.toggleList("profiles") }
-                LabButton { icon: "qrc:/icons/coffeebeans.svg"; widgetType: "beans"; defaultLongPress: "navigate:beaninfo"; defaultDoubleTap: "navigate:historyBean"; label: TranslationManager.translate("lab.home.beans", "Beans"); selected: root.openList === "beans"; onActivated: root.toggleList("beans") }
-                LabButton { icon: "qrc:/icons/history.svg"; widgetType: "history"; badge: "⭐"; defaultLongPress: "navigate:autofavorites"; defaultDoubleTap: "navigate:autofavorites"; label: TranslationManager.translate("lab.home.history", "History"); onActivated: AppShell.shotHistoryRequested({}) }
-                LabButton { icon: "qrc:/icons/water.svg"; widgetType: "hotwater"; defaultLongPress: "navigate:hotwater"; label: TranslationManager.translate("lab.home.hotWater", "Hot Water"); selected: root.openList === "hotwater"; onActivated: root.toggleList("hotwater") }
-                LabButton { icon: "qrc:/icons/steam.svg"; widgetType: "steam"; defaultLongPress: "navigate:steam"; label: TranslationManager.translate("lab.home.steam", "Steam"); selected: root.openList === "steam"; onActivated: root.toggleList("steam") }
-                LabButton { icon: "qrc:/icons/flush.svg"; widgetType: "flush"; defaultLongPress: "navigate:flush"; label: TranslationManager.translate("lab.home.flush", "Flush"); selected: root.openList === "flush"; onActivated: root.toggleList("flush") }
-            }
-
-            // Choices for the tapped button. They slide down over the top of the graph
-            // card instead of resizing it: resizing redrew the graph every frame (the jerk).
-            Item {
-                id: choiceArea
-                Layout.fillWidth: true
-                readonly property bool open: root.openList !== "" && !root.liveMode
-                // Pushes the graph down. The graph itself is not resized frame by frame
-                // (that redraw was the jerk): it is frozen and shown stretched until the
-                // slide ends, then laid out once.
-                Layout.preferredHeight: open ? 48 * root.u : 0
-                Behavior on Layout.preferredHeight {
-                    NumberAnimation {
-                        id: choiceAnim
-                        duration: 260 * LabSession.slowMotion
-                        easing.type: Easing.InOutCubic
-                        onRunningChanged: if (!running) graphCard.release()
-                    }
-                }
-                clip: true
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 48 * root.u
-                    color: Theme.backgroundColor
-                    visible: choiceArea.height > 0
-            ListView {
-                id: choiceRow
+            Image {
+                id: graphSnap
+                z: 5
                 anchors.fill: parent
+                visible: false
+                smooth: true
+                cache: false
+            }
+            NumberAnimation {
+                id: snapFade
+                target: graphSnap; property: "opacity"; from: 1; to: 0
+                duration: 200 * LabSession.slowMotion; easing.type: Easing.InOutQuad
+                onFinished: { graphSnap.visible = false; graphSnap.source = "" }
+            }
+            function release(): void { graphCard.contentHeight = 0 }
+
+            Item {
+                id: graphContent
+                width: parent.width
+                height: graphCard.contentHeight > 0 ? graphCard.contentHeight : parent.height
+                transform: Scale { yScale: graphContent.height > 0 ? graphCard.height / graphContent.height : 1 }
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 6 * root.u
+                anchors.rightMargin: 6 * root.u
                 anchors.topMargin: 4 * root.u
                 anchors.bottomMargin: 4 * root.u
-                clip: true
-                orientation: ListView.Horizontal
-                spacing: 8 * root.u
-                boundsBehavior: Flickable.StopAtBounds
-                // Keeps the last list while it fades out.
-                property string shownList: ""
-                Connections {
-                    target: root
-                    function onOpenListChanged() { if (root.openList !== "") choiceRow.shownList = root.openList }
-                }
-                model: choiceRow.shownList !== "" ? root.listItems(choiceRow.shownList) : []
-                delegate: Rectangle {
-                    id: choice
-                    required property var modelData
-                    height: choiceRow.height
-                    width: choiceText.implicitWidth + 28 * root.u
-                    radius: height / 2
-                    color: Theme.cardBackgroundColor
-                    border.color: choice.modelData.selected ? root.valueColor : Theme.borderColor
-                    border.width: Math.max(1, root.u) * (choice.modelData.selected ? 2 : 1)
+                spacing: 0
+
+                // Which shot this panel is about: everything in it changes on a swipe,
+                // nothing outside it does.
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 8 * root.u
+                    Layout.rightMargin: 8 * root.u
+                    spacing: 14 * root.u
                     Text {
-                        id: choiceText
-                        anchors.centerIn: parent
-                        text: choice.modelData.label
                         color: Theme.textColor
                         font.family: Theme.bodyFont.family
-                        font.pixelSize: 14 * root.u
+                        font.pixelSize: 17 * root.u
+                        font.bold: true
+                        text: root.liveMode ? TranslationManager.translate("lab.home.thisShot", "This Shot")
+                            : root.isLatestShot ? TranslationManager.translate("lab.home.latestShot", "Latest Shot")
+                            : TranslationManager.translate("lab.home.pastShot", "Past Shot")
                     }
-                    AccessibleTapHandler {
-                        anchors.fill: parent
-                        accessibleName: choice.modelData.label
-                        supportDoubleClick: choiceRow.shownList === "recipes" || choiceRow.shownList === "profiles"
-                                            || choiceRow.shownList === "beans"
-                        onAccessibleClicked: root.pickListItem(choice.modelData.key)
-                        onAccessibleDoubleClicked: if (root.openList === choiceRow.shownList) root.browseChip(root.openList, choice.modelData)
-                    }
-                }
-                // Soft fade at the right edge hints there is more to swipe to.
-                Rectangle {
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: 60 * root.u
-                    visible: choiceRow.contentWidth > choiceRow.width
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: "transparent" }
-                        GradientStop { position: 1.0; color: Theme.backgroundColor }
-                    }
-                }
-            }
-
-                }
-            }
-
-            // ---- Graph card ----
-            Rectangle {
-                id: graphCard
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                color: Theme.cardBackgroundColor
-                radius: 12 * root.u
-                // Push-down without a jump. The graph is never redrawn mid-slide: it is
-                // drawn at one fixed size and only stretched to the card's height. At
-                // the start, a picture of the old graph is taken and the real graph is
-                // redrawn once at its FINAL size underneath; while both slide, the
-                // picture dissolves into it, so the slide ends on the real graph with
-                // nothing left to swap.
-                property real contentHeight: 0     // 0 = follow the card
-                Connections {
-                    target: choiceArea
-                    function onOpenChanged() {
-                        const startH = graphCard.height
-                        const finalH = startH + (choiceArea.open ? -48 : 48) * root.u
-                        graphCard.contentHeight = startH   // hold still until the picture exists
-                        graphSnap.opacity = 1
-                        graphCard.grabToImage(result => {
-                            graphSnap.source = result.url
-                            graphSnap.visible = true
-                            graphCard.contentHeight = finalH
-                            snapFade.restart()
-                        })
-                    }
-                }
-                Image {
-                    id: graphSnap
-                    z: 5
-                    anchors.fill: parent
-                    visible: false
-                    smooth: true
-                    cache: false
-                }
-                NumberAnimation {
-                    id: snapFade
-                    target: graphSnap; property: "opacity"; from: 1; to: 0
-                    duration: 200 * LabSession.slowMotion; easing.type: Easing.InOutQuad
-                    onFinished: { graphSnap.visible = false; graphSnap.source = "" }
-                }
-                function release(): void { graphCard.contentHeight = 0 }
-
-                Item {
-                    id: graphContent
-                    width: parent.width
-                    height: graphCard.contentHeight > 0 ? graphCard.contentHeight : parent.height
-                    transform: Scale { yScale: graphContent.height > 0 ? graphCard.height / graphContent.height : 1 }
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 6 * root.u
-                    anchors.rightMargin: 6 * root.u
-                    anchors.topMargin: 4 * root.u
-                    anchors.bottomMargin: 4 * root.u
-                    spacing: 0
-
-                    RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8 * root.u
                     Text {
                         Layout.fillWidth: true
-                        Layout.leftMargin: 4 * root.u
                         elide: Text.ElideRight
                         color: Theme.textColor
                         font.family: Theme.bodyFont.family
-                        font.pixelSize: 15 * root.u
-                        font.bold: true
-                        text: root.liveMode
-                              ? [ProfileService.currentProfileSummary.title || "", planColumn.bean,
-                                 TranslationManager.translate("lab.home.now", "now")].filter(x => x.length > 0).join("  -  ")
-                              : [root.shotData.profileName || "",
-                                 [root.shotData.beanBrand || "", root.shotData.beanType || ""].filter(x => x.length > 0).join(" "),
-                                 root.shotData.grinderSetting || "",
-                                 (root.shotData.enjoyment0to100 || 0) > 0 ? "★ " + root.shotData.enjoyment0to100 : "",
-                                 root.shortDate(Number(root.shotData.timestamp || 0))].filter(x => x.length > 0).join("  -  ")
+                        font.pixelSize: 14 * root.u
+                        text: (root.liveMode
+                               ? [ProfileService.currentProfileSummary.title || "", planColumn.bean]
+                               : [root.shotData.profileName || "",
+                                  [root.shotData.beanBrand || "", root.shotData.beanType || ""].filter(x => x.length > 0).join(" "),
+                                  root.shotData.grinderSetting
+                                      ? TranslationManager.translate("lab.home.groundAt", "ground at %1").arg(root.shotData.grinderSetting) : "",
+                                  (root.shotData.enjoyment0to100 || 0) > 0 ? "★ " + root.shotData.enjoyment0to100 : "",
+                                  root.shortDate(Number(root.shotData.timestamp || 0))])
+                              .filter(x => x.length > 0).join("  \u00b7  ")
                     }
                     Text {
                         visible: root.browsing && !root.liveMode
-                        Layout.rightMargin: 4 * root.u
                         color: root.valueColor
                         font.family: Theme.bodyFont.family
                         font.pixelSize: 15 * root.u
@@ -1191,6 +1040,141 @@ Rectangle {
                               : TranslationManager.translate("lab.home.browseShotCount", "%1 of %2")
                                     .arg(root.currentIndex + 1).arg(root.shotIds.length)
                     }
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 4 * root.u
+                    Layout.bottomMargin: 4 * root.u
+                    Layout.preferredHeight: 1
+                    color: Theme.borderColor
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 6 * root.u
+
+                    ColumnLayout {
+                        Layout.preferredWidth: root.width * 0.21
+                        Layout.minimumWidth: root.width * 0.21
+                        Layout.maximumWidth: root.width * 0.21
+                        Layout.fillHeight: true
+                        spacing: 4 * root.u
+                        // Kept in place during a shot, so the graph does not move; its text
+                        // would be the previous shot's.
+                        opacity: root.liveMode ? 0 : 1
+                        enabled: !root.liveMode
+                        // Shot summary, with the AI microphone.
+                        Rectangle {
+                            id: summaryBox
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            color: "transparent"
+                            clip: true
+
+                            // Microphone: fixed in the corner, outside the Flickable, so a scroll can
+                            // never swallow the second tap of a double tap.
+                            Image {
+                                z: 2
+                                x: 8 * root.u; y: 8 * root.u
+                                width: 26 * root.u; height: 26 * root.u
+                                source: Theme.emojiToImage("🎙️")
+                                sourceSize.height: 26 * root.u
+                                fillMode: Image.PreserveAspectFit
+                                layer.enabled: true
+                                layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -8 * root.u
+                                    onClicked: {
+                                        if (micSingle.running) {
+                                            micSingle.stop()
+                                            root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"), false)
+                                        } else {
+                                            micSingle.restart()
+                                        }
+                                    }
+                                }
+                                // Gesture disambiguation: a single tap only counts once no second tap follows.
+                                Timer {
+                                    id: micSingle
+                                    interval: Application.styleHints.mouseDoubleClickInterval
+                                    onTriggered: root.startAiQuestion()
+                                }
+                                Accessible.role: Accessible.Button
+                                Accessible.name: TranslationManager.translate("lab.home.askAi", "Ask AI about this shot")
+                                Accessible.focusable: true
+                                Accessible.onPressAction: root.askAi(TranslationManager.translate("lab.ai.whatDidYouThink", "What did you think of this shot?"), false)
+                            }
+
+                            Flickable {
+                                anchors.fill: parent
+                                anchors.margins: 8 * root.u
+                                contentHeight: summaryColumn.implicitHeight
+                                clip: true
+
+                                Column {
+                                    id: summaryColumn
+                                    width: parent.width
+                                    spacing: 6 * root.u
+
+                                    // Room for the microphone, which sits outside the scrolling area.
+                                    Item { width: 1; height: 26 * root.u }
+                                    Text {
+                                        width: summaryColumn.width
+                                        visible: root.aiAsking || root.notes !== ""
+                                        wrapMode: Text.Wrap
+                                        text: (root.notes !== "" ? root.notes + (root.aiAsking ? "\n\n" : "") : "")
+                                              + (root.aiAsking ? TranslationManager.translate("lab.ai.waiting", "Asking the AI — one moment…") : "")
+                                        font.family: Theme.bodyFont.family
+                                        font.pixelSize: 14 * root.u
+                                        color: Theme.textColor
+                                    }
+                                    Repeater {
+                                        model: root.aiAsking || root.notes !== "" ? []
+                                               : root.shotData && root.shotData.summaryLines ? root.shotData.summaryLines : []
+                                        delegate: Text {
+                                            required property var modelData
+                                            width: summaryColumn.width
+                                            wrapMode: Text.Wrap
+                                            text: modelData.text || ""
+                                            font.family: Theme.bodyFont.family
+                                            font.pixelSize: (modelData.type === "verdict" ? 15 : 13) * root.u
+                                            color: modelData.type === "verdict" ? Theme.textColor : Theme.textSecondaryColor
+                                        }
+                                    }
+                                }
+                            }
+
+                        }
+
+                        // Copy the box's text; then offer to keep it in the shot notes or email it.
+                        Item {
+                            id: copyButton
+                            Layout.preferredWidth: 40 * root.u
+                            Layout.preferredHeight: 38 * root.u
+                            Image {
+                                id: copyRow
+                                anchors.centerIn: parent
+                                source: "qrc:/icons/save.svg"
+                                sourceSize.height: 30 * root.u
+                                height: 30 * root.u; width: 30 * root.u
+                                fillMode: Image.PreserveAspectFit
+                                layer.enabled: true
+                                layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
+                            }
+                            AccessibleTapHandler {
+                                anchors.fill: parent
+                                accessibleName: TranslationManager.translate("lab.copy.accessible", "Copy, save or share this text")
+                                onAccessibleClicked: root.copyBoxText()
+                            }
+                        }
+
+                    }
+                    Rectangle {
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: 1
+                        color: Theme.borderColor
                     }
 
                     // Graph + the 40u row below it. In live mode EspressoPage draws here.
@@ -1390,10 +1374,11 @@ Rectangle {
                             }
                         }
                     }
+
+                }
                 }
                 }
             }
-        }
     }
 
     // Typing a question: a tap anywhere else closes the box.

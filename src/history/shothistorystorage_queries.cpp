@@ -14,6 +14,8 @@
 //   - auto-favorites: requestAutoFavorites + requestAutoFavoriteGroupDetails.
 //   - grinder context: queryGrinderContext.
 
+#include "shotbadgeprojection.h"
+#include "core/appsettings.h"
 #include "core/diagnosticlogging.h"
 #include "shothistorystorage.h"
 #include "bagjoin.h"
@@ -25,6 +27,7 @@
 #include "equipmentlogging.h"
 #include "core/yieldspec.h"
 
+#include <QCoreApplication>
 #include <QSet>
 #include <QSqlQuery>
 #include <QSqlError>
@@ -2369,6 +2372,38 @@ double ShotHistoryStorage::grindStepStatic(QSqlDatabase& db, const QString& grin
     if (step <= 0.0 && !grinderModel.isEmpty() && queryOk)
         step = deriveGrindStep(grinderWideNumericSettings(db, QString(), &queryOk));
     return step > 0.0 ? step : 1.0;
+}
+
+void ShotHistoryStorage::recheckGrindBadgesOnce()
+{
+    static const QString kDoneKey = QStringLiteral("lab/grindBadgeRecheck");
+    if (AppSettings().value(kDoneKey).toInt() >= 1) return;
+    const QString dbPath = m_dbPath;
+    auto destroyed = m_destroyed;
+    runOnDbThread([this, dbPath, destroyed]() {
+        int cleared = 0;
+        const bool ok = withTempDb(dbPath, "shs_badge_recheck", [&](QSqlDatabase& db) {
+            QList<qint64> ids;
+            QSqlQuery q(db);
+            if (!q.exec(QStringLiteral("SELECT id FROM shots WHERE grind_issue_detected = 1"))) return;
+            while (q.next()) ids.append(q.value(0).toLongLong());
+            QSqlQuery update(db);
+            update.prepare(QStringLiteral("UPDATE shots SET grind_issue_detected = 0 WHERE id = ?"));
+            for (const qint64 id : std::as_const(ids)) {
+                const auto d = analyzeStoredShotStatic(db, id);
+                if (!d || decenza::deriveBadgesFromAnalysis(*d).grindIssueDetected) continue;
+                update.bindValue(0, id);
+                if (update.exec()) ++cleared;
+            }
+        });
+        if (!ok) return;   // tried again on the next launch
+        AppSettings().setValue(kDoneKey, 1);
+        DIAG_INFO(STORAGE, "ShotHistoryStorage") << "Grind badges re-checked:" << cleared << "cleared";
+        if (cleared == 0) return;
+        QMetaObject::invokeMethod(qApp, [this, destroyed]() {
+            if (!*destroyed) emit historyDataChanged();
+        }, Qt::QueuedConnection);
+    });
 }
 
 // See the declaration for why this exists. Three small queries rather than one

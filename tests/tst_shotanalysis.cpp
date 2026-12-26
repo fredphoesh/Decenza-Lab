@@ -3260,6 +3260,45 @@ private slots:
         QVERIFY(t.skipFirstFrameDetected);
     }
 
+    // A lever profile's own ramp up and ramp down is not a hand on the slider; the same
+    // shot with the target lifted inside the ramp-down is.
+    void manualPressureRescue_judgesWithinAStage_data()
+    {
+        QTest::addColumn<double>("raisedAt");
+        QTest::newRow("untouched") << -1.0;
+        QTest::newRow("raised at 30 s") << 30.0;
+    }
+
+    void manualPressureRescue_judgesWithinAStage()
+    {
+        QFETCH(double, raisedAt);
+        const auto target = [&](double t) {
+            if (t < 15.0) return 1.2;
+            if (t < 25.0) return 1.2 + (t - 15.0) * 0.75;
+            return raisedAt > 0.0 && t > raisedAt ? 9.0 : 7.7 - (t - 25.0) * 0.1;
+        };
+        QVector<QPointF> pressure, flow, weight, goal;
+        for (double t = 0.0; t <= 45.0; t += 0.2) {
+            goal.append({t, target(t)});
+            pressure.append({t, target(std::max(0.0, t - 0.8))});
+            flow.append({t, t < 5.0 ? 6.0 : t < 16.0 ? 0.3 : 3.5});
+            weight.append({t, t < 20.0 ? 0.0 : (t - 20.0) * 1.7});
+        }
+        QList<HistoryPhaseMarker> phases;
+        for (const auto& [time, label] : std::initializer_list<std::pair<double, const char*>>{
+                 {0.0, "Preinfusion start"}, {2.0, "Preinfusion"}, {5.0, "Soak"}, {15.0, "Ramp"}, {25.0, "Ramp-down"}}) {
+            HistoryPhaseMarker m;
+            m.time = time;
+            m.label = QString::fromLatin1(label);
+            m.frameNumber = int(phases.size());
+            phases.append(m);
+        }
+        const auto d = ShotAnalysis::analyzeShot(pressure, flow, weight, {}, phases, QStringLiteral("espresso"),
+                                                 45.0, goal, {}, {}, -1.0, 42.0, 42.0, 5).detectors;
+        QCOMPARE(d.manualPressureRescue, raisedAt > 0.0);
+        if (raisedAt > 0.0) QVERIFY(std::abs(d.manualPressureAtSec - raisedAt) < 1.5);
+    }
+
     // --- The one grind diagnosis (Decendant) ---
 
     // One pressure-led shot at 8 bar whose puck passes `flowMlps`, with a grind call

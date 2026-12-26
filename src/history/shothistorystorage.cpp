@@ -353,6 +353,7 @@ bool ShotHistoryStorage::initialize(const QString& dbPath)
     // named "ShotHistoryStorageWorker", in whichever test happened to be
     // running — see the same hazard documented in tst_coffeebags.cpp.
     logGrinderCensus();
+    recheckGrindBadgesOnce();
 #endif
 
     DIAG_DEBUG(STORAGE, "ShotHistoryStorage") << "Database initialized with" << m_totalShots << "shots";

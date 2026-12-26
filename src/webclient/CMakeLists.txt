@@ -151,6 +151,7 @@ set(shared_qml_files
     layout/LayoutItemDelegate.qml
     layout/LabHome.qml
     layout/LabPrefs.qml
+    layout/LabAppControls.qml
     layout/LabPlanText.qml
     layout/LabSession.qml
     layout/LayoutBarZone.qml
