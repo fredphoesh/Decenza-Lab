@@ -264,7 +264,7 @@ Rectangle {
             _testDial = { dialledIn: true, dialledInAfter: 4,
                           trail: [{ setting: "20", call: "tooCoarse", hold: "smallDifference" },
                                   { setting: "19", call: "good", onReference: true }, { setting: "19", call: "good", onReference: true }] }
-        else if (step === "goBack") AppShell.backRequested()
+        else if (step === "goHome") AppShell.idleFromScreensaverRequested()
         else if (step === "steamSettings") AppShell.steamRequested()
         else if (step === "milkShot") _testMilkShot = true
         else if (step === "openProfiles") toggleList("profiles")
@@ -1889,7 +1889,7 @@ Rectangle {
     PointHandler {
         onActiveChanged: {
             if (!active) return
-            if (root.scaleBig) root.milkPour = false
+            if (root.scaleBig) root._pourHidden = true
             root.hideBigReadouts()
         }
     }
@@ -1903,16 +1903,18 @@ Rectangle {
             if (!MachineState.isFlowing) return
             root.milkPour = false
             root._pourTareSeen = false
+            root._pourHidden = false
         }
     }
 
     // After a tare at idle: the scale weight big and half-transparent in the middle, like
     // the tank volume, kept up while the weight changes and gone 6 s after it settles.
     property bool scaleBig: false
-    // From the scale being zeroed as steam stops until the cup is lifted, a tare by hand, a
-    // touch while the number is up, or the next drink.
+    // From the scale being zeroed as steam stops until the cup is lifted, a tare by hand or
+    // the next drink. A touch while the number is up hides it for the rest of the pour.
     property bool milkPour: false
     property bool _pourTareSeen: false
+    property bool _pourHidden: false
     readonly property bool _milkPourReady: PreparationService.state.milkPourReady
     on_MilkPourReadyChanged: if (_milkPourReady) milkPour = true
     property real _lastWeight: 0
@@ -1930,7 +1932,7 @@ Rectangle {
             const quiet = steamTare || (tared && root.milkPour && root._lastWeight <= -10)
             if (steamTare) root._pourTareSeen = true
             else if (tared) root.milkPour = false
-            if (idle && root.milkPour && w >= 3 && rise >= 0.1 && rise < 15) {
+            if (idle && root.milkPour && !root._pourHidden && w >= 3 && rise >= 0.1 && rise < 15) {
                 root.scaleBig = true
                 scaleBigHide.restart()
             } else if (quiet) root.scaleBig = false

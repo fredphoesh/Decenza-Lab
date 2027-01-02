@@ -3539,7 +3539,7 @@ int main(int argc, char *argv[])
             });
             // A cup stands on the scale while steaming: zeroed as the steam stops, then 100 g of
             // milk goes in with the big numbers up.
-            QTimer::singleShot(247500, shotWindow, [lab]() { lab(QStringLiteral("goBack")); });
+            QTimer::singleShot(247500, shotWindow, [lab]() { lab(QStringLiteral("goHome")); });
             QTimer::singleShot(248000, &machineState, [onScale]() { onScale(250.0); });
             QTimer::singleShot(250500, &de1Device, [&de1Device]() { de1Device.startSteam(); });
             QTimer::singleShot(253000, &de1Device, [&de1Device]() { de1Device.requestIdle(); });
