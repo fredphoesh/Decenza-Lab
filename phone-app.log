@@ -1,0 +1,193 @@
+qt.multimedia.symbolsresolver: Couldn't load pipewire-0.3 library
+qt.multimedia.symbolsresolver: Couldn't resolve pipewire-0.3 symbols
+[App][CrashHandler] Installing signal handlers, crash log path: /home/runner/.local/share/crash.log
+[Font][Bundled] Registered :/fonts/DecenzaSans-Regular.ttf -> Decenza Sans
+[Font][Bundled] Registered :/fonts/DecenzaSans-Medium.ttf -> Decenza Sans, Decenza Sans Medium
+[Font][Bundled] Registered :/fonts/DecenzaSans-Bold.ttf -> Decenza Sans
+[Font][Bundled] Registered :/fonts/DecenzaSans-Light.ttf -> Decenza Sans, Decenza Sans Light
+[Font][Bundled] Bundled application font set: Decenza Sans
+[Font][Resolve] Resolved to family=Decenza Sans: Regular exactMatch=true, Bold exactMatch=true
+[Font][Bundled] Styles available for Decenza Sans = Regular, Medium, Bold, Light
+[Font][Bundled] Sub-families: Decenza Sans Light present, Decenza Sans Medium present
+[Font][Probe] Probe advance "Extraction yield (%)" @14px = 118.08
+[Font][Symbol] Symbol fallback registered: Noto Sans Math
+[Font][TextRender] Text render type: Curve (2)
+[App][main] App started - version 2.2.3 build 3722 (release) built Jan  2 2027 11:30:11 at 2027-01-02T12:05:05
+[App][Sanitizers] none (uninstrumented build)
+[App][Platform] Ubuntu 24.04.5 LTS arch: x86_64 kernel: linux 7.0.0-1020-azure
+[App][Display] screen devicePixelRatio: 1.5 logicalDPI: 96 physicalDPI: 64.0526 geometry: QRect(0,0 1333x800) availableGeometry: QRect(0,0 1333x800)
+[App][main] Startup timing: Crash check done - 0 ms
+[App][Settings] system time format = HH:mm -> use12HourTime = false
+[App][Settings] sync() done, contains profile/favorites: true
+[App][main] Startup timing: Settings - 0 ms
+[Network][Reachability] Initial reachability: Online
+[App][TranslationManager] No translation file for: en
+[App][TranslationManager] TranslationManager initialized. Language: en Strings: 1675 Translations: 0 AI Translations: 0
+[App][main] Startup timing: TranslationManager - 8 ms
+Cannot find a compatible running Bluez. Please check the Bluez installation. QtBluetooth requires at least BlueZ version 5.
+[DE1][BLEManager] DE1 BLE operations disabled (simulator mode)
+[Scale][BLEManager] real-scale connects blocked (simulated scale active)
+[App][main] Simulation mode: ON
+[Scale][ScaleDevice] Flow Scale active (no physical scale: weight estimated from DE1 flow)
+[Profiles][ProfileStorage] Initialized. isConfigured: true needsSetup: false setupSkipped: false
+[Profiles][ProfileStorage] Cannot migrate - no external path
+[App][main] Startup timing: Core objects - 10 ms
+[AI][ShotSummarizer] Loaded 48 profile knowledge entries ( 144 alias keys )
+[AI][ShotSummarizer] Built profile catalog with 47 entries
+[Profiles][ProfileManager] loadProfile adaptive_v3 - capped 2 unlimited pressure step(s) in Adaptive v3 at 8 mL/s (de1app default; not written to disk unless the profile is saved)
+[Profiles][ProfileManager] loadProfile: adaptive_v3 favoriteIndex= 0
+[Profiles][ProfileManager] Set group temp to 93 C for profile Adaptive v3
+[Shot][PreparationController] Dose capture off: no scale proxy mode=espresso raw=0.0 zero=none cup=0.0
+[Steam][PreparationController] Milk capture off: no scale proxy mode=espresso raw=0.0 zero=none pitcher=300.0
+[Storage][ShotHistoryStorage] Initializing database at /home/runner/.local/share/DecentEspresso/Decenza/shots.db
+[Storage][ShotHistoryStorage] Startup WAL checkpoint completed
+[Storage][ShotHistoryStorage] Database initialized with 2 shots
+[Visualizer][MainController] Visualizer bean repair skipped (no credentials)
+[Equipment][Census] 2 shot(s), 0 attributed to a grinder package, 2 not
+[Network][ShotServer] Generated new TLS certificate, expires Tue Dec 30 12:05:05 2036 GMT
+[Network][ShotServer] Loaded 0 active sessions from webAuth/sessions
+[Network][ShotServer] Loaded 0 active sessions from webAuth/remoteWebSessions
+[Network][ShotServer] HTTPS mode enabled
+[Network][ShotServer] Discovery listener started on UDP port 8889
+[Network][ShotServer] Started on https://10.1.0.21:8888
+Neither desktopId plugin parameter nor QGuiApplication::desktopFileName has been set. Please consider setting one of the two.
+[App][ShotReporter] Location error - Location permission denied hasPrompted: false hasLocation: false gpsEnabled: true
+[App][ShotReporter] Location error - Location permission denied hasPrompted: false hasLocation: false gpsEnabled: true
+[App][LocationProvider] GPS source available: geoclue2 methods: none
+[App][LocationProvider] No last known position available
+[DE1][MainController] MainController wired FirmwareUpdater device= ok device.firmwareBuildNumber= 1342
+[App][main] Startup timing: MainController - 92 ms
+[App][main] Startup timing: ShotTimingController wiring - 92 ms
+[App][main] Startup timing: WeightProcessor wiring - 92 ms
+[AI][AIManager] Loaded conversation index with 0 entries
+[App][main] Startup timing: ScreensaverVideoManager - 93 ms
+[Battery][BatteryManager] DE1 device not yet set, skipping charger command
+[Battery][BatteryManager] Loaded mode=On(55-65%) appCycle=drain usbChargerEnabled=true
+[App][WidgetLibrary] Loaded index with 0 entries
+[App][WidgetLibrary] Thumbnail cache: 0 full, 0 compact
+[AutoSleep][AutoWakeManager] Starting
+[AutoSleep][AutoWakeManager] No wake times enabled
+[App][main] Startup timing: Managers wired - 93 ms
+[Scale][USB Scale] Scanning disabled (Settings > Connections > Scan for USB devices). Hotplug and Scan for Devices still work.
+[DE1][USB] Hotplug event — running a probe pass now
+[DE1][USB] Found port ttyS10 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS10
+[DE1][USB] Found port ttyS11 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS11
+[DE1][USB] Found port ttyS12 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS12
+[DE1][USB] Found port ttyS13 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS13
+[DE1][USB] Found port ttyS14 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS14
+[DE1][USB] Found port ttyS15 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS15
+[DE1][USB] Found port ttyS16 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS16
+[DE1][USB] Found port ttyS17 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS17
+[DE1][USB] Found port ttyS18 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS18
+[DE1][USB] Found port ttyS19 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS19
+[DE1][USB] Found port ttyS2 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS2
+[DE1][USB] Found port ttyS20 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS20
+[DE1][USB] Found port ttyS21 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS21
+[DE1][USB] Found port ttyS22 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS22
+[DE1][USB] Found port ttyS23 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS23
+[DE1][USB] Found port ttyS24 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS24
+[DE1][USB] Found port ttyS25 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS25
+[DE1][USB] Found port ttyS26 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS26
+[DE1][USB] Found port ttyS27 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS27
+[DE1][USB] Found port ttyS28 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS28
+[DE1][USB] Found port ttyS29 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS29
+[DE1][USB] Found port ttyS3 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS3
+[DE1][USB] Found port ttyS30 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS30
+[DE1][USB] Found port ttyS31 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS31
+[DE1][USB] Found port ttyS4 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS4
+[DE1][USB] Found port ttyS5 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS5
+[DE1][USB] Found port ttyS6 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS6
+[DE1][USB] Found port ttyS7 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS7
+[DE1][USB] Found port ttyS8 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS8
+[DE1][USB] Found port ttyS9 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS9
+[DE1][USB] Found port ttyS0 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS0
+[DE1][USB] Found port ttyS1 VID:0000 PID:0000 desc:"" mfg:"" serial: sysLoc:/dev/ttyS1
+[Scale][USB Scale] Hotplug event — running a probe pass now
+[Accessibility][Tts] available engines: speechd, mock
+Couldn't load va-x11 library
+Couldn't resolve va-x11 symbols
+Using Qt multimedia with FFmpeg version 9.0.2 LGPL version 2.1 or later
+PulseAudioService: pa_context_connect() failed
+[Accessibility][Tts] not ready yet, skipping locale update
+[MCP][Server] Registered 68 tools
+[MCP][Server] Registered 24 resources
+[App][main] Startup timing: Pre-QML setup done - 158 ms
+[Shot][PreparationController] Dose capture off: flow scale (no absolute weight) mode=espresso raw=0.0 zero=none cup=0.0
+[Steam][PreparationController] Milk capture off: flow scale (no absolute weight) mode=espresso raw=0.0 zero=none pitcher=300.0
+[Recipes][NativeRecipeContextSource] preferences revision 1 changed: activeBagDefrostDate, activeBagFrozenDate, activeBagId, activeBagOpenedDate, activeEquipmentId, activeRecipeId, autoLoadRecipeId, autoLoadRevertMinutes, bagSortDirection, bagSortField, brewYieldMode, brewYieldOverride, comparisonGraphHeight, doseCaptureSoundEnabled, doseCupTareWeight, dyeBarista, dyeBeanBaseData, dyeBeanBaseId, dyeBeanBrand, dyeBeanType, dyeBeanWeight, dyeDrinkWeight, dyeEquipmentName, dyeGrinderBrand, dyeGrinderModel, dyeGrinderRpm, dyeGrinderSetting, dyeRoastDate, dyeRoastLevel, espressoExtractionView, espressoShowPhaseIndicator, espressoShowStats, flushFlow, flushPresets, flushSeconds, grinderRpmCapable, hasBrewYieldOverride, hotWaterFlowRate, lastUsedRatio, maxRatio, minRatio, phaseSummaryExpanded, postShotReview/graphHeight, postShotReviewTimeout, ratioPreset1, ratioPreset2, ratioPreset3, recipeSortDirection, recipeSortField, rightAxisMode, selectedFlushPreset, selectedWaterVessel, shotPage/graphHeight, showConductance, showConductanceDerivative, showDarcyResistance, showFlow, showPortalEc, showPortalTemperature, showPressure, showResistance, showTemperature, showTemperatureMix, showTemperatureMixGoal, showWeight, showWeightFlow, waterTemperature, waterVesselPresets, waterVolume, waterVolumeMode
+[Profiles][ProfileImporter] Directory not found: /home/runner/de1plus/profiles
+[Profiles][ProfileImporter] Directory not found: /home/runner/de1plus/profiles_v2
+[Profiles][ProfileImporter] Directory not found: /home/runner/Documents/de1plus/profiles
+[Profiles][ProfileImporter] Directory not found: /home/runner/Documents/de1plus/profiles_v2
+[Profiles][ProfileImporter] Could not find DE1 app profiles in any known location
+[App][main] Startup timing: QML engine created - 173 ms
+[App][main] Startup timing: Context properties & type registration - 175 ms
+<Unknown File>: qmlRegisterSingletonType(): "GHCSimulator" is not available because the callback function returns a null pointer.
+[AutoSleep][main] Setting changed: normal=60
+[App][main] Startup timing: engine.load(main.qml) returned - 848 ms
+[DE1][Simulator] Simulated DE1 attached — no real machine will be scanned for or connected this session
+[DE1][Simulator] Profile set: Adaptive v3 (7 frames)
+[DE1][Simulator] Dose set to 18.0 g
+[DE1][Simulator] Grind setting 19 -> factor 1.316
+[Scale][Simulator] Simulated scale connected
+[Scale][ScaleDevice] Simulated Scale CONNECTED
+[Shot][PreparationController] Dose capture off: waiting for the scale's first sample mode=espresso raw=0.0 zero=none cup=0.0
+[Steam][PreparationController] Milk capture off: waiting for the scale's first sample mode=espresso raw=0.0 zero=none pitcher=300.0
+[Calibration][SettingsCalibration] serving scale reports non-canonical type-id simulated - SAW will key on the saved primary instead. If this is a real scale, add it to ScaleTypeIds::kAll.
+[Steam][PreparationController] Scale target changed — capture reset, waiting for its first sample
+[Steam][PreparationController] Scale connected — capture reset
+[App][SoftKeyboard] Qt accessibility active=false (at startup)
+[App][main] Phase Idle/Ready: currentPage=idlePage completionOverlay.opacity=0
+[DE1][Simulator] Target steam temp 160.0C -> simulated 160.0C
+[DE1][MMR] write: SteamFlow 0x803828 = 150 (1.50 mL/s) [wake-steam-reassert]
+[DE1][MMR] write: FlushFlowRate 0x803840 = 60 (6.0 mL/s) [wake-steam-reassert]
+[DE1][MMR] write: FlushTimeout 0x803848 = 50 (5.0 s) [wake-steam-reassert]
+QSoundEffect: playback of this format is not supported on the selected audio device
+[Scale][BLEManager] Auto-reconnect skipped — simulated scale is active
+[App][main] Startup timing: QML objectCreated - 861 ms
+[App][main] Scene graph ready, RHI = OpenGL
+[Network][ShotServer] GET /phone
+[DE1][BLEManager] DE1 scan request ignored (simulator mode)
+[Network][ShotServer] GET /favicon.png
+[Network][ShotServer] POST /api/power/sleep
+[DE1][Simulator] State -> Sleep
+[Screensaver][main] goToScreensaver called, type: videos
+[Screensaver][ScreensaverPage] Loaded, type: videos videos: true pipes: false flipclock: false disabled: false
+[Screensaver][Video] setScreenDimming: dim=0% brightness=-1
+[Network][ShotServer] Sleep requested over the LAN
+[Screensaver][ScreensaverPage] Video transition #1 RSS:0.0 MB src:20534642_2d39a6483b34.mp4
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '/home/runner/.local/share/DecentEspresso/Decenza/screensaver_videos/20534642_2d39a6483b34.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2avc1mp41
+    encoder         : Lavf62.8.100
+  Duration: 00:00:57.85, start: 0.000000, bitrate: 1282 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1280x800, 1279 kb/s, 23.98 fps, 23.98 tbr, 24k tbn (default)
+    Metadata:
+      handler_name    : Vimeo Artax Video Handler
+      encoder         : Lavc62.23.102 libx264
+"No HW decoder found"
+[Network][ShotServer] POST /api/power/wake
+[Screensaver][main] Waking from screensaver (wake requested): normal countdown=60 pendingPopups=0
+[Screensaver][ScreensaverPage] Waking: restoring brightness and cleaning up
+[Screensaver][Video] Restoring screen brightness to system default
+[DE1][Simulator] Waking up
+[DE1][Simulator] State -> Idle
+[Scale][BLEManager] Auto-reconnect skipped — simulated scale is active
+[Screensaver][main] Waking from screensaver (wake requested): normal countdown=60 pendingPopups=0
+[Network][ShotServer] Wake requested over the LAN
+[App][main] Phase Idle/Ready: currentPage=idlePage completionOverlay.opacity=0
+[DE1][MMR] write skipped: SteamFlow 0x803828 = 150 (1.50 mL/s) unchanged [wake-steam-reassert]
+[DE1][MMR] write skipped: FlushFlowRate 0x803840 = 60 (6.0 mL/s) unchanged [wake-steam-reassert]
+[DE1][MMR] write skipped: FlushTimeout 0x803848 = 50 (5.0 s) unchanged [wake-steam-reassert]
+[Scale][main] DE1 woke up - no immediate wake action (physicalScale= no connected= false suppressed= false lcdRestorePending= false )
+[Network][ShotServer] health check — isListening: true socketDescriptor: 17
+[Scale][SettingsConnectionsTab] discoveredDevicesList combinedModel rebuilt: scales=0(-0 known) refractometers=0(-0 known) → items=0
+[App][SettingsPage] tab ready connections
+[Network][RemoteAccess] admitted a browser to Remote Web Access from Funnel (public internet)
+[Network][ShotServer] GET /phone.webmanifest
+[Network][ShotServer] GET /android-icon-192.png
+[Network][ShotServer] Remote Web Access does not serve /api/backup/manifest
+[Network][RemoteAccess] admitted a browser to Remote Web Access from Funnel (public internet)
+Terminated
