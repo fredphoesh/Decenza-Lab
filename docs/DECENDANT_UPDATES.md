@@ -140,7 +140,7 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
 10. Steam option, asked for 1 Jan 2027, RELEASED in 3721: Steam settings, lower down, "Open Steam after every shot"
    (`LabPrefs.steamAfterPlainShots`, off to begin with). A shot without a recipe then opens the steam row as a milk recipe
    does, with the preset steamed with last if Heater off was selected. A recipe without milk leaves it closed.
-11. Dial-in boxes hidden most of the time, reported by Mark 2 Jan 2027 on 3721. CODED for 3722 (`dialTrailForShot`, `requestGrindTrail`).
+11. Dial-in boxes hidden most of the time, reported by Mark 2 Jan 2027 on 3721. RELEASED in 3722 (`dialTrailForShot`, `requestGrindTrail`).
    Cause: `LabHome.dialPanelMatches` shows them only when the shot on screen is the newest one AND has the bean and
    profile now loaded, so choosing another recipe hides them. Data is there: in his 31 Dec backup Yunnan, Peru 16 and
    Planadas on Cremina 42g have 11, 24 and 7 shots. Second cause: a long text in the panel hides them too.
@@ -152,7 +152,7 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    only advice. Keep the boxes over a long text, which scrolls.
    Test with the loaded bean/profile different from the graph's shot, and by stepping through a browsed list on real
    boxes (the 3721 pictures used made-up box content).
-12. Zero the scale when steaming ends, asked for 2 Jan 2027, CODED for 3722. He pours an
+12. Zero the scale when steaming ends, asked for 2 Jan 2027, RELEASED in 3722. He pours an
    exact weight of milk into the cup already standing on the scale.
    - On `MachineState::steamFlowStopped` (steam really off; the phase stays Steaming through the purge, so phase change
      is too late and could land mid-pour), once, and only if something stands on the scale. A cup put on later is NOT
